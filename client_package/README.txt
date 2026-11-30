@@ -1,8 +1,8 @@
 ================================================================
-PANDUAN PENGGUNAAN APLIKASI BAPETEN — ASISTEN EVALUASI PERIZINAN
+PANDUAN PENGGUNAAN APLIKASI BAPETEN — ASISTEN EVALUASI PERIZINAN KESEHATAN
 ================================================================
 
-Aplikasi ini digunakan oleh evaluator perizinan BAPETEN untuk melakukan
+Aplikasi ini digunakan oleh evaluator perizinan kesehatan BAPETEN untuk melakukan
 penelaahan dan pencocokan dokumen permohonan izin secara otomatis berbasis AI.
 
 PERSYARATAN:
@@ -14,7 +14,7 @@ CARA PENGGUNAAN:
 2. Klik ganda (double-click) file:
       Buka_Evaluator.bat
 3. Aplikasi web akan otomatis terbuka di browser (Google Chrome / Edge)
-   pada alamat http://localhost:8001/.
+   pada alamat http://localhost:8010/.
 4. Anda dapat langsung mengunggah dokumen dan mengevaluasi permohonan.
    (Setiap evaluator/tab memiliki nomor permohonan unik mandiri dan tidak akan tertukar).
 

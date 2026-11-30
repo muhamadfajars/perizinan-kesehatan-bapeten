@@ -18,6 +18,7 @@ label_variant_cache_*/
 tmp/
 temp/
 frontend/src/data/sample/
+backend/samples/
 
 # Databases
 *.sqlite

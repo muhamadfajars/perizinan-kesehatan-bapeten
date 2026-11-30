@@ -1,4 +1,4 @@
-"""Industrial personnel results: mandatory identity, conditional supporting fields."""
+"""Healthcare personnel results: mandatory identity, conditional supporting fields."""
 
 import re
 from datetime import datetime

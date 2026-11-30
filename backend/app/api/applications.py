@@ -11,7 +11,7 @@ def health():
     return {
         "status": "ok",
         "api_version": "v2",
-        "engine": f"bapeten-industri/{APP_VERSION}",
+        "engine": f"bapeten-kesehatan/{APP_VERSION}",
         "authentication_configured": bool(TOKEN),
     }
 

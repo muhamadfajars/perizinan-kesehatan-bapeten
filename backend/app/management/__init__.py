@@ -1,1 +1,1 @@
-"""Industrial management-system document evaluation."""
+"""Healthcare management-system document evaluation."""

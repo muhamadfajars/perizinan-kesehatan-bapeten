@@ -184,7 +184,7 @@ Default pool OCR untuk node bersama adalah maksimal 4 pekerja × 2 thread;
 Jumlah pekerja dikurangi bila anggaran thread melebihi CPU affinity proses.
 LLM memakai default 8 thread dan satu panggilan aktif per direktori data.
 Ini anggaran proses aplikasi, bukan reservasi CPU melalui scheduler HPC atau
-batas global aplikasi RDI/Industri. Empat job analisis tidak berarti empat LLM
+batas global aplikasi RDI/Kesehatan. Empat job analisis tidak berarti empat LLM
 berjalan bersamaan. Waktu tunggu lock dan timeout permintaan merupakan batas
 terpisah. Uji kapasitas 15–20 pengguna tetap diperlukan sebelum deployment.
 

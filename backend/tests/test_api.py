@@ -233,7 +233,7 @@ class TestBapetenApi(unittest.TestCase):
         data = res.json()
         self.assertEqual(data.get("status"), "ok")
         self.assertIn("engine", data)
-        self.assertEqual(data.get("engine"), f"bapeten-industri/{APP_VERSION}")
+        self.assertEqual(data.get("engine"), f"bapeten-kesehatan/{APP_VERSION}")
 
     def test_02_authentication_enforcement(self):
         old_dev = os.environ.get("BAPETEN_ALLOW_UNAUTHENTICATED_LOCAL_DEV")

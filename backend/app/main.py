@@ -64,10 +64,10 @@ if _frontend_dist:
 app.middleware("http")(vpn_access.gateway_middleware)
 
 # Reverse proxy subpath middleware.
-# When deployed behind Nginx (e.g. http://192.168.30.75/rdi1/), Nginx forwards
-# requests with the /rdi1 prefix intact. This middleware strips the prefix so
+# When deployed behind Nginx (e.g. http://192.168.30.75/kesehatan/), Nginx forwards
+# requests with the /kesehatan prefix intact. This middleware strips the prefix so
 # FastAPI and mounted static files handle the request identically to root path,
-# while still supporting direct root access (e.g. via SSH tunnel localhost:8001).
+# while still supporting direct root access (e.g. via SSH tunnel localhost:8010).
 # Registered after gateway_middleware so it executes FIRST on incoming requests.
 _URL_PREFIXES = tuple(
     p.strip().rstrip("/")

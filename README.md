@@ -1,12 +1,12 @@
-# BAPETEN Industri — Asisten Evaluasi Dokumen
+# BAPETEN Kesehatan — Asisten Evaluasi Dokumen
 
 Aplikasi React/TypeScript dan FastAPI untuk mengunggah dokumen permohonan,
 membaca PDF/OCR, membandingkan data dengan formulir, dan menampilkan bukti sumber.
 Hasil pencocokan membantu evaluator; keputusan izin tetap dilakukan melalui
 proses penilaian yang berlaku.
 
-Identitas aplikasi sudah Industri. Parser dan aturan domain masih berasal dari
-kebutuhan RDI dan perlu disesuaikan berdasarkan jenis kegiatan industri yang
+Identitas aplikasi sudah Kesehatan. Parser dan aturan domain masih berasal dari
+kebutuhan RDI dan perlu disesuaikan berdasarkan jenis kegiatan kesehatan yang
 akan didukung. Perapihan struktur tidak mengubah aturan domain tersebut.
 
 ## Menjalankan aplikasi
@@ -23,7 +23,7 @@ bash stop_bapeten_fullstack.sh
 
 Peluncur menyajikan frontend dan API pada satu port, bawaan
 `http://127.0.0.1:8010`. `backend/.env` dapat mengubah port dan konfigurasi.
-Lokasi data bawaan peluncur adalah `~/bapeten-industri-private-data`.
+Lokasi data bawaan peluncur adalah `~/bapeten-kesehatan-private-data`.
 Akses dari komputer lain menggunakan SSH tunnel:
 
 ```bash

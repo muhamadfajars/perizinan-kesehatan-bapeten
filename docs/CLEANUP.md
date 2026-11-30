@@ -81,7 +81,7 @@ dapat dibuat kembali oleh Python.
 - Browser: navigasi lima halaman, unggah dua PDF sintetis, analisis, refresh
   hasil, dan navigasi ponsel lulus. Warna/padding/display utama dibandingkan
   dengan build cadangan dan cocok (normalisasi penulisan stop gradasi CSS).
-- Layanan Industri telah dimulai ulang setelah dipastikan tidak ada analisis
+- Layanan telah dimulai ulang setelah dipastikan tidak ada analisis
   aktif; frontend dan health endpoint pada port 8010 berhasil diakses.
 - Runner lengkap backend: 19 dari 25 kelompok pengujian lulus. Enam kelompok
   mempunyai delapan kegagalan/error yang juga terjadi pada commit awal.
@@ -101,4 +101,4 @@ dapat dibuat kembali oleh Python.
 Perbandingan baseline dilakukan dengan menjalankan kembali berkas pengujian
 asli pada sumber dari commit awal menggunakan interpreter yang sama.
 Pemeriksaan ini belum mencakup validasi OCR seluruh dokumen operasional ataupun
-perubahan persyaratan domain industri.
+perubahan persyaratan domain kesehatan.
