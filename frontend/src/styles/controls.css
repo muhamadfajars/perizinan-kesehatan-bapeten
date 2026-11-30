@@ -1,0 +1,166 @@
+.page-hero {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 24px;
+  padding: 8px 0 20px;
+}
+
+.eyebrow {
+  color: var(--accent-text, #0284c7);
+  letter-spacing: 1px;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+h1,
+h2,
+h3,
+h4,
+p {
+  margin-top: 0;
+}
+
+h1 {
+  color: #14223b;
+  font-size: clamp(24px, 2.2vw, 32px);
+  line-height: 1.25;
+  font-weight: 700;
+  margin: 12px 0 11px;
+  letter-spacing: -0.02em;
+}
+
+h1 span {
+  color: var(--accent-strong, #0369a1);
+}
+
+.page-hero h1,
+.hero-scope-subtitle {
+  font-family: 'Plus Jakarta Sans', system-ui, sans-serif;
+  font-weight: 800;
+}
+
+.page-hero h1 {
+  font-size: clamp(26px, 2.4vw, 36px);
+  margin-bottom: 4px;
+}
+
+.hero-scope-subtitle {
+  color: var(--accent-strong, #0369a1);
+  font-size: clamp(18px, 1.5vw, 22px);
+  line-height: 1.35;
+  margin: 0 0 22px;
+  letter-spacing: -0.02em;
+}
+
+.page-hero p {
+  font-size: 13px;
+  line-height: 1.6;
+  color: #7c899d;
+  margin-bottom: 0;
+  max-width: 750px;
+}
+
+.button {
+  border-radius: 9px;
+  padding: 9px 16px;
+  font-size: 12px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 38px;
+  transition: all 0.18s ease;
+  white-space: nowrap;
+  border: 1px solid transparent;
+}
+
+.button-primary {
+  background: linear-gradient(115deg, var(--accent-light) 0%, var(--accent) 100%);
+  color: var(--accent-contrast, #0c2b3a);
+  border-color: rgba(3, 105, 161, 0.2);
+  font-weight: 700;
+  box-shadow: 0 5px 13px rgba(var(--accent-rgb), 0.28);
+}
+
+.button-primary:hover {
+  background: linear-gradient(115deg, var(--accent) 0%, var(--accent-pressed) 100%);
+  border-color: rgba(3, 105, 161, 0.32);
+  transform: translateY(-1px);
+  box-shadow: 0 7px 16px rgba(var(--accent-rgb), 0.36);
+}
+
+.button-soft {
+  color: var(--accent-text, #0284c7);
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+}
+
+.button-soft:hover {
+  background: var(--accent-hover);
+}
+
+.button-new-evaluation {
+  color: var(--accent-text, #0284c7);
+  background: #fff;
+  border: 1.5px solid var(--accent);
+  font-weight: 700;
+  box-shadow: 0 3px 8px rgba(var(--accent-rgb), 0.12);
+}
+
+.button-new-evaluation:hover:not(:disabled) {
+  background: var(--accent-pale);
+  border-color: var(--accent-strong);
+  box-shadow: 0 5px 12px rgba(var(--accent-rgb), 0.2);
+}
+
+.button-new-evaluation:active:not(:disabled) {
+  background: var(--accent-pressed);
+  box-shadow: inset 0 1px 3px rgba(var(--accent-rgb), 0.15);
+}
+
+.reset-dialog {
+  width: min(460px, calc(100% - 32px));
+  padding: 24px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  color: var(--ink);
+  box-shadow: 0 16px 48px rgba(24, 35, 51, 0.18);
+}
+
+.reset-dialog::backdrop {
+  background: rgba(24, 35, 51, 0.35);
+}
+
+.reset-dialog h2 {
+  font-size: 20px;
+  margin-bottom: 12px;
+}
+
+.reset-dialog p {
+  font-size: 14px;
+  line-height: 1.6;
+  color: #68768e;
+  margin-bottom: 24px;
+}
+
+.reset-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.button-sm {
+  padding: 8px 13px;
+  min-height: 34px;
+}
+
+.button-full {
+  width: 100%;
+}
+
+.hero-button {
+  padding: 13px 20px;
+}

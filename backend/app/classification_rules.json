@@ -1,0 +1,101 @@
+{
+  "schemaVersion": 1,
+  "flags": "i",
+  "filenamePatterns": [
+    {
+      "pattern": "formulir|form[\\s_-]*permohonan|ktun.*permohonan|permohonan[\\s_-]*\\d{5,7}",
+      "category": "formulir",
+      "subtype": null
+    },
+    {
+      "pattern": "surat[\\s_-]*penunjuk{1,2}an[\\s_-]*(?:tugas|(?:sebagai[\\s_-]*)?(?:ppr|petugas[\\s_-]*proteksi(?:[\\s_-]*radiasi)?))(?![a-z0-9])|(?:sk[\\s_-]*)?penetapan[\\s_-]*pekerja[\\s_-]*radiasi|penunjuk{1,2}an[\\s_-]*(?:ppr(?![a-z0-9])|petugas[\\s_-]*proteksi[\\s_-]*radiasi)|sk[\\s_-]*penunjuk{1,2}an|pengangkatan.*ppr",
+      "category": "personel",
+      "subtype": "Surat Penugasan / Keterangan Kerja"
+    },
+    {
+      "pattern": "program[\\s_-]*proteksi|proteksi[\\s_-]*radiasi|ppkr|keselamatan[\\s_-]*radiasi",
+      "category": "proteksi",
+      "subtype": null
+    },
+    {
+      "pattern": "sistem[\\s_-]*manajemen|manajemen[\\s_-]*fasilitas|quality[\\s_-]*management",
+      "category": "manajemen",
+      "subtype": null
+    },
+    {
+      "pattern": "surat[\\s_-]*keterangan[\\s_-]*kerja|skk\\b",
+      "category": "personel",
+      "subtype": "Surat Penugasan / Keterangan Kerja"
+    },
+    {
+      "pattern": "sprint|surat[\\s_-]*perintah|surat[\\s_-]*tugas|surat[\\s_-]*penugasan",
+      "category": "personel",
+      "subtype": "Surat Penugasan / Keterangan Kerja"
+    },
+    {
+      "pattern": "sertifikat.*(?:pelatihan|training)|sertifikat[\\s_-]*pekerja(?:\\.|[\\s_-]|$)",
+      "category": "personel",
+      "subtype": "Sertifikat Pelatihan"
+    },
+    {
+      "pattern": "sertifikat.*(?:kompetensi|lulus)",
+      "category": "personel",
+      "subtype": "Sertifikat Kompetensi PPR"
+    },
+    {
+      "pattern": "data[\\s_-]*sib|kartu[\\s_-]*sib|sib\\b|izin[\\s_-]*bekerja",
+      "category": "personel",
+      "subtype": "Surat Izin Bekerja (SIB)"
+    },
+    {
+      "pattern": "evaluasi[\\s_-]*dosis|pembacaan[\\s_-]*dosis|pemantauan[\\s_-]*dosis|laporan[\\s_-]*dosis|dosis[\\s_-]*awal|(?:lhu|hasil[\\s_-]*uji)[\\s_-]*(?:pemantauan[\\s_-]*)?(?:dosis|tld|osl)|zero[\\s_-]*check|zerocheck|zero[\\s_-]*cek",
+      "category": "personel",
+      "subtype": "Evaluasi Dosis / Zero Check"
+    },
+    {
+      "pattern": "spesifikasi|brochure|brosur|manual[\\s_-]*book|datasheet|data[\\s_-]*sheet",
+      "category": "spesifikasi",
+      "subtype": null
+    },
+    {
+      "pattern": "persetujuan[\\s_-]*impor|persetujuan[\\s_-]*import|izin[\\s_-]*impor|izin[\\s_-]*import",
+      "category": "impor",
+      "subtype": null
+    },
+    {
+      "pattern": "uji[\\s_-]*fungsi|ujifungsi|acceptance[\\s_-]*test|accepatance|caf\\b|bauf\\b|bast\\b|service[\\s_-]*report|installation.*record|installation.*verification",
+      "category": "fungsi",
+      "subtype": null
+    },
+    {
+      "pattern": "sertifikat[\\s_-]*(?:uji[\\s_-]*)?mutu|uji[\\s_-]*mutu|quality[\\s_-]*(?:control[\\s_-]*)?cert|factory[\\s_-]*(?:test|qc)[\\s_-]*cert|certificate[\\s_-]*of[\\s_-]*(?:quality|conformity)",
+      "category": "mutu",
+      "subtype": null
+    },
+    {
+      "pattern": "sertifikat[\\s_-]*kalibrasi|calibration[\\s_-]*cert|certificate[\\s_-]*of[\\s_-]*(?:[a-z]+[\\s_-]+(?:and|dan)[\\s_-]+)?calibration",
+      "category": "kalibrasi",
+      "subtype": null
+    },
+    {
+      "pattern": "kebocoran[\\s_-]*tabung|pengukuran[\\s_-]*kebocoran|uji[\\s_-]*kebocoran",
+      "category": "kebocoran",
+      "subtype": null
+    },
+    {
+      "pattern": "pengukuran[\\s_-]*paparan|paparan[\\s_-]*radiasi|upar\\b|uji[\\s_-]*paparan|survey[\\s_-]*radiasi",
+      "category": "paparan",
+      "subtype": null
+    },
+    {
+      "pattern": "foto[\\s_-]*(?:label|unit|tabung|tube|generator|nomor[\\s_-]*seri|keseluruhan|alat|pesawat)(?![a-z0-9])|label[\\s_-]*(?:generator|tabung|unit)(?![a-z0-9])|sn[\\s_-]*(?:unit|tube|tabung|generator)(?![a-z0-9])|(?:x[\\s_-]*ray[\\s_-]*tube|x[\\s_-]*tube)(?![a-z0-9])|^(?:\\d{8,14}[\\s_-]+)?[a-z]{0,3}\\d[\\d-]{3,}[a-z0-9-]*\\.(?:png|jpe?g|webp|bmp|tiff?)$",
+      "category": "label",
+      "subtype": null
+    }
+  ],
+  "weakNameHints": [
+    "sib",
+    "proteksi radiasi",
+    "keselamatan radiasi"
+  ]
+}

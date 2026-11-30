@@ -1,0 +1,225 @@
+.documents-surface {
+  padding: 18px;
+}
+
+.documents-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 17px;
+}
+
+.documents-toolbar .search-field {
+  width: 340px;
+}
+
+.documents-toolbar > span {
+  color: #475569;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.documents-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.document-card {
+  min-width: 0;
+  border: 1px solid #dce3ec;
+  border-radius: 12px;
+  background: #fff;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  min-height: 224px;
+  transition:
+    border-color 0.2s,
+    box-shadow 0.2s,
+    transform 0.2s;
+}
+
+.document-card:hover {
+  border-color: #7dd3fc;
+  box-shadow: 0 8px 20px rgba(3, 105, 161, 0.08);
+  transform: translateY(-2px);
+}
+
+.document-card-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  margin-bottom: 17px;
+}
+
+:where(.document-file-icon) {
+  background: #e0f2fe;
+  color: #0369a1;
+}
+
+.document-file-icon {
+  width: 51px;
+  height: 55px;
+  display: grid;
+  place-items: center;
+  border-radius: 11px;
+  border: 1px solid rgba(15, 23, 42, 0.06);
+}
+
+.doc-delete-button {
+  color: #475569;
+}
+
+.doc-delete-button:hover {
+  background: #fef2f2;
+  color: #dc2626;
+}
+
+.document-card > strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #0f172a;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.document-type {
+  color: #475569;
+  font-size: 12.5px;
+  font-weight: 500;
+  margin-top: 4px;
+}
+
+.document-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 12px 0 14px;
+}
+
+.document-meta .doc-category-pill {
+  display: inline-flex;
+  align-items: center;
+  font-size: 12px;
+  font-weight: 600;
+  border-radius: 6px;
+  padding: 4px 9px;
+  line-height: 1.3;
+}
+
+.document-meta small {
+  display: inline-flex;
+  align-items: center;
+  font-size: 12px;
+  font-weight: 600;
+  background: #f1f5f9;
+  border: 1px solid #cbd5e1;
+  color: #334155;
+  border-radius: 6px;
+  padding: 3px 8px;
+  line-height: 1.3;
+}
+
+.document-card-footer {
+  border-top: 1px solid #edf0f4;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  padding-top: 10px;
+  margin-top: auto;
+}
+
+.document-card-footer > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: #475569;
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.open-file {
+  border: 1px solid #38bdf8;
+  border-radius: 7px;
+  padding: 5px 11px;
+  background: #e0f2fe;
+  color: #0c4a6e;
+  box-shadow: 0 1px 1px rgba(12, 74, 110, 0.06);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12.5px;
+  font-weight: 600;
+  transition:
+    border-color 0.15s ease,
+    background-color 0.15s ease,
+    color 0.15s ease;
+}
+
+.open-file:hover {
+  border-color: #0369a1;
+  background: #0369a1;
+  color: #ffffff;
+  text-decoration: none;
+}
+
+.empty-documents {
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 48px 15px;
+}
+
+.empty-illustration {
+  width: 76px;
+  height: 76px;
+  background: var(--accent-pale);
+  border-radius: 23px;
+  color: var(--accent-text, #0284c7);
+  display: grid;
+  place-items: center;
+  margin-bottom: 15px;
+}
+
+.empty-documents h3 {
+  color: #0f172a;
+  font-size: 16.5px;
+  margin-bottom: 6px;
+  font-weight: 600;
+}
+
+.empty-documents p {
+  color: #334155;
+  font-size: 13.5px;
+  line-height: 1.6;
+  max-width: 410px;
+}
+
+.empty-documents button {
+  margin-top: 7px;
+}
+
+.doc-no-results {
+  grid-column: 1 / -1;
+  text-align: center;
+  padding: 40px;
+  color: #475569;
+  font-size: 13.5px;
+}
+
+.footer {
+  border-top: 1px solid #e9edf1;
+  color: #475569;
+  padding: 23px 2px;
+  margin-top: 34px;
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12.5px;
+}
