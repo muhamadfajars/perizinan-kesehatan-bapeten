@@ -6,7 +6,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BACKEND="$ROOT/backend"
 FRONTEND="$ROOT/frontend"
 
-echo "=== Setup BAPETEN AI Evaluator Full-Stack ==="
+echo "=== Setup BAPETEN AI Evaluator Full-Stack (Kesehatan) ==="
 if [ ! -f "$BACKEND/requirements.txt" ] || [ ! -f "$FRONTEND/package.json" ]; then
   echo "ERROR: Jalankan file ini dari paket full-stack lengkap (backend/ dan frontend/ harus ada)." >&2
   exit 1
@@ -55,9 +55,9 @@ if [ ! -f "$ENV_FILE" ]; then
   TOKEN="$("$PYTHON" -c 'import secrets; print(secrets.token_urlsafe(48))')"
   {
     printf 'BAPETEN_API_TOKEN=%q\n' "$TOKEN"
-    printf 'BAPETEN_DATA_DIR=%q\n' "${BAPETEN_DATA_DIR:-$HOME/bapeten-industri-private-data}"
+    printf 'BAPETEN_DATA_DIR=%q\n' "${BAPETEN_DATA_DIR:-$HOME/bapeten-kesehatan-private-data}"
     printf 'BAPETEN_PORT=8010\n'
-    printf 'BAPETEN_URL_PREFIXES=/industri\n'
+    printf 'BAPETEN_URL_PREFIXES=/kesehatan\n'
     printf 'BAPETEN_MAX_FILE_MB=40\n'
     printf 'BAPETEN_MAX_DOCUMENTS=120\n'
     printf 'BAPETEN_ANALYSIS_WORKERS=1\n'

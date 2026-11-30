@@ -76,7 +76,7 @@ printf '\n=== OCR doctor ===\n'
 if [[ -f "$BACKEND/scripts/doctor_ocr.py" ]]; then
   "$PY" "$BACKEND/scripts/doctor_ocr.py"
 else
-  echo 'Doctor script missing; inspect your v0.2.1 patch installation.'
+  echo 'Doctor script tidak ditemukan (backend/scripts/doctor_ocr.py).'
 fi
 printf '\nNote: Tesseract is a separate executable, NOT provided by pip install pytesseract.\n'
 printf 'Do not paste backend/.env tokens into support chats.\n'

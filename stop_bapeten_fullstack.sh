@@ -5,7 +5,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BACKEND="$ROOT/backend"
 PIDFILE="$ROOT/run/bapeten-fullstack.pid"
 MY_UID="$(id -u)"
-[[ -f "$PIDFILE" ]] || { echo 'Tidak ada PID file. Periksa orphan via patch_v062/cleanup_orphan_workers.sh.'; exit 0; }
+[[ -f "$PIDFILE" ]] || { echo 'Tidak ada PID file. Server sudah berhenti atau periksa proses tersisa secara manual bila diperlukan.'; exit 0; }
 PID="$(cat "$PIDFILE" 2>/dev/null || true)"
 [[ "$PID" =~ ^[0-9]+$ ]] || { echo 'ERROR: PID file tidak valid.' >&2; exit 1; }
 
@@ -60,7 +60,7 @@ fi
 # NEVER send a negative-PGID signal for that launcher.
 if ! kill -0 "$PID" 2>/dev/null; then
   rm -f "$PIDFILE"
-  echo 'Uvicorn lama sudah mati; mungkin masih ada worker yatim. Gunakan cleanup_orphan_workers.sh.'
+  echo 'Uvicorn lama sudah mati; periksa apakah masih ada proses worker tersisa secara manual.'
   exit 0
 fi
 if ! project_proc "$PID"; then

@@ -47,7 +47,7 @@ if [ -z "${BAPETEN_API_TOKEN:-}" ] || [ "$BAPETEN_API_TOKEN" = 'CHANGE_TO_A_LONG
   exit 1
 fi
 export BAPETEN_FRONTEND_DIST="$ROOT/frontend/dist"
-export BAPETEN_DATA_DIR="${BAPETEN_DATA_DIR:-$HOME/bapeten-industri-private-data}"
+export BAPETEN_DATA_DIR="${BAPETEN_DATA_DIR:-$HOME/bapeten-kesehatan-private-data}"
 mkdir -p "$BAPETEN_DATA_DIR" "$ROOT/run" "$ROOT/logs"
 chmod 700 "$BAPETEN_DATA_DIR" "$ROOT/run" "$ROOT/logs"
 
@@ -105,6 +105,6 @@ if [ "$READY" -ne 1 ]; then
   exit 1
 fi
 printf 'Berhasil: PID %s | http://127.0.0.1:%s\n' "$PID" "$PORT"
-echo "Aplikasi: Industri | Folder: $ROOT"
+echo "Aplikasi: Kesehatan | Folder: $ROOT"
 echo "Akses pribadi via SSH Tunnel: ssh -L $PORT:127.0.0.1:$PORT USER@HPC -> http://localhost:$PORT/"
 echo "Log: $LOGFILE"

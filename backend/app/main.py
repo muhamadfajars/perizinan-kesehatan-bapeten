@@ -31,7 +31,7 @@ app = FastAPI(
 origins = [
     v.strip()
     for v in os.environ.get(
-        "BAPETEN_CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173"
+        "BAPETEN_CORS_ORIGINS", "http://localhost:5179,http://127.0.0.1:5179"
     ).split(",")
     if v.strip()
 ]
@@ -71,7 +71,7 @@ app.middleware("http")(vpn_access.gateway_middleware)
 # Registered after gateway_middleware so it executes FIRST on incoming requests.
 _URL_PREFIXES = tuple(
     p.strip().rstrip("/")
-    for p in os.environ.get("BAPETEN_URL_PREFIXES", "/industri").split(",")
+    for p in os.environ.get("BAPETEN_URL_PREFIXES", "/kesehatan").split(",")
     if p.strip()
 )
 
