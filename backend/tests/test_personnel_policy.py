@@ -14,6 +14,45 @@ class PersonnelPolicyTests(unittest.TestCase):
         self.assertEqual(rows[0]["status"], "REVIEW")
         self.assertNotIn("person_id", rows[0]["detail"])
 
+    def test_same_person_with_distinct_roles_links_and_picks_matching_role(self):
+        people = [
+            {"npr": "470096", "nama": "Siti Azizah", "keahlian_klasifikasi": "Radiografer"},
+            {"npr": "352403", "nama": "Siti Azizah", "keahlian_klasifikasi": "PPR Medik Tk. 2"},
+        ]
+        original = [
+            {
+                "field": "Nama Petugas",
+                "expected": "Siti Azizah",
+                "observed": "Siti Azizah",
+                "status": "MATCH",
+                "score": 100,
+            },
+            {
+                "field": "Profesi / Keahlian",
+                "expected": "PPR Medik Tk. 2",
+                "observed": "PPR Medik Tk. 2",
+                "status": "MATCH",
+                "score": 100,
+            },
+        ]
+        rows = self.evaluate(
+            "Siti Azizah\nPPR Medik Tk. 2\nBerlaku sampai 10 Desember 2028",
+            original=original,
+            kind="SIB",
+            people=people,
+        )
+        fields = {r["field"]: r for r in rows}
+        self.assertEqual(fields["Nama"]["status"], "MATCH")
+        self.assertEqual(fields["Nama"]["detail"]["person_id"], "sitiazizah")
+        self.assertEqual(fields["Profesi / Keahlian"]["expected"], "PPR Medik Tk. 2")
+        self.assertEqual(fields["Profesi / Keahlian"]["status"], "MATCH")
+
+        from app.personnel_semantic import _unique_candidate_person
+
+        matched, via_initial = _unique_candidate_person("Siti Azizah", people)
+        self.assertIsNotNone(matched)
+        self.assertFalse(via_initial)
+
     def evaluate(self, text, *, original=None, kind="COMPETENCE", people=None):
         people = (
             people if people is not None else [{"nama": "Budi Santoso", "keahlian": "Operator"}]

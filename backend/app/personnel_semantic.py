@@ -4,6 +4,7 @@ import re
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
+from .personnel_policy import is_same_person_dual_role, person_role, select_person_for_role
 from .protection import llm
 from .protection.evidence import compact
 from .protection.identity import is_initial_name_match, person_key, person_similarity
@@ -429,14 +430,22 @@ def _unique_candidate_person(owner_name, personnel):
         key=lambda item: item[0],
         reverse=True,
     )
-    if ranked and ranked[0][0] >= 0.88 and (
-        len(ranked) == 1 or ranked[0][0] - ranked[1][0] >= 0.08
-    ):
-        return ranked[0][1], False
+    if ranked and ranked[0][0] >= 0.88:
+        top_score, top_person = ranked[0]
+        top_key = person_key(top_person.get("nama") or top_person.get("name"))
+        same_person = [p for _, p in ranked if person_key(p.get("nama") or p.get("name")) == top_key]
+        next_other = next(
+            ((s, p) for s, p in ranked if person_key(p.get("nama") or p.get("name")) != top_key),
+            None,
+        )
+        if (len(same_person) == 1 or is_same_person_dual_role(same_person)) and (
+            next_other is None or top_score - next_other[0] >= 0.08
+        ):
+            return top_person, False
     initial_hits = [
         p for p in candidates if is_initial_name_match(owner_name, p.get("nama") or p.get("name"))
     ]
-    if len(initial_hits) == 1:
+    if len(initial_hits) == 1 or is_same_person_dual_role(initial_hits):
         return initial_hits[0], True
     return None, False
 
@@ -605,14 +614,24 @@ def enrich(parsed, rows, application, doc, *, today=None):
     )
     person = matched_person or {}
     expected_name = person.get("nama") or person.get("name") or ""
-    expected_role = next(
-        (
-            person[k]
-            for k in ("keahlian", "keahlian_klasifikasi", "profesi", "jabatan")
-            if person.get(k)
-        ),
-        "",
+    same_person_entries = (
+        [
+            p
+            for p in application.get("personnel", [])
+            if person_key(p.get("nama") or p.get("name")) == person_key(expected_name)
+        ]
+        if expected_name
+        else []
     )
+    role_evidence_vals = [
+        r["value"] for r in records if r["kind"] == "role" and person_key(r["person"]) == owner_key
+    ]
+    selected_person = select_person_for_role(
+        same_person_entries or ([person] if person else []),
+        role_evidence_vals[0] if role_evidence_vals else "",
+        parsed.get("text") or "",
+    )
+    expected_role = person_role(selected_person)
     result = [
         r
         for r in rows

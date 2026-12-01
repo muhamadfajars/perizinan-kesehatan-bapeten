@@ -31,6 +31,63 @@ MONTH_RANGE = re.compile(
 )
 
 
+def person_role(person):
+    """Return the first non-empty role/expertise field for a form personnel entry."""
+    if not isinstance(person, dict):
+        return ""
+    return next(
+        (
+            compact(person.get(k))
+            for k in ("keahlian", "keahlian_klasifikasi", "profesi", "jabatan")
+            if compact(person.get(k))
+        ),
+        "",
+    )
+
+
+def is_same_person_dual_role(candidates):
+    """True when duplicate name entries in the form represent one person with distinct roles."""
+    if len(candidates) <= 1:
+        return False
+    keys = {person_key(p.get("nama") or p.get("name")) for p in candidates}
+    if len(keys) != 1 or "" in keys:
+        return False
+    roles = [person_role(p).casefold() for p in candidates]
+    return all(roles) and len(set(roles)) == len(candidates)
+
+
+def select_person_for_role(candidates, observed_role="", fallback_text=""):
+    """Pick the form entry whose role best matches the document's observed/quoted role."""
+    if not candidates:
+        return {}
+    if len(candidates) == 1:
+        return candidates[0]
+    if observed_role:
+        from .protection.matching import compare, similarity
+
+        best = None
+        best_rank = (-1, -1.0)
+        for cand in candidates:
+            cand_role = person_role(cand)
+            if not cand_role:
+                continue
+            status, score, _ = compare(cand_role, observed_role, "role")
+            rank = (1 if status == "MATCH" else 0, float(score or 0) if score is not None else similarity(cand_role, observed_role))
+            if rank > best_rank:
+                best_rank = rank
+                best = cand
+        if best is not None:
+            return best
+    if fallback_text:
+        from src.matching.personnel_comparison import personnel_role_quote
+
+        for cand in candidates:
+            cand_role = person_role(cand)
+            if cand_role and personnel_role_quote(fallback_text, cand_role)[0]:
+                return cand
+    return candidates[0]
+
+
 def source_evidence(pages, value):
     """Keep actual source pages; never default an unknown source to page one."""
     from src.extraction.personnel_document import get_page_text
@@ -96,8 +153,12 @@ def conditional_rows(parsed, original, application, doc, *, today=None):
         candidates = [
             p for p in people if person_key(p.get("nama") or p.get("name")) == person_key(expected)
         ]
-        person = candidates[0] if len(candidates) == 1 else None
-        if len(candidates) > 1:
+        person = (
+            candidates[0]
+            if len(candidates) == 1 or is_same_person_dual_role(candidates)
+            else None
+        )
+        if len(candidates) > 1 and person is None:
             result.update(
                 status="REVIEW",
                 note="Lebih dari satu petugas memiliki nama yang sama; periksa pemilik dokumen.",
@@ -108,30 +169,31 @@ def conditional_rows(parsed, original, application, doc, *, today=None):
     linked = [r for r in rows if r["status"] == "MATCH" and r["detail"].get("person_id")]
     # Supporting fields on multi-person reports cannot be assigned to one person implicitly.
     owner = linked[0] if len(names) == len(linked) == 1 else None
-    person = next(
-        (
+    owner_candidates = (
+        [
             p
             for p in people
-            if owner and person_key(p.get("nama") or p.get("name")) == owner["detail"]["person_id"]
-        ),
-        {},
-    )
-    expected_role = next(
-        (
-            person.get(k)
-            for k in ("keahlian", "keahlian_klasifikasi", "profesi", "jabatan")
-            if person.get(k)
-        ),
-        "",
+            if person_key(p.get("nama") or p.get("name")) == owner["detail"]["person_id"]
+        ]
+        if owner
+        else []
     )
     role_rows = [r for r in original if r["field"] in ("Keahlian", "Profesi", "Profesi / Keahlian")]
     role = next(
         (r.get("observed") for r in role_rows if source_evidence(pages, r.get("observed"))), ""
     )
-    if not role and owner and expected_role:
+    if not role and owner_candidates:
         from src.matching.personnel_comparison import personnel_role_quote
 
-        role, _ = personnel_role_quote(parsed.get("text") or "", expected_role)
+        for cand in owner_candidates:
+            cand_role = person_role(cand)
+            if cand_role:
+                quoted, _ = personnel_role_quote(parsed.get("text") or "", cand_role)
+                if quoted:
+                    role = quoted
+                    break
+    person = select_person_for_role(owner_candidates, role, parsed.get("text") or "")
+    expected_role = person_role(person)
     evidence = source_evidence(pages, role)
     if parsed.get("document_type") != "DOSE" and (
         evidence or parsed.get("document_type") in PERMIT_TYPES
