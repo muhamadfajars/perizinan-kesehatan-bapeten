@@ -1,6 +1,7 @@
 """Program Proteksi evaluation. Form comparisons and display-only content stay separate."""
 
 from functools import partial
+import re
 import uuid
 from .identity import person_similarity, person_key
 from .. import storage
@@ -9,6 +10,30 @@ from .reader import read_document
 from .extraction import extract_records, metadata, norm, _serial_core
 from .evidence import information
 from .matching import compare, choose, date_key
+
+
+def _has_institution_conflict(expected, best, found):
+    """Ignore shortened aliases/abbreviations of the same institution when best already matches."""
+    if not found or len({norm(x["institution"]) for x in found}) <= 1:
+        return False
+    if not expected or not best or compare(expected, best["institution"], "institution")[0] != "MATCH":
+        return True
+    from .matching import _INSTITUTION_GENERIC_TOKENS
+
+    def core_tokens(val):
+        text = re.sub(r"\brs\.?\b|\brumkit\b", "rumah sakit", str(val or "").lower())
+        return [w for w in re.findall(r"[a-z0-9]+", text) if w and w not in _INSTITUTION_GENERIC_TOKENS]
+
+    best_core = set(core_tokens(best["institution"]))
+    for item in found:
+        cand = item["institution"]
+        if compare(best["institution"], cand, "institution")[0] == "MATCH":
+            continue
+        cand_core = set(core_tokens(cand))
+        if best_core and cand_core and cand_core <= best_core:
+            continue
+        return True
+    return False
 
 
 def make_row(
@@ -152,7 +177,7 @@ def build_rows(document_id, application, pages, records, *, semantic=None):
                 if kind == "address"
                 else "",
                 kind=kind,
-                conflict=kind == "institution" and len({norm(x[key]) for x in found}) > 1,
+                conflict=kind == "institution" and _has_institution_conflict(expected, best, found),
             )
         )
         # The displayed value and primary source must refer to the same candidate.
@@ -167,8 +192,10 @@ def build_rows(document_id, application, pages, records, *, semantic=None):
         found = [
             p for p in people if best and person_key(p.get("name")) == person_key(best["name"])
         ]
+        if best and found:
+            found = [best] + [p for p in found if p is not best]
         for field, key, expected, kind in (
-            ("Nama", "name", name, "text"),
+            ("Nama", "name", name, "person_name"),
             ("Profesi / Keahlian", "role", person.get("keahlian_klasifikasi"), "role"),
         ):
             field_sources = [p for p in found if p.get(key)]
@@ -181,6 +208,8 @@ def build_rows(document_id, application, pages, records, *, semantic=None):
                 )
             observed = field_sources[0][key] if field_sources else ""
             if key == "role" and expected and observed and compare(expected, observed, "role")[0] == "MATCH":
+                conflict = False
+            elif key == "name" and expected and observed and compare(expected, observed, "person_name")[0] == "MATCH":
                 conflict = False
             else:
                 conflict = len({norm(p.get(key)) for p in found if p.get(key)}) > 1
@@ -198,7 +227,7 @@ def build_rows(document_id, application, pages, records, *, semantic=None):
             rows[-1]["detail"].update(
                 person_id=str(person_index), person_name=name, field_label=field
             )
-            if key == "role" and expected and best and norm(name) != norm(best["name"]):
+            if key == "role" and expected and best and person_key(name) != person_key(best["name"]):
                 rows[-1]["note"] += (
                     " Nama pada sumber berbeda; kecocokan profesi tidak mengonfirmasi identitas orang."
                 )
@@ -223,14 +252,18 @@ def build_rows(document_id, application, pages, records, *, semantic=None):
         # With multiple unidentified rows, never combine arbitrary field matches.
         if not found and len(equipment) == 1 and len(application.get("equipment", [])) == 1:
             found = equipment[:1]
+        # Prefer main program-body records (e.g. BAB III) over external attachment pages (LHU/kalibrasi).
+        found.sort(key=lambda item: (bool(item.get("attachment_page")), item.get("page") or 999))
         for key, label in FIELDS.items():
             field_sources = [item for item in found if item.get(key)]
+            primary_sources = [item for item in field_sources if not item.get("attachment_page")]
+            active_sources = primary_sources or field_sources
             rows.append(
                 row(
                     f"Alat {i}: {label}",
                     tool.get(key),
-                    field_sources[0][key] if field_sources else "",
-                    field_sources,
+                    active_sources[0][key] if active_sources else "",
+                    active_sources,
                     group="Pesawat Sinar-X",
                     kind=(
                         "serial"
@@ -241,7 +274,7 @@ def build_rows(document_id, application, pages, records, *, semantic=None):
                         if "tipe" in key
                         else "text"
                     ),
-                    conflict=len({norm(x.get(key)) for x in found if x.get(key)}) > 1,
+                    conflict=len({norm(x.get(key)) for x in active_sources if x.get(key)}) > 1,
                 )
             )
     rows.extend(information(pages, row, semantic=semantic))

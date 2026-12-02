@@ -3,7 +3,7 @@
 import re
 from difflib import SequenceMatcher
 
-INSTITUTION = r"(?:PT|CV|RSUD|RSUP|RS|Rumah\s+Sakit|Klinik|Universitas|Institut|Politeknik|Balai|Koperasi|Yayasan|Badan|Dinas|Puskesmas)"
+INSTITUTION = r"(?:PT|CV|RSUD|RSUP|RSU|RSJ|RSIA|RS|Rumkit|Rumah\s+Sakit|Klinik|Universitas|Institut|Politeknik|Balai|Koperasi|Yayasan|Badan|Dinas|Puskesmas)"
 ADDRESS = r"\b(?:jl|jalan|jln|outlet|cabang|kawasan|desa|kelurahan|kel|dusun|kampung|kecamatan|kec|kabupaten|kab|kota|rt|rw|km|komplek[s]?|komp|gedung|ruko|blok)\b"
 
 
@@ -132,15 +132,33 @@ def ranked_identity_pages(pages, missing, *, toc_fn):
     return [item[2] for item in scored]
 
 
+_LEADING_TITLE_RE = re.compile(
+    r"^(?:(?:prof|drg|drs|dra|dr|ir|hj|h|ns|apt|bd)\.?\s+)+",
+    re.I,
+)
+_TRAILING_TITLE_RE = re.compile(
+    r"(?:,\s*|\s+)(?:"
+    r"Sp\.?\s*[A-Za-z]{1,6}(?:\.[A-Za-z]{1,5})?"
+    r"|\(\s*K\s*\)(?:\s+[A-Za-z.]{1,10}(?:\s+[A-Za-z.]{1,10})?)?"
+    r"|A\.?\s*Md\.?(?:\s*[A-Za-z]{2,6})?"
+    r"|A\.?\s*M\.?\s*R\.?"
+    r"|S\.?\s*Tr\.?(?:\s*[A-Za-z]{2,6})?"
+    r"|(?:S|M|D)\s*\.\s*(?:T|Si|Kom|Pd|Sc|Kes|Kep|Keb|Farm|Gz|Sos|Hum|H|E|M)(?:\s*\.\s*[A-Za-z]{2,6})?\.?"
+    r"|(?:MARS|MKM|SKM|M\.?\s*Kes|Ph\.?\s*D|Apt|Ns)\.?"
+    r")\.?\s*$",
+    re.I,
+)
+
+
 def _strip_name_titles(value):
     value = str(value or "").strip()
-    value = re.sub(r"^(?:(?:prof|dr|drs|dra|ir|h|hj)\.?\s+)+", "", value, flags=re.I)
-    return re.sub(
-        r",?\s+(?:(?:S|M|D)\.?\s*(?:T|Si|Kom|Pd|Sc|Kes|H|E)\.?|Ph\.?D\.?)\s*$",
-        "",
-        value,
-        flags=re.I,
-    )
+    value = _LEADING_TITLE_RE.sub("", value).strip()
+    for _ in range(5):
+        updated = _TRAILING_TITLE_RE.sub("", value).strip(" ,.")
+        if updated == value or not updated:
+            break
+        value = updated
+    return value
 
 
 def person_key(value):

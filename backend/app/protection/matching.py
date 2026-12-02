@@ -5,7 +5,7 @@ from datetime import datetime
 from difflib import SequenceMatcher
 from .extraction import norm
 from .evidence import compact
-from .identity import person_similarity
+from .identity import person_key, person_similarity
 
 MONTHS = {
     m: i
@@ -89,6 +89,17 @@ def compare(expected, observed, kind="text"):
                 90,
                 "Profesi PPR sesuai (skor aturan 90%); rincian keahlian/klasifikasi belum seluruhnya tercantum. Skor ini bukan verifikasi kompetensi.",
             )
+    if kind == "person_name":
+        pk_a, pk_b = person_key(expected), person_key(observed)
+        if pk_a and pk_b and pk_a == pk_b:
+            if norm(expected) == norm(observed):
+                return "MATCH", 100, "Nilai sesuai setelah normalisasi format."
+            return "MATCH", 98, "Nama petugas sesuai; variasi gelar akademik/profesi diabaikan."
+        return (
+            "REVIEW",
+            round(person_similarity(expected, observed) * 100, 1),
+            "Ada perbedaan nilai nama inti petugas; periksa bukti sumber.",
+        )
     if a == b:
         if kind == "role" and norm(expected) != norm(observed):
             return "MATCH", 95, "Profesi setara (skor aturan 95%); uraian jabatan/lokasi berbeda."
@@ -278,7 +289,10 @@ _ADDRESS_GENERIC_TOKENS = _ADMIN_STOPWORDS | {
 
 
 def address_tokens(value):
-    text = value.lower()
+    text = str(value or "").lower()
+    # Normalize decimal quantities (e.g. "KM 5,2" vs "KM. 5.2") and hyphenated house numbers ("183-E" vs "183E").
+    text = re.sub(r"(\d+)[,.](\d+)", r"\1.\2", text)
+    text = re.sub(r"\b(\d+)\s*-\s*([a-z])\b", r"\1\2", text)
     for short, full in (
         (r"jl[n]?", "jalan"),
         ("kab", "kabupaten"),
@@ -294,7 +308,47 @@ def address_tokens(value):
         (r"ds", "desa"),
     ):
         text = re.sub(rf"\b{short}\b\.?", full + " ", text)
-    return set(re.findall(r"[a-z]+|\d+[a-z]?", text))
+    raw_tokens = re.findall(r"[a-z]+|\d+(?:\.\d+)?[a-z]?", text)
+    normalized_tokens = set()
+    for tok in raw_tokens:
+        if tok[0].isdigit() and not (tok.isdigit() and len(tok) == 5):
+            tok = re.sub(r"^0+(?=\d)", "", tok)
+        normalized_tokens.add(tok)
+    return normalized_tokens
+
+
+def _is_postal_token(tok: str) -> bool:
+    return tok.isdigit() and len(tok) == 5 and tok[0] != "0"
+
+
+def _same_street_with_initials(raw_a: str, raw_b: str) -> bool:
+    """Allow middle initial / honorific variations in multi-word named streets (e.g. 'Tgk Moh. Daud Beureueh' vs 'Tgk. H. M. Daud Beureueh') without relaxing abbreviations like 'Jend.' vs 'Jenderal'."""
+    ta = re.findall(r"[a-z0-9]+", re.sub(r"\([^)]*\)", " ", str(raw_a or "")).lower())
+    tb = re.findall(r"[a-z0-9]+", re.sub(r"\([^)]*\)", " ", str(raw_b or "")).lower())
+    if len(ta) < 4 or len(tb) < 4 or ta[0] != tb[0] or ta[-2:] != tb[-2:]:
+        return False
+    mid_a, mid_b = ta[1:-2], tb[1:-2]
+    if not mid_a or not mid_b:
+        return False
+    honorifics = {"h", "hj"}
+    filt_a = [t for t in mid_a if t not in honorifics]
+    filt_b = [t for t in mid_b if t not in honorifics]
+    if not filt_a or not filt_b or len(filt_a) != len(filt_b):
+        return False
+    return all(
+        wa == wb or (min(len(wa), len(wb)) == 1 and wa[0] == wb[0])
+        for wa, wb in zip(filt_a, filt_b)
+    )
+
+
+def _extract_admin_city(value: str) -> str:
+    m = re.search(
+        r"\b(?:kota|kabupaten|kab)\b\.?\s*([a-z][a-z ]{1,30}?)"
+        r"(?=,|\.|;|\b(?:prov|provinsi|kalimantan|jawa|sumatera|sulawesi|papua|bali|nusa|maluku|riau|aceh|banten)\b|\d|$)",
+        str(value or ""),
+        re.I,
+    )
+    return norm(m.group(1)) if m else ""
 
 
 def compare_address(expected, observed):
@@ -302,16 +356,20 @@ def compare_address(expected, observed):
     score = round(200 * len(left & right) / max(1, len(left) + len(right)), 1)
 
     # Street/landmark and numeric components must agree: high overlap alone can hide another outlet.
-    def street(value):
-        normalized = re.sub(r"\bkomp(?:lek[s]?)?\b\.?", "komplek", value, flags=re.I)
+    def street(value, *, strip_parens: bool = False):
+        cleaned = re.sub(r"\([^)]*\)", " ", value) if strip_parens else value
+        # Preserve decimal commas inside KM markers (e.g. "KM 5,2") before comma-splitting street names.
+        cleaned = re.sub(r"(\d),(\d)", r"\1.\2", cleaned)
+        normalized = re.sub(r"\bkomp(?:lek[s]?)?\b\.?", "komplek", cleaned, flags=re.I)
         normalized = re.sub(r"\b(?:gdg|gd)\b\.?", "gedung", normalized, flags=re.I)
+        stop_tail = r"(?=,|\bno(?:mor)?\.?\s*(?::\s*)?\d|\b(?:rt|rw|kel(?:urahan)?|kec(?:amatan)?|kab(?:upaten)?|kota|prov(?:insi)?)\b|$)"
         hit = re.search(
-            r"\b(?:jl[n]?\.?|jalan)\s+(.+?)(?=,|\bno(?:mor)?\.?\s*\d|$)", normalized, re.I
+            r"\b(?:jln?(?:\.\s*|\s+)|jalan\s+)(.+?)" + stop_tail, normalized, re.I
         )
         if hit:
             return ("street", norm(hit.group(1)), hit.group(1))
         landmark = re.search(
-            r"\b(?:komplek|kawasan|gedung|ruko|blok)\s+(.+?)(?=,|\bno(?:mor)?\.?\s*\d|$)",
+            r"\b(?:komplek|kawasan|gedung|ruko|blok)\s+(.+?)" + stop_tail,
             normalized,
             re.I,
         )
@@ -319,16 +377,33 @@ def compare_address(expected, observed):
 
     a_kind, a, a_raw = street(expected)
     b_kind, b, b_raw = street(observed)
+    if a and b and a_kind == b_kind and a != b:
+        _, a_np, _ = street(expected, strip_parens=True)
+        _, b_np, b_raw_np = street(observed, strip_parens=True)
+        if a_np == b_np:
+            a, b, b_raw = a_np, b_np, b_raw_np
+    street_exact = bool(a and b and a_kind == b_kind and (a == b or _same_street_with_initials(a_raw, b_raw)))
+
     numbers_a = {s for s in left if s[0].isdigit()}
     numbers_b = {s for s in right if s[0].isdigit()}
-    conflict = bool(numbers_a and numbers_b and numbers_a != numbers_b)
+    postal_a = {s for s in numbers_a if _is_postal_token(s)}
+    postal_b = {s for s in numbers_b if _is_postal_token(s)}
+    addr_nums_a = numbers_a - postal_a
+    addr_nums_b = numbers_b - postal_b
+    postal_conflict = bool(postal_a and postal_b and postal_a != postal_b)
+    addr_num_conflict = bool(addr_nums_a and addr_nums_b and addr_nums_a != addr_nums_b)
+    conflict = postal_conflict or addr_num_conflict
 
-    content_a = left - _ADMIN_STOPWORDS
-    content_b = right - _ADMIN_STOPWORDS
+    content_a = left - _ADMIN_STOPWORDS - (postal_a if not postal_b else set())
+    content_b = right - _ADMIN_STOPWORDS - (postal_b if not postal_a else set())
     min_content = min(len(content_a), len(content_b))
     content_overlap = len(content_a & content_b) / max(1, min_content) if min_content else 0
 
-    if a and b and a_kind == b_kind and a == b and not conflict:
+    admin_a, admin_b = _extract_admin_city(expected), _extract_admin_city(observed)
+    admin_conflict = bool(admin_a and admin_b and admin_a != admin_b)
+    same_admin_city = bool(admin_a and admin_b and admin_a == admin_b)
+
+    if street_exact and not conflict and not admin_conflict:
         if score >= 85:
             # Retain a less-than-perfect score for variations beyond punctuation alone.
             return (
@@ -336,7 +411,9 @@ def compare_address(expected, observed):
                 min(score, 99),
                 "Komponen alamat proyek sesuai; singkatan/pengulangan atau cakupan penulisan berbeda.",
             )
-        if content_overlap >= 0.85 and min_content >= 3:
+        if (content_overlap >= 0.85 and min_content >= 3) or (
+            same_admin_city and content_overlap >= 0.70 and min_content >= 3
+        ):
             effective_score = max(
                 score, min(95.0, round(0.5 * score + 0.5 * (content_overlap * 100), 1))
             )
@@ -379,12 +456,21 @@ def compare_address(expected, observed):
 
 def choose(records, key, expected):
     choices = [r for r in records if r.get(key)]
+    if key == "project_address" and expected:
+        def _addr_rank(r):
+            status, sc, _ = compare_address(expected, r[key])
+            status_prio = 2 if status == "MATCH" else 1 if status == "REVIEW" else 0
+            early_page = 1 if (r.get("page") or 999) <= 3 else 0
+            raw_seq = SequenceMatcher(None, norm(expected), norm(r[key])).ratio()
+            return (status_prio, early_page if status == "MATCH" else 0, sc or 0.0, raw_seq, -(r.get("page") or 999))
+
+        return max(choices, key=_addr_rank, default=None)
     return max(
         choices,
         key=lambda r: (
-            person_similarity(expected, r[key])
+            (person_similarity(expected, r[key]), -(r.get("page") or 999))
             if key == "name"
-            else SequenceMatcher(None, norm(expected), norm(r[key])).ratio()
+            else (SequenceMatcher(None, norm(expected), norm(r[key])).ratio(), -(r.get("page") or 999))
         ),
         default=None,
     )

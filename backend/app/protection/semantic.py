@@ -209,7 +209,16 @@ _DOSE_ESTABLISHED_RE = re.compile(
     re.I,
 )
 _ANNUAL_DOSE_RE = re.compile(
-    r"(\d[\d.,]*)\s*(mSv|µSv|μSv|uSv|Sv)(?:\s*\([^()]{1,40}\))?\s*(?:/\s*(?:tahun|thn\.?|th\.?|year|yr)|per\s+tahun)\b",
+    r"(\d[\d.,]*)\s*(mSv|µSv|μSv|uSv|Sv)(?:\s*\([^()]{1,40}\))?\s*(?:/\s*(?:tahun|thn\.?|th\.?|year|yr)|per\s*tahun)\b",
+    re.I,
+)
+_ANNUAL_IMPLICIT_DOSE_RE = re.compile(
+    r"(\d[\d.,]*)\s*(mSv|µSv|μSv|uSv|Sv)\b(?!\s*/\s*(?:jam|hari|minggu|bulan|h|hr|day|wk|mo)\b)",
+    re.I,
+)
+_ANNUAL_PHRASE_RE = re.compile(
+    r"\b(?:ditetapkan|menetapkan|diterapkan|sebagai)\s+pembatas\s+dosis\s+(?:tahunan|per\s*tahun)\b|"
+    r"\bpembatas\s+dosis\s+tahunan\s+(?:untuk|pekerja|masyarakat|sebesar|instalasi)\b",
     re.I,
 )
 _DOSE_WORKER_RE = re.compile(
@@ -240,7 +249,15 @@ def _categorized_annual_constraint_values(quote: str) -> dict[str, set[tuple[str
         "general": set(),
     }
     prev_end = 0
-    for match in _ANNUAL_DOSE_RE.finditer(quote):
+    matches = list(_ANNUAL_DOSE_RE.finditer(quote))
+    if not matches and _ANNUAL_PHRASE_RE.search(quote):
+        # Support sentences like "pembulatan menjadi 1,0 mSv dan ditetapkan sebagai pembatas dosis tahunan pekerja".
+        matches = list(_ANNUAL_IMPLICIT_DOSE_RE.finditer(quote))
+    has_local_table_contrast = bool(
+        re.search(r"BAPETEN\s*\(\s*NASIONAL\s*\)", quote, re.I)
+        and re.search(r"\(\s*LOKAL\s*\)", quote, re.I)
+    )
+    for match in matches:
         before = quote[max(0, match.start() - 100) : match.start()]
         nbd_pos = max((m.start() for m in _NBD_TERM_RE.finditer(before)), default=-1)
         if nbd_pos >= 0:
@@ -248,20 +265,34 @@ def _categorized_annual_constraint_values(quote: str) -> dict[str, set[tuple[str
             if not (cue_pos > nbd_pos or _FRACTION_NBD_RE.search(before)):
                 prev_end = match.end()
                 continue
-        after = quote[match.end() : match.end() + 24]
+        after = quote[match.end() : match.end() + 45]
+        # Skip raw measurement values followed immediately by rounding ("... 0,8 mSv, selanjutnya dilakukan pembulatan menjadi 1,0 mSv")
+        if re.match(r"^\s*,\s*(?:selanjutnya\s+)?(?:dilakukan\s+)?pembulatan\s+menjadi\b", after, re.I):
+            prev_end = match.end()
+            continue
         if _FORMULA_LEFT_OP_RE.search(before) and _FORMULA_EQUALS_RESULT_RE.match(after):
             continue
-        local_before = quote[max(prev_end, match.start() - 120) : match.start()]
+        val_norm = _normalize_dose_number(match.group(1))
+        unit = match.group(2).replace("μ", "µ").lower()
+        # In comparative Nasional-vs-Lokal tables (e.g. BAPETEN 20 mSv vs Lokal 10 mSv), skip Nasional NBD 20 mSv.
+        if has_local_table_contrast and val_norm == "20" and unit == "msv":
+            prev_end = match.end()
+            continue
+        local_before = quote[max(prev_end, match.start() - 260) : match.start()]
+        local_after = re.split(r"[.!?](?:\s|$)|\bUntuk\b", quote[match.end() : match.end() + 80], maxsplit=1)[0]
         w_pos = max((m.start() for m in _DOSE_WORKER_RE.finditer(local_before)), default=-1)
         p_pos = max((m.start() for m in _DOSE_PUBLIC_RE.finditer(local_before)), default=-1)
         if p_pos > w_pos:
             category = "public"
         elif w_pos >= 0:
             category = "worker"
+        elif _DOSE_PUBLIC_RE.search(local_after):
+            category = "public"
+        elif _DOSE_WORKER_RE.search(local_after):
+            category = "worker"
         else:
             category = "general"
-        unit = match.group(2).replace("μ", "µ").lower()
-        by_category[category].add((_normalize_dose_number(match.group(1)), unit))
+        by_category[category].add((val_norm, unit))
         prev_end = match.end()
     return by_category
 
@@ -278,7 +309,7 @@ def _is_unambiguous_operational_dose(doses) -> bool:
     if not all_current and any(_DOSE_AMBIGUOUS_STAGE_RE.search(d["quote"]) for d in doses):
         return False
     first_quote = doses[0]["quote"]
-    if not (_DOSE_ESTABLISHED_RE.search(first_quote) and _ANNUAL_DOSE_RE.search(first_quote)):
+    if not (_DOSE_ESTABLISHED_RE.search(first_quote) and (_ANNUAL_DOSE_RE.search(first_quote) or _ANNUAL_PHRASE_RE.search(first_quote))):
         return False
     merged: dict[str, set[tuple[str, str]]] = {
         "worker": set(),
@@ -300,19 +331,20 @@ def _is_unambiguous_operational_dose(doses) -> bool:
 
 
 def protection_fallback(pages):
-    from .evidence import legal_section, law_key, REQUIRED_LAWS, toc
+    from .evidence import legal_section, law_key, REQUIRED_LAWS, toc, bab1_scope_pages
     from .dose import dose_statements
 
     result, warnings = {}, []
+    law_scope = bab1_scope_pages(pages)
     sections = legal_section(pages)
     # Exact reference identity triggers retrieval, never a compliance decision.
     text = " ".join(p["text"] for p in sections)
     has_legal_section = bool(sections) and any(LAW.search(p["text"]) for p in sections)
     complete = set(REQUIRED_LAWS) <= {law_key(*m.groups()) for m in LAW.finditer(text)}
     if not complete and not has_legal_section:
-        has_any_law = any(LAW.search(p["text"]) for p in pages if not toc(p["text"]))
+        has_any_law = any(LAW.search(p["text"]) for p in law_scope if not toc(p["text"]))
         if has_any_law:
-            evidence, notes = recover("laws", pages)
+            evidence, notes = recover("laws", law_scope)
             result["legal_sections"] = sections + [
                 {"page": e["page"], "text": e["quote"], "method": "llm"} for e in evidence
             ]
@@ -328,7 +360,8 @@ def protection_fallback(pages):
     active = [e for e in doses if _DOSE_CURRENT_RE.search(e["quote"])]
     if len({e["quote"] for e in active}) != 1:
         has_established_dose = any(
-            _DOSE_ESTABLISHED_RE.search(d["quote"]) and _ANNUAL_DOSE_RE.search(d["quote"])
+            _DOSE_ESTABLISHED_RE.search(d["quote"])
+            and (_ANNUAL_DOSE_RE.search(d["quote"]) or _ANNUAL_PHRASE_RE.search(d["quote"]))
             for d in doses
         )
         dose_calls = 1 if (_is_unambiguous_operational_dose(doses) or has_established_dose) else 3

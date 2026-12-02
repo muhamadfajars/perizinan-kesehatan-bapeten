@@ -136,6 +136,42 @@ def _find_legal_stop(text: str, start_pos: int = 0, open_sec: str = ""):
         return cand
 
 
+_BAB1_START_RE = re.compile(r"(?im)^\s*BAB\s+(?:I|1)\b(?!\s*[.\dI])")
+_BAB2_START_RE = re.compile(r"(?im)^\s*BAB\s+(?:II|2)\b(?!\s*[.\dI])")
+
+
+def bab1_scope_pages(pages):
+    """Restrict legal-basis inspection strictly to BAB I when the document uses BAB structure."""
+    started = False
+    scoped = []
+    for page in pages:
+        text = page["text"]
+        if toc(text):
+            continue
+        if not started:
+            m1 = _BAB1_START_RE.search(text)
+            if not m1:
+                continue
+            started = True
+            slice_text = text[m1.start() :]
+            m2 = _BAB2_START_RE.search(slice_text)
+            if m2:
+                before_bab2 = slice_text[: m2.start()].strip()
+                if before_bab2:
+                    scoped.append({**page, "text": before_bab2})
+                break
+            scoped.append({**page, "text": slice_text})
+        else:
+            m2 = _BAB2_START_RE.search(text)
+            if m2:
+                before_bab2 = text[: m2.start()].strip()
+                if before_bab2:
+                    scoped.append({**page, "text": before_bab2})
+                break
+            scoped.append(page)
+    return scoped or pages
+
+
 def _legal_prose_fallback(pages):
     strong_framing_re = re.compile(
         r"(?:dasar\s+hukum|landasan\s+hukum|acuan\s+(?:hukum|peraturan|regulasi)|referensi\s+(?:hukum|peraturan|regulasi))",
@@ -144,13 +180,30 @@ def _legal_prose_fallback(pages):
     framing_re = re.compile(
         r"(?:dasar\s+hukum|landasan\s+hukum|acuan\s+(?:hukum|peraturan|regulasi)|"
         r"referensi\s+(?:hukum|peraturan|regulasi)|"
-        r"(?:dengan\s+acuan|mengacu\s+pada|berpedoman\s+pada)\s+(?:berbagai\s+|beberapa\s+)?(?:dasar\s+hukum|landasan\s+hukum|peraturan|regulasi|referensi|ketentuan)|"
+        r"(?:dengan\s+acuan|mengacu\s+pada|berpedoman\s+pada)\s+(?:berbagai\s+|beberapa\s+)?(?:dasar\s+hukum|landasan\s+hukum|peraturan(?:[\s-]+peraturan|[\s-]+perundang[\s-]+undangan)?|regulasi|referensi|ketentuan)|"
         r"(?:dibuat|disusun)\s+(?:sesuai\s+(?:dengan\s+)?amanat|berdasarkan\s+(?:ketentuan\s+)?peraturan\s+perundang[\s-]*undangan)|"
         r"sesuai\s+(?:dengan\s+)?amanat\s+(?:PP|Peraturan|Undang|UU|Perba|Perka)\b|"
         r"peraturan\s+perundang[\s-]*undangan\s+yang\s+(?:berlaku|menjadi\s+(?:dasar|acuan|landasan|pedoman|rujukan)))",
         re.I,
     )
     sent_end_re = re.compile(r"(?<!\bPT)(?<!\bCV)(?<!\bNo)(?<!\bUU)(?<!\bPP)[.!?](?=\s)", re.I)
+
+    def _is_wrapped_continuation(prev_text: str, next_text: str) -> bool:
+        prev = prev_text.rstrip()
+        nxt = next_text.lstrip()
+        if not prev or not nxt:
+            return False
+        if re.match(r"^(?:BAB\b|\d+\.\d+\s|[IVXLCDM]+\.\d+\s)", nxt, re.I):
+            return False
+        if not re.search(r"[.!?:)\"'»]$", prev):
+            return True
+        if re.search(
+            r"(?:\b(?:No|Nomor|Th|Thn|UU|PP|St|Dr|Ir)\.|,\s*|\b(?:Peraturan|Perba|Perka|BAPETEN|Pemerintah|Presiden|Menteri|serta|dan|atau|tentang|pada))$",
+            prev,
+            re.I,
+        ):
+            return True
+        return bool(re.match(r"^(?:[a-z]|No\.?\s*\d|Nomor\s*\d|\d+\s+Tahun\b|tentang\b)", nxt))
 
     for idx, page in enumerate(pages):
         text = page["text"]
@@ -159,6 +212,15 @@ def _legal_prose_fallback(pages):
         for match in framing_re.finditer(text):
             para_break = text.rfind("\n\n", 0, match.start())
             base_start = para_break + 2 if para_break != -1 else 0
+            # Step further back across double-spaced wraps when prior blank line broke mid-sentence
+            while base_start > 2:
+                prev_end = base_start - 2
+                prev_break = text.rfind("\n\n", 0, prev_end)
+                prev_start = prev_break + 2 if prev_break != -1 else 0
+                if _is_wrapped_continuation(text[prev_start:prev_end], text[base_start:]):
+                    base_start = prev_start
+                else:
+                    break
             sent_start = base_start
             for sm in sent_end_re.finditer(text, base_start, match.start()):
                 sent_start = sm.end()
@@ -169,8 +231,15 @@ def _legal_prose_fallback(pages):
             span_end = stop_cand.start() if stop_cand else len(text)
             raw_span = text[sent_start:span_end]
 
-            # Trim after contiguous law-bearing paragraphs separated by double newlines.
-            chunks = re.split(r"\n\s*\n", raw_span)
+            # Merge spurious blank lines from wide-spaced PDFs before trimming after law-bearing paragraphs.
+            raw_chunks = [c for c in re.split(r"\n\s*\n", raw_span) if c.strip()]
+            chunks = []
+            for c in raw_chunks:
+                if chunks and _is_wrapped_continuation(chunks[-1], c):
+                    chunks[-1] = chunks[-1].rstrip() + " " + c.lstrip()
+                else:
+                    chunks.append(c)
+
             if len(chunks) > 1:
                 kept = []
                 saw_law = False
@@ -185,7 +254,7 @@ def _legal_prose_fallback(pages):
                         kept.append(c)
                 span_text = "\n\n".join(kept).strip()
             else:
-                span_text = raw_span.strip()
+                span_text = chunks[0].strip() if chunks else raw_span.strip()
 
             if not span_text:
                 continue
@@ -219,7 +288,8 @@ def _legal_prose_fallback(pages):
 
 
 def legal_section(pages):
-    """Find a legal-reference heading regardless of its section number."""
+    """Find a legal-reference heading or BAB I legal-basis prose, scoped strictly to BAB I when BAB chapters exist."""
+    scope_pages = bab1_scope_pages(pages)
     result = []
     active = False
     open_sec = ""
@@ -245,7 +315,7 @@ def legal_section(pages):
         r"(?:\s*:[ \t]*$|\s*:[ \t]*(?=(?:\d+[.)]|[A-Za-z][.)]|[-•*]|(?:Undang|Peraturan|Keputusan|UU|PP|Perba|Perka|Kepka)\b))|\s{2,}(?=(?:\d+[.)]|[A-Za-z][.)]|[-•*]|(?:Undang|Peraturan|Keputusan|UU|PP|Perba|Perka|Kepka)\b))|[ \t]*$)",
         re.I,
     )
-    for page in pages:
+    for page in scope_pages:
         text = page["text"]
         if toc(text):
             continue
@@ -269,7 +339,7 @@ def legal_section(pages):
             result.clear()
     if any(LAW.search(r["text"]) for r in result):
         return result
-    return _legal_prose_fallback(pages)
+    return _legal_prose_fallback(scope_pages)
 
 
 _ZONE_HEADING_RE = re.compile(
@@ -647,8 +717,13 @@ def information(pages, make_row, *, semantic=None):
                         found_pages.add(p["page"])
                         if len(found) >= 2:
                             break
-        if not visual and not semantic.get("dose_review"):
-            found = found[:1]
+        if not visual:
+            if not semantic.get("dose_review"):
+                found = found[:1]
+            if found and found[0].get("continuation"):
+                cont = found[0]["continuation"]
+                if not any(item.get("page") == cont["page"] for item in found):
+                    found = [*found, cont]
         if "dosis" in title.lower():
             note = "Pastikan angka batas dosis tidak melebihi Nilai Batas Dosis (NBD) ketentuan BAPETEN."
         else:

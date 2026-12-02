@@ -1609,5 +1609,142 @@ class ProtectionTests(unittest.TestCase):
         self.assertEqual(h_ctrl["detail"]["pages"][0], 15)
 
 
+    def test_healthcare_identity_metadata_laws_dose_personnel_and_equipment_rules(self):
+        from app.protection.dose import dose_statements
+        from app.protection.evidence import legal_section, LAW, law_key
+        from app.protection.extraction import _kv_equipment_records, _kv_personnel_records, native_identity
+        from app.protection.semantic import _is_unambiguous_operational_dose
+
+        # 1. RSU/RSJ/RSIA prefixes + header noise stripping + prose filtering + vendor exclusion
+        ident_pages = [
+            page("RSU Harapan Bersama\nJl. Lingkar Contoh KM 5.2, Kec. Tengah, Kab. Baru. Telp (0511) 123456\nTAHUN 2026", 1),
+            page("RS. Harapan Bersama\nJl. Lingkar Contoh KM. 5,2, Kab. Baru, Provinsi Selatan\nHal : LEMBAR PENGESAHAN\nRevisi : 0", 2),
+            page("RSU Harapan Bersama mempunyai komitmen penuh terhadap proteksi radiasi.", 3),
+            page("Laporan Hasil Uji Kesesuaian\nPT. Vendor Alat Indonesia\nAlamat : Jl. Vendor No. 99", 25),
+        ]
+        ident = native_identity(ident_pages)
+        insts = [r["institution"] for r in ident if r.get("institution")]
+        addrs = [r["project_address"] for r in ident if r.get("project_address")]
+        self.assertIn("RSU Harapan Bersama", insts)
+        self.assertFalse(any("mempunyai komitmen" in x or "Vendor" in x for x in insts))
+        self.assertTrue(all("Telp" not in a and "TAHUN 2026" not in a and "Revisi" not in a and "Hal" not in a for a in addrs))
+        # Address variations match cleanly while preserving strict number conflicts
+        self.assertEqual(
+            compare(
+                "Jl.Lingkar Contoh KM 5,2 , Kab. Baru, Selatan 73111",
+                "Jl Lingkar Contoh KM. 5.2, Kec. Tengah, Kab. Baru, Provinsi Selatan.",
+                "address",
+            )[0],
+            "MATCH",
+        )
+        self.assertEqual(
+            compare(
+                "Jl. Tgk Moh. Contoh Satu No. 183E , Kota Banda Baru Aceh",
+                "JL. Tgk. H. M. Contoh Satu, Nomor 183-E, Kota Banda Baru",
+                "address",
+            )[0],
+            "MATCH",
+        )
+        self.assertEqual(
+            compare(
+                "Jalan Raya Contoh , RT 02/RW 01, Kec. Kepanjen , Kab. Malang",
+                "Jl. Raya Contoh RT 02/01, Kecamatan Kepanjen Kabupaten Malang",
+                "address",
+            )[0],
+            "MATCH",
+        )
+        self.assertEqual(
+            compare(
+                "Jl. Kesehatan No. 2 , Kota Pekanbaru Riau",
+                "Jl. Kesehatan no.02 Provinsi Riau",
+                "address",
+            )[0],
+            "MATCH",
+        )
+
+        # 2. Metadata: colonless Nomor/Tanggal, structured numeric codes, No. Dok, header priority vs attachment
+        meta_pages = [
+            page("PROGRAM PROTEKSI\nNo. Dok : 441.3.2/61\nTanggal : 19 Juni 2026", 1),
+            page("PROGRAM PROTEKSI\nNo. Dok : 441.3.2/61\nTanggal : 15 Juni 2026\nDisahkan oleh Direktur 20 Juni 2026", 2),
+            page("LAPORAN HASIL UJI KESESUAIAN\nNo : LHU/999/IX/2025\nTanggal : 08 September 2025", 20),
+        ]
+        m = metadata(meta_pages)
+        self.assertEqual([x["value"] for x in m["number"]], ["441.3.2/61"])
+        self.assertEqual({x["value"] for x in m["date"]}, {"19 Juni 2026", "15 Juni 2026"})
+
+        m_nocolon = metadata([
+            page("Nomor  035/02/RS/VI/2026\nTanggal  1/09/2026", 2),
+            page("LEMBAR PENGESAHAN\nDisahkan oleh Direktur 12/09/2026", 2),
+        ])
+        self.assertEqual([x["value"] for x in m_nocolon["number"]], ["035/02/RS/VI/2026"])
+        self.assertEqual([x["value"] for x in m_nocolon["date"]], ["1/09/2026"])
+
+        # 3. BAB I scoped laws + double-spaced PDF wraps
+        law_pages = [
+            page(
+                "BAB I\nPENDAHULUAN\nLatar belakang ini disusun sesuai dengan amanat Peraturan Pemerintah No.\n\n"
+                "28 Tahun 2025, mempertimbangkan Peraturan Pemerintah No. 45 Tahun 2023, Peraturan BAPETEN\n\n"
+                "No. 5 tahun 2025 tentang Standar Usaha, serta Perba BAPETEN No. 4\n\n"
+                "tahun 2020 tentang Keselamatan Radiasi.",
+                5,
+            ),
+            page("BAB II\nORGANISASI\nBerdasarkan Perba Nomor 4 Tahun 2013 dalam uraian tugas.", 10),
+        ]
+        ls = legal_section(law_pages)
+        keys = {law_key(*hit.groups()) for s in ls for hit in LAW.finditer(s["text"])}
+        self.assertEqual(keys, {("PP", "28", "2025"), ("PP", "45", "2023"), ("Perba", "5", "2025"), ("Perba", "4", "2020")})
+
+        # 4. Dose statements: no-space period boundary, rounding-to-constraint, next-page continuation
+        dose_p = [
+            page("Hasil uji 0 mSv.Sebagai acuan pembatas dosis diambil 0,8 mSv, selanjutnya dilakukan pembulatan menjadi 1,0 mSv dan ditetapkan sebagai pembatas dosis tahunan pekerja radiasi.\nPembatas dosis tahunan untuk masyarakat mengacu Perka 4/2013 sebesar 0,3 mSv per tahun.", 17),
+        ]
+        ds = dose_statements(dose_p)
+        self.assertTrue(_is_unambiguous_operational_dose(ds))
+        cont_pages = [
+            page("Tabel 5. Nilai Pembatas Dosis\nBAPETEN (NASIONAL) 20 mSv/Tahun\nRS Contoh (LOKAL) 10 mSv/Tahun", 16),
+            page("PROGRAM PROTEKSI\nHalaman 17 dari 25\nUntuk anggota masyarakat ditetapkan Dosis Efektif sebesar 0.3 mSv pertahun.", 17),
+        ]
+        ds_cont = dose_statements(cont_pages)
+        self.assertTrue(ds_cont and ds_cont[0].get("continuation", {}).get("page") == 17)
+        self.assertIn("0.3 mSv pertahun", ds_cont[0]["quote"])
+
+        # 5. Personnel title normalization & dotless numbered/unnumbered roles + dual role
+        self.assertEqual(compare("Dr. dr. Budi Santoso, Sp. Rad", "Prof. Dr. dr. Budi Santoso, Sp.Rad, (K) RI", "person_name")[0], "MATCH")
+        self.assertEqual(compare("Siti Rahma", "Siti Rahma, A.Md.Kes", "person_name")[0], "MATCH")
+        self.assertEqual(compare("Siti Rahma", "Siti Rahmi, A.Md.Kes", "person_name")[0], "REVIEW")
+        kv_pers = _kv_personnel_records([
+            page(
+                "3  Petugas Proteksi Radiasi\nNama : Ani Putri, A.Md.Rad\n"
+                "4  Radiografer\nNama : Ani Putri, A.Md.Rad\n"
+                "Radiografer\nNama : Budi Jaya, AMR",
+                8,
+            )
+        ])
+        self.assertEqual(len(kv_pers), 3)
+
+        # 6. Equipment: healthcare labels, Data tabung, Data kolimator exclusion, insersi priority, letter-spacing, cross-page split
+        kv_eq = _kv_equipment_records([
+            page(
+                "Data pesawat\nMerk pesawat sinar-X : CanonMed\nTipe/model pesawat sinar-X : u D R 5 6 6 i - A\n"
+                "No. Seri pesawat sinar-X : 2 9 4 2 4 8\n",
+                18,
+            ),
+            page(
+                "Data tabung\nPabrikan/Merk : Canon\nTipe/Model : E 7 8 7 6\n"
+                "No. Seri tabung : 20G225\nNomor seri insersi 0F1376\ntabung sinar X\n"
+                "Data kolimator\nPabrikan/Merk : Shimadzu\nNo. Seri : COL-999",
+                19,
+            ),
+        ])
+        self.assertEqual(len(kv_eq), 2)
+        self.assertEqual(kv_eq[0]["tipe_unit"], "uDR566i-A")
+        self.assertEqual(kv_eq[0]["nomor_seri_unit"], "294248")
+        self.assertEqual(kv_eq[1]["nomor_seri_unit"], "294248")
+        self.assertEqual(kv_eq[1]["merk_tabung"], "Canon")
+        self.assertEqual(kv_eq[1]["tipe_tabung"], "E7876")
+        self.assertEqual(kv_eq[1]["nomor_seri_tabung"], "0F1376")
+        self.assertFalse(any(r.get("nomor_seri_unit") == "COL-999" for r in kv_eq))
+
+
 if __name__ == "__main__":
     unittest.main()
