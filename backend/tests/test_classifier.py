@@ -155,12 +155,13 @@ class TestClassifier(unittest.TestCase):
                 "Surat Penugasan / Keterangan Kerja",
             ),
             ("dokumen perawatan Fasilitas Radiodiagnostik.pdf", "unknown", None),
-            ("DOKUMEN TEKNIS RSH KEPANJEN.pdf", "unknown", None),
+            ("Dokumen Program Perawatan Pesawat Sinar-X.pdf", "perawatan", None),
+            ("DOKUMEN TEKNIS RSH KEPANJEN.pdf", "teknis", None),
             ("Daftar Pemakai TLD.pdf", "unknown", None),
             ("Petugas TLD.pdf", "unknown", None),
-            ("250169011_KTUN_Sertifikat_UK jiwa aceh.pdf", "unknown", None),
-            ("LHU Uji Kesesuaian.pdf", "unknown", None),
-            ("SIP dokter.pdf", "unknown", None),
+            ("250169011_KTUN_Sertifikat_UK jiwa aceh.pdf", "kesesuaian", None),
+            ("LHU Uji Kesesuaian.pdf", "kesesuaian", None),
+            ("SIP dokter.pdf", "personel", "SIP / SIPR / SIKR"),
         ]
         for name, category, subtype in cases:
             with self.subTest(name=name):
@@ -169,15 +170,24 @@ class TestClassifier(unittest.TestCase):
         for text in (
             "Untuk melaksanakan program proteksi dan keselamatan radiasi, petugas ditunjuk.",
             "Memastikan seluruh fungsi alat bekerja sesuai spesifikasi pabrikan.",
-            "DOKUMEN PROGRAM PERAWATAN FASILITAS RADIOLOGI",
-            "DOKUMEN TEKNIS FASILITAS",
             "DAFTAR PEMAKAI TLD",
-            "SERTIFIKAT UJI KESESUAIAN",
             "LEMBAR HASIL UJI",
             "SURAT IZIN PRAKTIK",
         ):
             with self.subTest(text=text):
                 self.assertIsNone(classify_by_content(text)[0])
+        self.assertEqual(
+            classify_by_content("DOKUMEN PROGRAM PERAWATAN FASILITAS RADIOLOGI")[:2],
+            ("perawatan", None),
+        )
+        self.assertEqual(
+            classify_by_content("DOKUMEN TEKNIS BANGUNAN PENAHAN RADIASI")[:2],
+            ("teknis", None),
+        )
+        self.assertEqual(
+            classify_by_content("SERTIFIKAT UJI KESESUAIAN")[:2],
+            ("kesesuaian", None),
+        )
         self.assertEqual(
             classify_by_content(
                 "PENETAPAN PEKERJA RADIASI DAN PENUNJUKAN\nPETUGAS PROTEKSI RADIASI (PPR)\n"

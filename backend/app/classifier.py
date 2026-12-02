@@ -14,6 +14,8 @@ CATEGORIES = (
     "formulir",
     "proteksi",
     "manajemen",
+    "perawatan",
+    "teknis",
     "personel",
     "spesifikasi",
     "label",
@@ -21,6 +23,7 @@ CATEGORIES = (
     "fungsi",
     "mutu",
     "kalibrasi",
+    "kesesuaian",
     "paparan",
     "kebocoran",
 )
@@ -57,6 +60,17 @@ CONTENT_PATTERNS: list[tuple[str, str, Optional[str]]] = [
         "manajemen",
         None,
     ),
+    # Perawatan & Dokumen Teknis
+    (
+        r"(?i)PROGRAM\s+PERAWATAN(?:\s+PESAWAT\s+SINAR[- ]?X)?",
+        "perawatan",
+        None,
+    ),
+    (
+        r"(?i)(?:RENCANA\s+)?TEKNIS\s+(?:FASILITAS|BANGUNAN\s+PENAHAN\s+RADIASI)|BANGUNAN\s+PENAHAN\s+RADIASI",
+        "teknis",
+        None,
+    ),
     # Personel
     (r"(?i)SURAT\s+KETERANGAN\s+KERJA", "personel", "Surat Penugasan / Keterangan Kerja"),
     (
@@ -85,13 +99,18 @@ CONTENT_PATTERNS: list[tuple[str, str, Optional[str]]] = [
         "Surat Izin Bekerja (SIB)",
     ),
     (
+        r"(?i)SURAT\s+IZIN\s+(?:PRAKTIK|KERJA)\s+(?:DOKTER|RADIOGRAFER|TENAGA\s+KESEHATAN)|SURAT\s+IZIN\s+PRAKTIK\s*\(SIP\)",
+        "personel",
+        "SIP / SIPR / SIKR",
+    ),
+    (
         r"(?i)ZERO\s+CHECK|ZERO\s+CEK|(?:LAPORAN\s+)?(?:HASIL\s+(?:UJI\s+)?)?(?:EVALUASI|PEMBACAAN|PEMANTAUAN)\s+DOSIS(?:\s+(?:PERORANGAN|PEKERJA|RADIASI))?|LAPORAN\s+DOSIS|DOSIS\s+AWAL|DOSIS\s+RADIASI\s+(?:TLD|OSL)|PERSONAL\s+DOSIMETRY\s+REPORT|DOSE\s+REPORT",
         "personel",
         "Evaluasi Dosis / Zero Check",
     ),
     # Spesifikasi
     (
-        r"(?i)SPESIFIKASI|SPECIFICATIONS|BROCHURE|TECHNICAL\s+SPECIFICATIONS",
+        r"(?i)SPESIFIKASI|SPECIFICATIONS?|BROCHURE|TECHNICAL\s+SPECIFICATIONS?|PRODUCT\s+DATA",
         "spesifikasi",
         None,
     ),
@@ -113,10 +132,15 @@ CONTENT_PATTERNS: list[tuple[str, str, Optional[str]]] = [
         "mutu",
         None,
     ),
-    # Sertifikat Kalibrasi
+    # Sertifikat Kalibrasi & Uji Kesesuaian
     (
         r"(?i)SERTIFIKAT\s+KALIBRASI|CALIBRATION\s+CERTIFICATE|CERTIFICATE\s+OF\s+(?:[A-Z]+\s+(?:AND|&)\s+)?CALIBRATION",
         "kalibrasi",
+        None,
+    ),
+    (
+        r"(?i)SERTIFIKAT\s+UJI\s+KESESUAIAN|LAPORAN\s+HASIL\s+UJI\s+KESESUAIAN|UJI\s+KESESUAIAN\s+PESAWAT\s+SINAR[- ]?X",
+        "kesesuaian",
         None,
     ),
     # Paparan & Kebocoran
@@ -267,6 +291,9 @@ def classify_by_content(
     if len(candidates) == 1:
         (cat, subtype), evidence = next(iter(candidates.items()))
         return cat, subtype, f"Judul dokumen cocok: {evidence}"
+    if candidates and {cat for cat, _ in candidates} <= _BUNDLE_REPORT_CATS:
+        (cat, subtype), _ = next(iter(candidates.items()))
+        return cat, subtype, f"Judul dokumen gabungan terdeteksi: {', '.join(candidates.values())}"
     if candidates:
         return (
             None,
@@ -338,11 +365,11 @@ def detect_extra_categories(
         ),
         (
             "paparan",
-            r"(?i)\b(?:uji\s+paparan(?:\s+radiasi)?|radiation\s+survey|dose\s+rate\s+(?:test|report))\b",
+            r"(?i)\b(?:(?:uji|pengukuran)\s+paparan(?:\s+radiasi)?|radiation\s+survey|dose\s+rate\s+(?:test|report))\b",
         ),
         (
             "kebocoran",
-            r"(?i)\b(?:uji\s+kebocoran(?:\s+tabung)?|tube\s+leakage(?:\s+test)?)\b",
+            r"(?i)\b(?:(?:uji|pengukuran)\s+kebocoran(?:\s+tabung)?|tube\s+leakage(?:\s+test)?)\b",
         ),
     )
     extras: list[dict[str, Optional[str]]] = []

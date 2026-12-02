@@ -4,6 +4,8 @@ export type CategoryId =
   | 'formulir'
   | 'proteksi'
   | 'manajemen'
+  | 'perawatan'
+  | 'teknis'
   | 'personel'
   | 'spesifikasi'
   | 'label'
@@ -11,6 +13,7 @@ export type CategoryId =
   | 'fungsi'
   | 'mutu'
   | 'kalibrasi'
+  | 'kesesuaian'
   | 'paparan'
   | 'kebocoran';
 
@@ -120,6 +123,7 @@ export type FormReference = {
 
 export const PERSONNEL_TYPES = [
   'Surat Izin Bekerja (SIB)',
+  'SIP / SIPR / SIKR',
   'Sertifikat Kompetensi PPR',
   'Sertifikat Pelatihan',
   'Surat Penugasan / Keterangan Kerja',

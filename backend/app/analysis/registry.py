@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 
+from .rows import _row
 from .programs import _supp
 from .equipment import _functional, _import
 from .personnel import _personnel
@@ -13,11 +14,28 @@ from ..quality_hybrid import evaluate as evaluate_quality
 from ..calibration_hybrid import evaluate as evaluate_calibration
 from ..specification_hybrid import evaluate as evaluate_specification
 
+
+def _placeholder_category(doc, application, reference):
+    return [
+        _row(
+            "Status Evaluasi",
+            "",
+            "Kategori terdeteksi (evaluator belum diaktifkan)",
+            status="INFO",
+            note="Ekstraksi dan pencocokan otomatis untuk kategori kesehatan ini akan ditambahkan pada tahap berikutnya.",
+            document_id=doc.get("id"),
+        )
+    ]
+
+
 HANDLERS = {
     **{k: _supp for k in SUPP},
     "fungsi": _functional,
     "mutu": evaluate_quality,
     "kalibrasi": evaluate_calibration,
+    "kesesuaian": _placeholder_category,
+    "perawatan": _placeholder_category,
+    "teknis": _placeholder_category,
     "personel": _personnel,
     "spesifikasi": evaluate_specification,
     "impor": _import,

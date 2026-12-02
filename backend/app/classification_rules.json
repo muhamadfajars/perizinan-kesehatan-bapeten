@@ -23,6 +23,16 @@
       "subtype": null
     },
     {
+      "pattern": "(?:dok(?:umen)?[\\s_-]*)?program[\\s_-]*perawatan",
+      "category": "perawatan",
+      "subtype": null
+    },
+    {
+      "pattern": "(?:dok(?:umen)?[\\s_-]*)?(?:rencana[\\s_-]*)?teknis(?:[\\s_-]*(?:fasilitas|bangunan))?",
+      "category": "teknis",
+      "subtype": null
+    },
+    {
       "pattern": "surat[\\s_-]*keterangan[\\s_-]*kerja|skk\\b",
       "category": "personel",
       "subtype": "Surat Penugasan / Keterangan Kerja"
@@ -48,12 +58,17 @@
       "subtype": "Surat Izin Bekerja (SIB)"
     },
     {
+      "pattern": "\\b(?:sipr|sikr|sip)\\b",
+      "category": "personel",
+      "subtype": "SIP / SIPR / SIKR"
+    },
+    {
       "pattern": "evaluasi[\\s_-]*dosis|pembacaan[\\s_-]*dosis|pemantauan[\\s_-]*dosis|laporan[\\s_-]*dosis|dosis[\\s_-]*awal|(?:lhu|hasil[\\s_-]*uji)[\\s_-]*(?:pemantauan[\\s_-]*)?(?:dosis|tld|osl)|zero[\\s_-]*check|zerocheck|zero[\\s_-]*cek",
       "category": "personel",
       "subtype": "Evaluasi Dosis / Zero Check"
     },
     {
-      "pattern": "spesifikasi|brochure|brosur|manual[\\s_-]*book|datasheet|data[\\s_-]*sheet",
+      "pattern": "spesifikasi|specifications?|brochure|brosur|manual[\\s_-]*book|datasheet|data[\\s_-]*sheet|product[\\s_-]*data",
       "category": "spesifikasi",
       "subtype": null
     },
@@ -78,6 +93,11 @@
       "subtype": null
     },
     {
+      "pattern": "(?:sertifikat|ktun|lhu|uji)[\\s_-]*(?:uji[\\s_-]*)?kesesuaian|(?:sertifikat|ktun)[\\s_-]*uk\\b",
+      "category": "kesesuaian",
+      "subtype": null
+    },
+    {
       "pattern": "kebocoran[\\s_-]*tabung|pengukuran[\\s_-]*kebocoran|uji[\\s_-]*kebocoran",
       "category": "kebocoran",
       "subtype": null
@@ -88,13 +108,14 @@
       "subtype": null
     },
     {
-      "pattern": "foto[\\s_-]*(?:label|unit|tabung|tube|generator|nomor[\\s_-]*seri|keseluruhan|alat|pesawat)(?![a-z0-9])|label[\\s_-]*(?:generator|tabung|unit)(?![a-z0-9])|sn[\\s_-]*(?:unit|tube|tabung|generator)(?![a-z0-9])|(?:x[\\s_-]*ray[\\s_-]*tube|x[\\s_-]*tube)(?![a-z0-9])|^(?:\\d{8,14}[\\s_-]+)?[a-z]{0,3}\\d[\\d-]{3,}[a-z0-9-]*\\.(?:png|jpe?g|webp|bmp|tiff?)$",
+      "pattern": "foto[\\s_-]*(?:label|unit|tabung|tube|generator|nomor[\\s_-]*seri|keseluruhan|alat|pesawat|table)(?![a-z0-9])|foto[\\s_-]*yang[\\s_-]*memuat[\\s_-]*tipe|label[\\s_-]*(?:generator|tabung|unit)(?![a-z0-9])|sn[\\s_-]*(?:unit|tube|tabung|generator)(?![a-z0-9])|(?:x[\\s_-]*ray[\\s_-]*tube|x[\\s_-]*tube)(?![a-z0-9])|^(?:\\d{8,14}[\\s_-]+)?[a-z]{0,3}\\d[\\d-]{3,}[a-z0-9-]*\\.(?:png|jpe?g|webp|bmp|tiff?)$",
       "category": "label",
       "subtype": null
     }
   ],
   "weakNameHints": [
     "sib",
+    "sip",
     "proteksi radiasi",
     "keselamatan radiasi"
   ]

@@ -765,9 +765,16 @@
   color: #0f766e;
 }
 
-.category-kalibrasi {
+.category-kalibrasi,
+.category-kesesuaian {
   background: #ffedd5;
   color: #c2410c;
+}
+
+.category-perawatan,
+.category-teknis {
+  background: #e2e8f0;
+  color: #334155;
 }
 
 .category-paparan,

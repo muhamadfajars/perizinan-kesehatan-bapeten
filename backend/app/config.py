@@ -18,6 +18,8 @@ CATEGORIES = {
     "formulir",
     "proteksi",
     "manajemen",
+    "perawatan",
+    "teknis",
     "personel",
     "spesifikasi",
     "label",
@@ -25,6 +27,7 @@ CATEGORIES = {
     "fungsi",
     "mutu",
     "kalibrasi",
+    "kesesuaian",
     "paparan",
     "kebocoran",
 }

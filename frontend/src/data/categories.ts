@@ -20,6 +20,18 @@ export const CATEGORIES: DocumentCategory[] = [
     description: 'Identitas fasilitas dan pengesahan',
   },
   {
+    id: 'perawatan',
+    name: 'Program Perawatan',
+    icon: 'wrench',
+    description: 'Program perawatan pesawat sinar-X',
+  },
+  {
+    id: 'teknis',
+    name: 'Dokumen Teknis',
+    icon: 'clipboard',
+    description: 'Rencana teknis fasilitas dan penahan radiasi',
+  },
+  {
     id: 'personel',
     name: 'Dokumen Personel',
     icon: 'users',
@@ -55,6 +67,12 @@ export const CATEGORIES: DocumentCategory[] = [
     name: 'Sertifikat Kalibrasi',
     icon: 'gauge',
     description: 'Data alat yang sesuai formulir (kondisional)',
+  },
+  {
+    id: 'kesesuaian',
+    name: 'Uji Kesesuaian',
+    icon: 'filecheck',
+    description: 'Sertifikat atau LHU uji kesesuaian pesawat sinar-X',
   },
   {
     id: 'fungsi',

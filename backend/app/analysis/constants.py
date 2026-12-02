@@ -4,6 +4,8 @@ from __future__ import annotations
 NAMES = {
     "proteksi": "Program Proteksi Radiasi",
     "manajemen": "Sistem Manajemen",
+    "perawatan": "Program Perawatan",
+    "teknis": "Dokumen Teknis",
     "personel": "Dokumen Personel",
     "spesifikasi": "Spesifikasi Alat",
     "label": "Label Unit dan Tabung",
@@ -11,6 +13,7 @@ NAMES = {
     "fungsi": "Uji Fungsi / Acceptance Test",
     "mutu": "Sertifikat Uji Mutu",
     "kalibrasi": "Sertifikat Kalibrasi",
+    "kesesuaian": "Uji Kesesuaian",
     "paparan": "Uji Paparan Radiasi",
     "kebocoran": "Uji Kebocoran Tabung",
 }

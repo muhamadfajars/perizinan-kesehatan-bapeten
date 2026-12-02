@@ -45,7 +45,6 @@ test('dose reports remain personnel documents while removed categories stay uncl
     'Daftar Pengguna Lencana OSL.pdf',
     'Petugas TLD.pdf',
     'Kepesertaan Pemantauan OSL.pdf',
-    'DOKUMEN TEKNIS RSH KEPANJEN.pdf',
     'Lencana OSL.pdf',
     'TLD.pdf',
     'dosimeter.pdf',
@@ -53,6 +52,7 @@ test('dose reports remain personnel documents while removed categories stay uncl
   ]) {
     assert.equal(classify(name), null, name);
   }
+  assert.equal(classify('DOKUMEN TEKNIS RSH KEPANJEN.pdf')?.category, 'teknis');
   assert.equal(classify('Sertifikat Kalibrasi Alat.pdf')?.category, 'kalibrasi');
   assert.equal(classify('Certificate of Manufacture and Calibration XRF.pdf')?.category, 'kalibrasi');
   assert.equal(classify('Sertifikat Uji Mutu.pdf')?.category, 'mutu');
@@ -60,8 +60,8 @@ test('dose reports remain personnel documents while removed categories stay uncl
     assert.equal(classify(name)?.category, 'personel', name);
     assert.equal(classify(name)?.subtype, 'Evaluasi Dosis / Zero Check', name);
   }
-  assert.equal(classify('LHU Uji Kesesuaian.pdf'), null);
-  assert.equal(classify('250169011_KTUN_Sertifikat_UK jiwa aceh.pdf'), null);
+  assert.equal(classify('LHU Uji Kesesuaian.pdf')?.category, 'kesesuaian');
+  assert.equal(classify('250169011_KTUN_Sertifikat_UK jiwa aceh.pdf')?.category, 'kesesuaian');
 });
 
 test('tube label aliases resolve in the browser', () => {
@@ -92,9 +92,12 @@ test('worker appointment variants are recognized and removed categories stay unc
     assert.equal(classify(name)?.category, 'personel', name);
     assert.equal(classify(name)?.subtype, 'Surat Penugasan / Keterangan Kerja', name);
   }
-  for (const name of ['DOKUMEN_PERAWATAN_MOBILE.pdf', 'perawatan fasilitas.pdf', 'SIP dokter.pdf']) {
+  for (const name of ['DOKUMEN_PERAWATAN_MOBILE.pdf', 'perawatan fasilitas.pdf']) {
     assert.equal(classify(name), null, name);
   }
+  assert.equal(classify('Dokumen Program Perawatan Pesawat Sinar-X.pdf')?.category, 'perawatan');
+  assert.equal(classify('SIP dokter.pdf')?.category, 'personel');
+  assert.equal(classify('SIP dokter.pdf')?.subtype, 'SIP / SIPR / SIKR');
 });
 
 test('conflicting categories or personnel subtypes require manual selection', () => {

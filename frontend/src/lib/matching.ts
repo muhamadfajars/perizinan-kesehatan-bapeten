@@ -13,6 +13,8 @@ export function isPersonnelInformation(row: MatchRow): boolean {
 const MATCHING_CATEGORY_ORDER: readonly CategoryId[] = [
   'proteksi',
   'manajemen',
+  'perawatan',
+  'teknis',
   'personel',
   'spesifikasi',
   'label',
@@ -20,6 +22,7 @@ const MATCHING_CATEGORY_ORDER: readonly CategoryId[] = [
   'fungsi',
   'mutu',
   'kalibrasi',
+  'kesesuaian',
   'paparan',
   'kebocoran',
 ];
