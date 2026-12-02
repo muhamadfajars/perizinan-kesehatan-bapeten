@@ -104,12 +104,24 @@ test('buildSectionTopicTabs organizes protection and management views for split 
   assert.deepEqual(
     protTabs.map((t) => [t.key, t.label, t.status, t.subtitle]),
     [
-      ['perbandingan', 'Perbandingan Field', 'REVIEW', '1/2 sesuai formulir'],
       ['dasar-hukum', 'Dasar Hukum', 'REVIEW', '1/2 dasar hukum wajib'],
-      ['zonasi', 'Zonasi Kerja', 'INFO', 'Ditemukan'],
+      ['perbandingan', 'Perbandingan Field', 'REVIEW', '1/2 sesuai formulir'],
+      ['zonasi', 'Pembagian Daerah Kerja', 'INFO', 'Ditemukan (Opsional)'],
       ['pembatas-dosis', 'Pembatas Dosis', 'INFO', 'Ditemukan'],
       ['pengesahan', 'Lembar Pengesahan', 'INFO', 'Halaman ditemukan'],
     ],
+  );
+
+  const optionalZoneTabs = buildSectionTopicTabs('proteksi', [], [
+    { ...row('Daerah Pengendalian', 'Isi program', { pages: [] }), status: 'INFO' as const },
+    {
+      ...row('Daerah Pengawasan / Supervisi', 'Isi program', { pages: [], review_required: true }),
+      status: 'INFO' as const,
+    },
+  ]);
+  assert.deepEqual(
+    optionalZoneTabs.map((t) => [t.key, t.label, t.status, t.subtitle]),
+    [['zonasi', 'Pembagian Daerah Kerja', 'INFO', 'Opsional']],
   );
 
   const mgmtComparison: MatchRow[] = [

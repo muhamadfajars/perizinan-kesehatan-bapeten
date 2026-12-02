@@ -71,11 +71,11 @@ class ProtectionTests(unittest.TestCase):
         )
         laws = [r for r in rows if r["field"].startswith("Dasar hukum")]
         self.assertEqual(len(laws), 6)
-        self.assertEqual(sum(r["detail"]["required"] for r in laws), 5)
+        self.assertEqual(sum(r["detail"]["required"] for r in laws), 4)
         self.assertTrue(
             all(r["status"] == "INFO" and r["score"] is None and r["expected"] == "—" for r in laws)
         )
-        self.assertIn("Belum ditemukan", laws[1]["observed"])
+        self.assertIn("Belum ditemukan", laws[0]["observed"])
 
     def test_legal_references_are_scoped_and_only_include_regulations(self):
         rows = information(
@@ -91,9 +91,9 @@ class ProtectionTests(unittest.TestCase):
             lambda *args, **kwargs: make_row("d", *args, **kwargs),
         )
         laws = [r for r in rows if r["detail"]["group"] == "Dasar hukum"]
-        self.assertEqual(laws[0]["detail"]["pages"], [8])
-        self.assertEqual(laws[1]["detail"]["pages"], [9])
-        self.assertFalse(laws[2]["detail"]["pages"])
+        self.assertEqual(laws[0]["detail"]["pages"], [9])
+        self.assertFalse(laws[1]["detail"]["pages"])
+        self.assertEqual(laws[4]["detail"]["pages"], [8])
         self.assertFalse(laws[-1]["detail"]["required"])
         self.assertIn("Nomor 2 Tahun 2020", laws[-1]["field"])
         self.assertFalse(any("Manual Book" in r["field"] for r in laws))
@@ -106,12 +106,12 @@ class ProtectionTests(unittest.TestCase):
             "B. Referensi",
         ]:
             rows = information(
-                [page(heading + "\nUU 10 Tahun 1997\n3.3 Ketentuan lain\nPP 28 Tahun 2025")],
+                [page(heading + "\nPP 45 Tahun 2023\n3.3 Ketentuan lain\nPP 28 Tahun 2025")],
                 lambda *args, **kwargs: make_row("d", *args, **kwargs),
             )
             self.assertEqual(rows[0]["detail"]["pages"], [1], heading)
-            self.assertFalse(rows[2]["detail"]["pages"], heading)
-            self.assertIn("tentang Ketenaganukliran", rows[0]["field"])
+            self.assertFalse(rows[1]["detail"]["pages"], heading)
+            self.assertIn("Keselamatan Radiasi Pengion", rows[0]["field"])
 
     def test_zone_sources_only_use_diagrams_and_approval_prefers_sheet(self):
         rows = information(
@@ -134,7 +134,7 @@ class ProtectionTests(unittest.TestCase):
             lambda *args, **kwargs: make_row("d", *args, **kwargs),
         )
         laws = [r for r in rows if r["detail"]["group"] == "Dasar hukum"]
-        self.assertEqual(len(laws), 5)
+        self.assertEqual(len(laws), 4)
         self.assertTrue(all(not r["detail"]["pages"] for r in laws))
 
     def test_approval_heading_does_not_certify_signature(self):
@@ -496,7 +496,7 @@ class ProtectionTests(unittest.TestCase):
         supporting = [
             r for r in rows if r["detail"]["group"] in ("Dasar hukum", "Isi program", "Pengesahan")
         ]
-        self.assertEqual(len(supporting), 9)
+        self.assertEqual(len(supporting), 8)
         self.assertTrue(all(r["status"] == "INFO" for r in supporting))
 
     def test_equivalent_date_spellings_do_not_create_conflict(self):
@@ -781,7 +781,7 @@ class ProtectionTests(unittest.TestCase):
             ),
             page(
                 "c) Peraturan Pemerintah Nomor 28 Tahun 2025\n"
-                "d) Peraturan BAPETEN Nomor 4 Tahun 2024\n"
+                "d) Peraturan BAPETEN Nomor 4 Tahun 2020\n"
                 "f) Peraturan BAPETEN Nomor 5 Tahun 2025\n"
                 "BAB II MANAJEMEN KESELAMATAN\nPP 2 Tahun 2020",
                 12,
@@ -955,7 +955,7 @@ class ProtectionTests(unittest.TestCase):
                 "1. Undang-Undang Nomor 10 Tahun 1997 tentang Ketenaganukliran\n"
                 "2. Peraturan Pemerintah Nomor 45 Tahun 2023\n"
                 "3. Peraturan Pemerintah Nomor 28 Tahun 2025\n"
-                "4. Peraturan BAPETEN Nomor 4 Tahun 2024\n"
+                "4. Peraturan BAPETEN Nomor 4 Tahun 2020\n"
                 "5. Peraturan BAPETEN Nomor 5 Tahun 2025\n"
                 "BAB III ORGANISASI",
                 4,
@@ -1360,7 +1360,7 @@ class ProtectionTests(unittest.TestCase):
         pages = [
             page(
                 "1.6 Dasar Hukum / Referensi\n"
-                "1. UU No. 10 Tahun 1997 tentang Tenaga Atom\n"
+                "1. PP No. 45 Tahun 2023 tentang Keselamatan Radiasi Lama\n"
                 "2. Perka BAPETEN Nomor 4 Tahun 2013 tentang Proteksi dan Keselamatan Radiasi dalam Pemanfaatan Tenaga Nuklir, "
                 "serta Peraturan BAPETEN Nomor 6 Tahun 2023 tentang Sistem Manajemen Fasilitas dan Kegiatan Pemanfaatan Tenaga Nuklir.\n"
                 "g) Peraturan BAPETEN Nomor 1 Tahun 2026 tentang Sistem Proteksi Fisik Instalasi Nuklir dan\n"
@@ -1390,9 +1390,12 @@ class ProtectionTests(unittest.TestCase):
         laws = [r for r in rows if r["detail"]["group"] == "Dasar hukum"]
         by_field = {r["field"]: r for r in laws}
 
-        # Required law title remains canonical (hardcoded REQUIRED_LAW_TITLES), ignoring document's altered 'tentang Tenaga Atom'
-        self.assertIn("Dasar hukum: Undang-Undang Nomor 10 Tahun 1997 tentang Ketenaganukliran", by_field)
-        self.assertNotIn("Dasar hukum: Undang-Undang Nomor 10 Tahun 1997 tentang Tenaga Atom", by_field)
+        # Required law title remains canonical (hardcoded REQUIRED_LAW_TITLES), ignoring document's altered 'tentang Keselamatan Radiasi Lama'
+        self.assertIn(
+            "Dasar hukum: Peraturan Pemerintah Nomor 45 Tahun 2023 tentang Keselamatan Radiasi Pengion dan Keamanan Zat Radioaktif",
+            by_field,
+        )
+        self.assertNotIn("Dasar hukum: Peraturan Pemerintah Nomor 45 Tahun 2023 tentang Keselamatan Radiasi Lama", by_field)
 
         # Prose comma-separated pair
         self.assertIn(

@@ -3,14 +3,12 @@
 import re
 
 REQUIRED_LAWS = [
-    ("UU", "10", "1997"),
     ("PP", "45", "2023"),
     ("PP", "28", "2025"),
-    ("Perba", "4", "2024"),
+    ("Perba", "4", "2020"),
     ("Perba", "5", "2025"),
 ]
 REQUIRED_LAW_TITLES = {
-    ("UU", "10", "1997"): "Undang-Undang Nomor 10 Tahun 1997 tentang Ketenaganukliran",
     (
         "PP",
         "45",
@@ -24,13 +22,21 @@ REQUIRED_LAW_TITLES = {
     (
         "Perba",
         "4",
-        "2024",
-    ): "Peraturan Badan Pengawas Tenaga Nuklir Nomor 4 Tahun 2024 tentang Izin Bekerja Petugas pada Fasilitas Radiasi dan/atau Kegiatan Pemanfaatan Sumber Radiasi Pengion",
+        "2020",
+    ): "Peraturan Badan Pengawas Tenaga Nuklir Nomor 4 Tahun 2020 tentang Keselamatan Radiasi pada Penggunaan Pesawat Sinar-X dalam Radiologi Diagnostik dan Intervensional",
     (
         "Perba",
         "5",
         "2025",
     ): "Peraturan Badan Pengawas Tenaga Nuklir Nomor 5 Tahun 2025 tentang Standar Kegiatan Usaha dan/atau Standar Produk/Jasa pada Penyelenggaraan Perizinan Berusaha Berbasis Risiko Sektor Ketenaganukliran",
+}
+OPTIONAL_LAW_TITLES = {
+    ("UU", "10", "1997"): "Undang-Undang Nomor 10 Tahun 1997 tentang Ketenaganukliran",
+    (
+        "Perba",
+        "4",
+        "2024",
+    ): "Peraturan Badan Pengawas Tenaga Nuklir Nomor 4 Tahun 2024 tentang Izin Bekerja Petugas pada Fasilitas Radiasi dan/atau Kegiatan Pemanfaatan Sumber Radiasi Pengion",
 }
 LAW = re.compile(
     r"\b(Peraturan\s+Presiden|Perpres|Peraturan\s+Menteri(?:\s+[A-Za-z]+){0,6}?|Permen|Peraturan\s+Daerah|Perda|"
@@ -138,8 +144,9 @@ def _legal_prose_fallback(pages):
     framing_re = re.compile(
         r"(?:dasar\s+hukum|landasan\s+hukum|acuan\s+(?:hukum|peraturan|regulasi)|"
         r"referensi\s+(?:hukum|peraturan|regulasi)|"
-        r"mengacu\s+pada\s+(?:berbagai\s+)?(?:dasar\s+hukum|landasan\s+hukum|peraturan|regulasi|referensi|ketentuan)|"
-        r"(?:disusun\s+)?berdasarkan\s+(?:ketentuan\s+)?peraturan\s+perundang[\s-]*undangan|"
+        r"(?:dengan\s+acuan|mengacu\s+pada|berpedoman\s+pada)\s+(?:berbagai\s+|beberapa\s+)?(?:dasar\s+hukum|landasan\s+hukum|peraturan|regulasi|referensi|ketentuan)|"
+        r"(?:dibuat|disusun)\s+(?:sesuai\s+(?:dengan\s+)?amanat|berdasarkan\s+(?:ketentuan\s+)?peraturan\s+perundang[\s-]*undangan)|"
+        r"sesuai\s+(?:dengan\s+)?amanat\s+(?:PP|Peraturan|Undang|UU|Perba|Perka)\b|"
         r"peraturan\s+perundang[\s-]*undangan\s+yang\s+(?:berlaku|menjadi\s+(?:dasar|acuan|landasan|pedoman|rujukan)))",
         re.I,
     )
@@ -442,7 +449,7 @@ def information(pages, make_row, *, semantic=None):
         else:
             base_title = f"{key[0]} Nomor {key[1]} Tahun {key[2]}"
             subject = _pick_best_law_subject(law_subjects.get(key, []))
-            title = f"{base_title} {subject}" if subject else base_title
+            title = f"{base_title} {subject}" if subject else OPTIONAL_LAW_TITLES.get(key, base_title)
         note = (
             "Tercantum pada bagian Dasar Hukum / Referensi."
             if found
@@ -645,7 +652,7 @@ def information(pages, make_row, *, semantic=None):
         if "dosis" in title.lower():
             note = "Pastikan angka batas dosis tidak melebihi Nilai Batas Dosis (NBD) ketentuan BAPETEN."
         else:
-            note = "Periksa uraian zonasi kerja radiasi dan lampiran denah ruangan pada gambar."
+            note = "Opsional (template standar fasilitas medik); tidak memengaruhi kelulusan validasi."
         rows.append(
             make_row(
                 title,

@@ -19,22 +19,22 @@ interface ProtectionTab {
 
 const PROTECTION_TABS: ProtectionTab[] = [
   { key: 'dasar-hukum', label: 'Dasar Hukum' },
-  { key: 'zonasi', label: 'Zonasi Kerja' },
+  { key: 'zonasi', label: 'Pembagian Daerah Kerja' },
   { key: 'pembatas-dosis', label: 'Pembatas Dosis' },
   { key: 'pengesahan', label: 'Lembar Pengesahan' },
 ];
 
 function zonasiDescription(row: MatchRow, hasPages: boolean): string {
   if (!hasPages) {
-    return 'Belum terdeteksi otomatis — periksa bab pembagian daerah kerja atau lampiran denah pada dokumen sumber.';
+    return 'Belum terdeteksi otomatis — bersifat opsional karena sudah berupa template standar fasilitas medik.';
   }
   if (row.field.includes('Pengendalian')) {
-    return 'Uraian atau denah daerah pengendalian terdeteksi — pastikan pembatasan akses, tanda bahaya radiasi, dan batas area kerja telah sesuai.';
+    return 'Uraian atau denah daerah pengendalian terdeteksi (opsional untuk fasilitas medik).';
   }
   if (row.field.includes('Pengawasan') || row.field.includes('Supervisi')) {
-    return 'Uraian atau denah daerah pengawasan/supervisi terdeteksi — pastikan ketentuan pemantauan paparan dan batas area sekitar telah jelas.';
+    return 'Uraian atau denah daerah supervisi terdeteksi (opsional untuk fasilitas medik).';
   }
-  return 'Uraian atau denah zonasi daerah kerja terdeteksi — periksa kesesuaian pembagian area pada dokumen sumber.';
+  return 'Uraian atau denah pembagian daerah kerja terdeteksi (opsional untuk fasilitas medik).';
 }
 
 export function SourceActionButton({
@@ -87,6 +87,7 @@ export function LedgerSummary({
   foundCount,
   totalCount,
   isComplete,
+  badgeText,
   footer,
 }: {
   title: string;
@@ -94,6 +95,7 @@ export function LedgerSummary({
   foundCount: number;
   totalCount: number;
   isComplete: boolean;
+  badgeText?: string;
   footer?: ReactNode;
 }) {
   return (
@@ -110,7 +112,7 @@ export function LedgerSummary({
             <strong>{title}</strong>
             {totalCount > 0 && (
               <span className={`law-summary-badge ${isComplete ? 'is-complete' : 'is-attention'}`}>
-                {isComplete ? 'Lengkap' : 'Perlu diperiksa'} · {foundCount}/{totalCount}
+                {badgeText ?? `${isComplete ? 'Lengkap' : 'Perlu diperiksa'} · ${foundCount}/${totalCount}`}
               </span>
             )}
           </div>
@@ -258,27 +260,27 @@ export function ProtectionInformationCards({
     const foundCount = rows.filter(
       (row) => (row.detail?.pages?.length ?? 0) > 0 && !row.detail?.review_required,
     ).length;
-    const hasReview =
-      foundCount < rows.length || rows.some((row) => Boolean(row.detail?.review_required));
-    const isComplete = rows.length > 0 && !hasReview;
 
     return (
       <div className="law-ledger">
         <LedgerSummary
           title={
-            isComplete
-              ? 'Seluruh zonasi kerja ditemukan'
-              : `${foundCount} dari ${rows.length} zonasi kerja ditemukan`
+            foundCount === rows.length && rows.length > 0
+              ? 'Pembagian daerah kerja ditemukan (Opsional)'
+              : foundCount > 0
+                ? `${foundCount} dari ${rows.length} daerah kerja ditemukan (Opsional)`
+                : 'Pembagian daerah kerja bersifat opsional'
           }
-          description="Periksa uraian zonasi kerja radiasi dan lampiran denah pada dokumen sumber."
+          description="Template standar fasilitas medik (Daerah Pengendalian dan Daerah Supervisi); tidak memengaruhi kelulusan validasi."
           foundCount={foundCount}
           totalCount={rows.length}
-          isComplete={isComplete}
+          isComplete={true}
+          badgeText={`Opsional · ${foundCount}/${rows.length}`}
         />
 
         <div className="law-group">
           <div className="law-group-header">
-            <h4 className="law-group-title">Zonasi Daerah Kerja</h4>
+            <h4 className="law-group-title">Pembagian Daerah Kerja</h4>
             <span className="law-group-count">{rows.length} daerah</span>
           </div>
           <ul className="law-list">

@@ -41,6 +41,9 @@ export function orderProtectionRows(rows: MatchRow[]) {
 
 export function protectionFieldLabel(row: MatchRow) {
   if (row.detail?.type === 'protection' && row.detail.group === 'Pengesahan') return 'Pengesahan';
+  if (row.detail?.type === 'protection' && row.field === 'Daerah Pengawasan / Supervisi') {
+    return 'Daerah Supervisi';
+  }
   return row.detail?.type === 'protection' && row.field === 'Alamat Proyek / Lokasi Pemanfaatan'
     ? 'Alamat'
     : row.field;
@@ -88,7 +91,7 @@ export function getVerificationHint(row: MatchRow): string {
     row.field.includes('Daerah Pengawasan') ||
     row.field.includes('Supervisi')
   ) {
-    return 'Periksa uraian zonasi kerja radiasi dan lampiran denah ruangan pada gambar.';
+    return 'Opsional (template standar fasilitas medik); tidak memengaruhi kelulusan validasi.';
   }
   if (row.field === 'Pembatas Dosis' || row.field.includes('Dosis')) {
     return 'Pastikan angka batas dosis tidak melebihi Nilai Batas Dosis (NBD) ketentuan BAPETEN.';
@@ -161,33 +164,30 @@ export function buildSectionTopicTabs(
 ): SectionTopicTab[] {
   const tabs: SectionTopicTab[] = [];
 
-  if (comparisonRows.length > 0) {
-    const compared = comparisonRows.filter((r) => r.status !== 'INFO');
-    const matched = compared.filter((r) => r.status === 'MATCH').length;
-    tabs.push({
-      key: 'perbandingan',
-      label: 'Perbandingan Field',
-      headerTitle: 'Perbandingan Field dengan Formulir',
-      subtitle:
-        compared.length > 0
-          ? `${matched}/${compared.length} sesuai formulir`
-          : `${comparisonRows.length} field`,
-      status: summarizeComparisonStatus(comparisonRows),
-      rows: comparisonRows,
-    });
-  }
+  const comparisonTab: SectionTopicTab | null =
+    comparisonRows.length > 0
+      ? (() => {
+          const compared = comparisonRows.filter((r) => r.status !== 'INFO');
+          const matched = compared.filter((r) => r.status === 'MATCH').length;
+          return {
+            key: 'perbandingan',
+            label: 'Perbandingan Field',
+            headerTitle: 'Perbandingan Field dengan Formulir',
+            subtitle:
+              compared.length > 0
+                ? `${matched}/${compared.length} sesuai formulir`
+                : `${comparisonRows.length} field`,
+            status: summarizeComparisonStatus(comparisonRows),
+            rows: comparisonRows,
+          };
+        })()
+      : null;
 
   if (category === 'proteksi') {
-    const defs: { key: ProtectionTabKey; label: string; headerTitle: string }[] = [
-      { key: 'dasar-hukum', label: 'Dasar Hukum', headerTitle: 'Dasar Hukum' },
-      { key: 'zonasi', label: 'Zonasi Kerja', headerTitle: 'Zonasi Kerja' },
-      { key: 'pembatas-dosis', label: 'Pembatas Dosis', headerTitle: 'Pembatas Dosis' },
-      { key: 'pengesahan', label: 'Lembar Pengesahan', headerTitle: 'Lembar Pengesahan' },
-    ];
-    for (const def of defs) {
-      const groupRows = infoRows.filter((r) => getProtectionTabKey(r) === def.key);
-      if (!groupRows.length) continue;
-
+    const buildTopicTab = (
+      def: { key: ProtectionTabKey; label: string; headerTitle: string },
+      groupRows: MatchRow[],
+    ): SectionTopicTab => {
       if (def.key === 'dasar-hukum') {
         const required = groupRows.filter((r) => r.detail?.required);
         const target = required.length > 0 ? required : groupRows;
@@ -195,7 +195,7 @@ export function buildSectionTopicTabs(
         const hasReview =
           foundCount < target.length ||
           groupRows.some((r) => r.detail?.review_required || r.status === 'REVIEW');
-        tabs.push({
+        return {
           key: def.key,
           label: def.label,
           headerTitle: def.headerTitle,
@@ -204,11 +204,27 @@ export function buildSectionTopicTabs(
             : `${foundCount}/${groupRows.length} ditemukan`,
           status: hasReview ? 'REVIEW' : 'INFO',
           rows: groupRows,
-        });
-        continue;
+        };
       }
 
       const foundCount = groupRows.filter(isInfoRowFound).length;
+      if (def.key === 'zonasi') {
+        const subtitle =
+          groupRows.length === 1 && foundCount === 1
+            ? 'Ditemukan (Opsional)'
+            : foundCount > 0
+              ? `${foundCount}/${groupRows.length} ditemukan (Opsional)`
+              : 'Opsional';
+        return {
+          key: def.key,
+          label: def.label,
+          headerTitle: def.headerTitle,
+          subtitle,
+          status: 'INFO',
+          rows: groupRows,
+        };
+      }
+
       const hasReview =
         foundCount < groupRows.length ||
         groupRows.some((r) => r.detail?.review_required || r.status === 'REVIEW');
@@ -222,17 +238,45 @@ export function buildSectionTopicTabs(
               ? 'Ditemukan'
               : 'Belum ditemukan'
           : `${foundCount}/${groupRows.length} ditemukan`;
-      tabs.push({
+      return {
         key: def.key,
         label: def.label,
         headerTitle: def.headerTitle,
         subtitle,
         status: hasReview ? 'REVIEW' : 'INFO',
         rows: groupRows,
-      });
+      };
+    };
+
+    const byKey = new Map<ProtectionTabKey, MatchRow[]>();
+    for (const row of infoRows) {
+      const key = getProtectionTabKey(row);
+      const list = byKey.get(key) ?? [];
+      list.push(row);
+      byKey.set(key, list);
+    }
+
+    const babDefs: Array<
+      { key: 'perbandingan' } | { key: ProtectionTabKey; label: string; headerTitle: string }
+    > = [
+      { key: 'dasar-hukum', label: 'Dasar Hukum', headerTitle: 'Dasar Hukum' },
+      { key: 'perbandingan' },
+      { key: 'zonasi', label: 'Pembagian Daerah Kerja', headerTitle: 'Pembagian Daerah Kerja' },
+      { key: 'pembatas-dosis', label: 'Pembatas Dosis', headerTitle: 'Pembatas Dosis' },
+      { key: 'pengesahan', label: 'Lembar Pengesahan', headerTitle: 'Lembar Pengesahan' },
+    ];
+    for (const def of babDefs) {
+      if (def.key === 'perbandingan') {
+        if (comparisonTab) tabs.push(comparisonTab);
+        continue;
+      }
+      const groupRows = byKey.get(def.key) ?? [];
+      if (groupRows.length) tabs.push(buildTopicTab(def, groupRows));
     }
     return tabs;
   }
+
+  if (comparisonTab) tabs.push(comparisonTab);
 
   const mgmtDefs = [
     {
