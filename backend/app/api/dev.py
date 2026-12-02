@@ -5,13 +5,16 @@ from __future__ import annotations
 import hashlib
 import json
 import mimetypes
+import multiprocessing
 import os
 import re
 import shutil
+import sys
 import tempfile
 import threading
 import time
 import uuid
+from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
 from typing import Literal, Optional
 
@@ -505,6 +508,25 @@ def run_dev_sample(payload: DevRunRequest):
     )
 
 
+def _dev_batch_process_worker(
+    batch_name: str,
+    relpaths: list[str],
+    use_cache: bool,
+    use_llm: bool,
+    use_vision: bool,
+) -> dict:
+    engine_dir = str((Path(__file__).resolve().parents[2] / "engine").resolve())
+    if engine_dir not in sys.path:
+        sys.path.insert(0, engine_dir)
+    return _execute_batch(
+        batch_name,
+        relpaths,
+        use_cache=use_cache,
+        use_llm=use_llm,
+        use_vision=use_vision,
+    )
+
+
 def _run_dev_job_worker(job_id: str, payload: DevJobRequest) -> None:
     started = time.perf_counter()
     job = _load_job(job_id) or {"job_id": job_id, "created_at": time.time()}
@@ -514,15 +536,11 @@ def _run_dev_job_worker(job_id: str, payload: DevJobRequest) -> None:
             batches = sorted(
                 p.name for p in SAMPLES_DIR.iterdir() if p.is_dir() and not p.name.startswith(".")
             )
-            batch_results = []
             total = max(len(batches), 1)
-            for idx, batch_name in enumerate(batches, 1):
-                job.update(
-                    status="running",
-                    progress=min(95, int(((idx - 1) / total) * 90) + 5),
-                    message=f"Batch {idx}/{total}: {batch_name} (memeriksa kategori {category})...",
-                )
-                _save_job(job)
+            results_by_idx: dict[int, dict] = {}
+            pending_tasks: list[tuple[int, str, list[str]]] = []
+
+            for idx, batch_name in enumerate(batches):
                 batch_dir = SAMPLES_DIR / batch_name
                 relpaths = []
                 for f in sorted(
@@ -532,43 +550,82 @@ def _run_dev_job_worker(job_id: str, payload: DevJobRequest) -> None:
                     if cls.get("category") == category:
                         relpaths.append(str(f.relative_to(SAMPLES_DIR)))
                 if not relpaths:
-                    batch_results.append(
-                        {
-                            "batch": batch_name,
-                            "form_reference": None,
-                            "matching_sections": [],
-                            "timings": [],
-                            "form_seconds": 0.0,
-                            "form_cached": True,
-                            "total_seconds": 0.0,
-                            "llm_enabled": payload.use_llm,
-                            "vision_enabled": payload.use_vision,
-                            "warnings": [],
-                            "errors": [],
-                            "note": f"Tidak ada dokumen berkategori {category} di batch ini.",
-                        }
-                    )
+                    results_by_idx[idx] = {
+                        "batch": batch_name,
+                        "form_reference": None,
+                        "matching_sections": [],
+                        "timings": [],
+                        "form_seconds": 0.0,
+                        "form_cached": True,
+                        "total_seconds": 0.0,
+                        "llm_enabled": payload.use_llm,
+                        "vision_enabled": payload.use_vision,
+                        "warnings": [],
+                        "errors": [],
+                        "note": f"Tidak ada dokumen berkategori {category} di batch ini.",
+                    }
                 else:
-                    res = _execute_batch(
-                        batch_name,
-                        relpaths,
-                        use_cache=payload.use_cache,
-                        use_llm=payload.use_llm,
-                        use_vision=payload.use_vision,
-                    )
-                    batch_results.append(res)
+                    pending_tasks.append((idx, batch_name, relpaths))
+
+            def publish_partial(msg: str) -> None:
+                ordered = [results_by_idx[i] for i in sorted(results_by_idx)]
                 job.update(
-                    progress=min(98, int((idx / total) * 90) + 5),
+                    status="running",
+                    progress=min(98, int((len(results_by_idx) / total) * 90) + 5),
+                    message=msg,
                     result={
                         "mode": "all_batches",
                         "category": category,
-                        "batch_results": list(batch_results),
+                        "batch_results": ordered,
                         "total_seconds": round(time.perf_counter() - started, 3),
                         "llm_enabled": payload.use_llm,
                         "vision_enabled": payload.use_vision,
                     },
                 )
                 _save_job(job)
+
+            if not payload.use_llm and not payload.use_vision and len(pending_tasks) > 1:
+                publish_partial(
+                    f"Memproses paralel {len(pending_tasks)} batch (kategori {category})..."
+                )
+                ctx = multiprocessing.get_context("spawn")
+                with ProcessPoolExecutor(
+                    max_workers=min(6, len(pending_tasks)), mp_context=ctx
+                ) as executor:
+                    futures = {
+                        executor.submit(
+                            _dev_batch_process_worker,
+                            bname,
+                            rels,
+                            payload.use_cache,
+                            payload.use_llm,
+                            payload.use_vision,
+                        ): (idx, bname)
+                        for idx, bname, rels in pending_tasks
+                    }
+                    for fut in as_completed(futures):
+                        idx, bname = futures[fut]
+                        results_by_idx[idx] = fut.result()
+                        publish_partial(
+                            f"Selesai {len(results_by_idx)}/{total} batch ({bname})..."
+                        )
+            else:
+                for step_num, (idx, batch_name, relpaths) in enumerate(pending_tasks, 1):
+                    publish_partial(
+                        f"Batch {step_num}/{len(pending_tasks)}: {batch_name} (kategori {category})..."
+                    )
+                    results_by_idx[idx] = _execute_batch(
+                        batch_name,
+                        relpaths,
+                        use_cache=payload.use_cache,
+                        use_llm=payload.use_llm,
+                        use_vision=payload.use_vision,
+                    )
+                    publish_partial(
+                        f"Selesai {len(results_by_idx)}/{total} batch ({batch_name})..."
+                    )
+
+            batch_results = [results_by_idx[i] for i in sorted(results_by_idx)]
             result_payload = {
                 "mode": "all_batches",
                 "category": category,

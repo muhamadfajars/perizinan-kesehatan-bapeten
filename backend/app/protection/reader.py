@@ -6,6 +6,7 @@ import os
 import subprocess
 import re
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import pymupdf
 
@@ -39,6 +40,27 @@ def _merge_native_and_ocr(native, ocr):
     return native + "\n" + "\n".join(extra) if extra else native
 
 
+def _run_tesseract(png: bytes) -> str:
+    result = subprocess.run(
+        [
+            os.getenv("BAPETEN_TESSERACT_CMD") or "tesseract",
+            "stdin",
+            "stdout",
+            "-l",
+            os.getenv("BAPETEN_TESS_LANG") or "ind+eng",
+            "--psm",
+            "3",
+        ],
+        input=png,
+        capture_output=True,
+        timeout=45,
+        env={**os.environ, "OMP_THREAD_LIMIT": "2"},
+    )
+    if result.returncode:
+        raise RuntimeError("OCR gagal")
+    return result.stdout.decode("utf-8", errors="replace").strip()
+
+
 def read_document(path):
     cache_path = None
     if _ocr_cache_enabled():
@@ -51,11 +73,11 @@ def read_document(path):
         except (OSError, ValueError):
             cache_path = None
     pages, warnings = [], []
+    ocr_jobs: list[tuple[int, str, bytes]] = []
     ocr_failed = False
     with pymupdf.open(path) as pdf:
         for i, page in enumerate(pdf):
             native = page.get_text(sort=True).strip()
-            method, text = "text", native
             page_area = page.rect.get_area() or 1
             page_height = page.rect.height or 1
             images = [
@@ -80,32 +102,8 @@ def read_document(path):
             if native_chars < 100 or large_scan or (body_images and native_chars < 600):
                 try:
                     png = page.get_pixmap(dpi=160, alpha=False).tobytes("png")
-                    result = subprocess.run(
-                        [
-                            os.getenv("BAPETEN_TESSERACT_CMD") or "tesseract",
-                            "stdin",
-                            "stdout",
-                            "-l",
-                            os.getenv("BAPETEN_TESS_LANG") or "ind+eng",
-                            "--psm",
-                            "3",
-                        ],
-                        input=png,
-                        capture_output=True,
-                        timeout=45,
-                        env={**os.environ, "OMP_THREAD_LIMIT": "2"},
-                    )
-                    if result.returncode:
-                        raise RuntimeError("OCR gagal")
-                    ocr = result.stdout.decode("utf-8", errors="replace").strip()
-                    if ocr:
-                        text = _merge_native_and_ocr(native, ocr)
-                        method = "ocr"
-                    else:
-                        warnings.append(
-                            f"Halaman {i + 1}: OCR belum menghasilkan teks yang terbaca."
-                        )
-                except (OSError, subprocess.TimeoutExpired, RuntimeError):
+                    ocr_jobs.append((i, native, png))
+                except Exception:
                     ocr_failed = True
                     warnings.append(
                         f"Halaman {i + 1}: OCR tidak tersedia atau melewati batas waktu."
@@ -113,12 +111,31 @@ def read_document(path):
             pages.append(
                 {
                     "page": i + 1,
-                    "text": text,
-                    "method": method,
+                    "text": native,
+                    "method": "text",
                     "native_text": page.get_text(sort=False),
                     "has_visual": bool(images) or len(page.get_drawings()) > 8,
                 }
             )
+    if ocr_jobs:
+        workers = min(4, len(ocr_jobs))
+        with ThreadPoolExecutor(max_workers=workers) as executor:
+            futures = [(idx, native, executor.submit(_run_tesseract, png)) for idx, native, png in ocr_jobs]
+            for idx, native, fut in futures:
+                try:
+                    ocr = fut.result()
+                    if ocr:
+                        pages[idx]["text"] = _merge_native_and_ocr(native, ocr)
+                        pages[idx]["method"] = "ocr"
+                    else:
+                        warnings.append(
+                            f"Halaman {idx + 1}: OCR belum menghasilkan teks yang terbaca."
+                        )
+                except (OSError, subprocess.TimeoutExpired, RuntimeError):
+                    ocr_failed = True
+                    warnings.append(
+                        f"Halaman {idx + 1}: OCR tidak tersedia atau melewati batas waktu."
+                    )
     if cache_path is not None and not ocr_failed and pages:
         try:
             fd, tmp = tempfile.mkstemp(prefix=".ocr_cache_", dir=cache_path.parent)
