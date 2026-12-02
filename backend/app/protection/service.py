@@ -128,7 +128,7 @@ def build_rows(document_id, application, pages, records, *, semantic=None):
         (
             "Nama Instansi",
             "institution",
-            general.get("instansi_asli") or general.get("instansi"),
+            general.get("nama_fasilitas") or general.get("instansi") or general.get("instansi_asli"),
             "institution",
         ),
         (

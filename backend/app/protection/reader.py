@@ -1,9 +1,30 @@
 """Read every page; retain layout and report unreadable evidence explicitly."""
 
+import hashlib
+import json
 import os
 import subprocess
 import re
+import tempfile
+from pathlib import Path
 import pymupdf
+
+
+def _ocr_cache_enabled():
+    return os.environ.get("BAPETEN_OCR_PAGE_CACHE", "").strip().lower() in ("1", "true", "yes") or (
+        os.environ.get("BAPETEN_DEV_MODE", "").strip().lower() in ("1", "true", "yes")
+    )
+
+
+def _ocr_cache_path(path):
+    from .. import storage
+
+    file_path = Path(path)
+    digest = hashlib.sha256(file_path.read_bytes()).hexdigest()
+    lang = re.sub(r"[^a-zA-Z0-9_+-]+", "_", os.getenv("BAPETEN_TESS_LANG") or "ind+eng")
+    cache_dir = storage.ROOT / "ocr_page_cache"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    return cache_dir / f"{digest}_{lang}_v1.json"
 
 
 def _merge_native_and_ocr(native, ocr):
@@ -19,7 +40,18 @@ def _merge_native_and_ocr(native, ocr):
 
 
 def read_document(path):
+    cache_path = None
+    if _ocr_cache_enabled():
+        try:
+            cache_path = _ocr_cache_path(path)
+            if cache_path.is_file():
+                cached = json.loads(cache_path.read_text(encoding="utf-8"))
+                if isinstance(cached, dict) and isinstance(cached.get("pages"), list):
+                    return cached["pages"], list(cached.get("warnings") or [])
+        except (OSError, ValueError):
+            cache_path = None
     pages, warnings = [], []
+    ocr_failed = False
     with pymupdf.open(path) as pdf:
         for i, page in enumerate(pdf):
             native = page.get_text(sort=True).strip()
@@ -74,6 +106,7 @@ def read_document(path):
                             f"Halaman {i + 1}: OCR belum menghasilkan teks yang terbaca."
                         )
                 except (OSError, subprocess.TimeoutExpired, RuntimeError):
+                    ocr_failed = True
                     warnings.append(
                         f"Halaman {i + 1}: OCR tidak tersedia atau melewati batas waktu."
                     )
@@ -86,4 +119,18 @@ def read_document(path):
                     "has_visual": bool(images) or len(page.get_drawings()) > 8,
                 }
             )
+    if cache_path is not None and not ocr_failed and pages:
+        try:
+            fd, tmp = tempfile.mkstemp(prefix=".ocr_cache_", dir=cache_path.parent)
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                    json.dump({"pages": pages, "warnings": warnings}, handle, ensure_ascii=False)
+                os.replace(tmp, cache_path)
+            except Exception:
+                try:
+                    os.unlink(tmp)
+                except OSError:
+                    pass
+        except OSError:
+            pass
     return pages, warnings

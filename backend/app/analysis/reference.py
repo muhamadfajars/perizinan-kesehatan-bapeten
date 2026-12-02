@@ -89,7 +89,7 @@ def _to_form(app):
         "address": _text(g.get("alamat_proyek")),
         "applicationNumber": _text(g.get("nomor_registrasi")) or None,
         "activityScope": _text(g.get("lingkup_kegiatan")) or None,
-        "institution": _text(g.get("instansi_asli") or g.get("instansi")),
+        "institution": _text(g.get("nama_fasilitas") or g.get("instansi") or g.get("instansi_asli")),
         "protectionDocument": admin.get("proteksi", {}),
         "managementDocument": admin.get("manajemen", {}),
         "administrationDocuments": admin_docs,

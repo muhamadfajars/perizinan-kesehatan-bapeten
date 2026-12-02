@@ -21,7 +21,7 @@ def build_rows(document_id, application, pages, records, *, topics=None):
         (
             "Nama Instansi",
             "institution",
-            general.get("instansi_asli") or general.get("instansi"),
+            general.get("nama_fasilitas") or general.get("instansi") or general.get("instansi_asli"),
             "institution",
         ),
         ("Alamat", "project_address", general.get("alamat_proyek"), "address"),

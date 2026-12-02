@@ -43,6 +43,10 @@ EQUIPMENT_ALIASES = {
     "merk": "merk_unit",
     "merek": "merk_unit",
     "pabrikan": "merk_unit",
+    "merekpabrikan": "merk_unit",
+    "merkpabrikan": "merk_unit",
+    "pabrikanmerk": "merk_unit",
+    "pabrikanmerek": "merk_unit",
     "manufacturer": "merk_unit",
     "merkunit": "merk_unit",
     "merekunit": "merk_unit",
@@ -55,6 +59,8 @@ EQUIPMENT_ALIASES = {
     "model": "tipe_unit",
     "tipemodel": "tipe_unit",
     "modeltipe": "tipe_unit",
+    "modeltype": "tipe_unit",
+    "typemodel": "tipe_unit",
     "tipeunit": "tipe_unit",
     "modelunit": "tipe_unit",
     "tipepesawat": "tipe_unit",
@@ -67,6 +73,11 @@ EQUIPMENT_ALIASES = {
     "serial": "nomor_seri_unit",
     "serialno": "nomor_seri_unit",
     "serialnumber": "nomor_seri_unit",
+    "serialnumbergenerator": "nomor_seri_unit",
+    "serialnogenerator": "nomor_seri_unit",
+    "sngenerator": "nomor_seri_unit",
+    "noserigenerator": "nomor_seri_unit",
+    "nomorserigenerator": "nomor_seri_unit",
     "snunit": "nomor_seri_unit",
     "nomorseriunit": "nomor_seri_unit",
     "noseriunit": "nomor_seri_unit",
@@ -86,6 +97,10 @@ EQUIPMENT_ALIASES = {
     "merektabungsinarx": "merk_tabung",
     "tipetabung": "tipe_tabung",
     "modeltabung": "tipe_tabung",
+    "tipemodeltabung": "tipe_tabung",
+    "modeltipetabung": "tipe_tabung",
+    "modeltypetabung": "tipe_tabung",
+    "typemodeltabung": "tipe_tabung",
     "tipetube": "tipe_tabung",
     "modeltube": "tipe_tabung",
     "tipexraytube": "tipe_tabung",
@@ -93,6 +108,11 @@ EQUIPMENT_ALIASES = {
     "tipetabungsinarx": "tipe_tabung",
     "modeltabungsinarx": "tipe_tabung",
     "sntabung": "nomor_seri_tabung",
+    "serialnumberinsersi": "nomor_seri_tabung",
+    "serialnoinsersi": "nomor_seri_tabung",
+    "sninsersi": "nomor_seri_tabung",
+    "noseriinsersi": "nomor_seri_tabung",
+    "nomorseriinsersi": "nomor_seri_tabung",
     "nomorseritabung": "nomor_seri_tabung",
     "noseritabung": "nomor_seri_tabung",
     "noseriinsersitabung": "nomor_seri_tabung",
@@ -454,18 +474,22 @@ def table_records(path, pages):
                 r"(?:Nama|Name)\s+(?:Jenis|Jabatan|Profesi|Keahlian)|Daftar\s+(?:Nama\s+)?Person|"
                 r"Daftar\s+Person[ei]l|Daftar\s+Pengguna|SRP\s+X|Lokasi\s+Pemanfaatan|"
                 r"(?:Data|Daftar|Spesifikasi|Identitas|Tabel)\s+(?:Pesawat|Peralatan|Alat|SRP|Sumber|X-?Ray)|"
-                r"Pesawat\s+Sinar\s*[- ]?X|Tabung\s+Sinar\s*[- ]?X|\b(?:Merk|Merek)\b.*\b(?:Tipe|Type|Model)\b",
+                r"Tabung\s+Sinar\s*[- ]?X|\b(?:Merk|Merek)\b.*\b(?:Tipe|Type|Model)\b",
                 text,
                 re.I,
             ):
                 last_table = None
                 continue
             pg = pdf[page["page"] - 1]
+            if len(pg.get_drawings()) < 4:
+                last_table = None
+                continue
             page_last = None
-            for table in pg.find_tables().tables:
+            for table in pg.find_tables(strategy="lines").tables:
+                raw_cells = table.extract() or []
                 cells = [
-                    [compact(pg.get_textbox(cell)) if cell else "" for cell in row.cells]
-                    for row in table.rows
+                    [compact(cell) if cell else "" for cell in row]
+                    for row in raw_cells
                 ]
                 if not cells:
                     continue
@@ -741,17 +765,37 @@ def _kv_equipment_records(pages: list[dict], existing: list[dict] | None = None)
             quote_lines = []
 
         def consume_kv(k_raw: str, v_raw: str, raw_line: str) -> bool:
+            nonlocal section
             v_clean = compact(v_raw).strip(" -–—:")
             if not v_clean or len(v_clean) > 120 or v_clean in ("-", "—", "N/A", "n/a"):
                 return False
             if ignore_section or _is_measuring_tool_text(f"{k_raw} {v_clean}"):
                 return False
             nk = norm(k_raw)
-            if section == "tabung" and nk in ("merk", "merek", "pabrikan", "tipe", "type", "model", "noseri", "nomorseri", "sn", "serial", "serialno", "serialnumber"):
+            if section == "tabung" and nk in (
+                "merk",
+                "merek",
+                "pabrikan",
+                "tipe",
+                "type",
+                "model",
+                "tipemodel",
+                "modeltipe",
+                "modeltype",
+                "typemodel",
+                "noseri",
+                "nomorseri",
+                "sn",
+                "serial",
+                "serialno",
+                "serialnumber",
+            ):
                 nk = f"{nk}tabung"
             field = EQUIPMENT_ALIASES.get(nk)
             if not field and nk not in _TIPE_SN_HEADERS and nk not in _MERK_TIPE_HEADERS and nk not in _MERK_TIPE_SN_HEADERS:
                 return False
+            if field == "nomor_seri_tabung":
+                section = "tabung"
             if field in ("merk_unit", "nomor_seri_unit") and current.get(field) and norm(current[field]) != norm(v_clean):
                 flush()
             _apply_equipment_cell(current, nk, v_clean, allow_overwrite=False)
@@ -1078,6 +1122,7 @@ def _equipment_linked(expected, record):
 
 _PERSONNEL_ROLE_CUE_RE = re.compile(
     r"\b(?:ppr|petugas\s+proteksi(?:\s+radiasi)?|operator|radiografer|ahli\s+radiografi|pksr|"
+    r"dokter\s+spesialis\s+radiologi|dokter\s+umum|fisikawan\s+medik|sp\.?\s*rad|"
     r"pekerja\s+radiasi|teknisi|supervisor|analis)\b",
     re.I,
 )
@@ -1139,6 +1184,19 @@ def _kv_personnel_records(pages: list[dict], existing: list[dict] | None = None)
                 if non_match_streak >= 3:
                     flush()
                     in_personnel_list = False
+                continue
+            role_hdr = re.match(
+                r"^\s*\d+[.)]\s*((?:dokter\s+spesialis\s+radiologi|dokter\s+umum|fisikawan\s+medik|"
+                r"petugas\s+proteksi(?:\s+radiasi)?|radiografer)[^:\n\-–—()]{0,55}?)\s*:?\s*$",
+                line,
+                re.I,
+            )
+            if role_hdr:
+                flush()
+                in_personnel_list = True
+                current["role"] = compact(role_hdr.group(1).split("/")[0])
+                quote_lines.append(line)
+                non_match_streak = 0
                 continue
             if _PERSONNEL_SECTION_CUE_RE.search(line):
                 in_personnel_list = True

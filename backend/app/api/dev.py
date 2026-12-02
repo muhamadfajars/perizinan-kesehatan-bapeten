@@ -1,0 +1,681 @@
+"""Developer-only sample runner and cache inspection endpoints (BAPETEN_DEV_MODE=1)."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import mimetypes
+import os
+import re
+import shutil
+import tempfile
+import threading
+import time
+import uuid
+from pathlib import Path
+from typing import Literal, Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
+
+from .. import performance, storage
+from ..analysis.constants import NAMES
+from ..analysis.evidence import _identity_postprocess, _personnel_title, _postprocess_evidence
+from ..analysis.labels import _label_group
+from ..analysis.reference import _to_form
+from ..analysis.registry import HANDLERS
+from ..classifier import classify_document
+from ..config import CATEGORIES
+from ..evidence_cohesion import improve as improve_evidence_cohesion
+from ..facility_validation import guard_rows as _guard_rows
+from ..field_evidence import improve as improve_field_evidence
+from ..identity_consistency import finalize_identity as _finalize_identity
+from ..personnel_policy import group_sections as _group_personnel_sections
+from ..reference_evidence import improve_rows as _improve_rows
+from .dependencies import authorize
+
+router = APIRouter(prefix="/api/v1/dev", tags=["dev"])
+
+SAMPLES_DIR = (Path(__file__).resolve().parents[2] / "samples").resolve()
+_DEV_LOCK = threading.Lock()
+
+
+class DevRunRequest(BaseModel):
+    batch: str
+    relpaths: list[str] = Field(min_length=1, max_length=30)
+    category_override: Optional[str] = None
+    subtype_override: Optional[str] = None
+    use_cache: bool = True
+    use_llm: bool = False
+    use_vision: bool = False
+
+
+class DevJobRequest(BaseModel):
+    batch: Optional[str] = None
+    relpaths: list[str] = Field(default_factory=list, max_length=30)
+    all_batches: bool = False
+    category: Optional[str] = None
+    category_override: Optional[str] = None
+    subtype_override: Optional[str] = None
+    use_cache: bool = True
+    use_llm: bool = False
+    use_vision: bool = False
+
+
+class DevClearCacheRequest(BaseModel):
+    clear_ocr_cache: bool = False
+
+
+_JOBS_LOCK = threading.Lock()
+_JOBS: dict[str, dict] = {}
+
+
+def _job_file(job_id: str) -> Path:
+    return _dev_cache_dir() / f"job_{job_id}.json"
+
+
+def _latest_job_file() -> Path:
+    return _dev_cache_dir() / "latest_job.json"
+
+
+def _save_job(job: dict) -> None:
+    with _JOBS_LOCK:
+        _JOBS[job["job_id"]] = dict(job)
+        try:
+            _atomic_json_write(_job_file(job["job_id"]), job)
+            _atomic_json_write(_latest_job_file(), {"job_id": job["job_id"]})
+        except OSError:
+            pass
+
+
+def _load_job(job_id: str) -> Optional[dict]:
+    with _JOBS_LOCK:
+        if job_id in _JOBS:
+            return dict(_JOBS[job_id])
+        path = _job_file(job_id)
+        if path.is_file():
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+                if isinstance(data, dict):
+                    _JOBS[job_id] = data
+                    return dict(data)
+            except (OSError, ValueError):
+                pass
+    return None
+
+
+def _dev_cache_dir() -> Path:
+    d = storage.ROOT / "dev_cache"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _resolve_sample(relpath: str) -> Path:
+    if not relpath or relpath.startswith("/") or ".." in Path(relpath).parts:
+        raise HTTPException(400, "Path sample tidak valid")
+    target = (SAMPLES_DIR / relpath).resolve()
+    try:
+        target.relative_to(SAMPLES_DIR)
+    except ValueError as exc:
+        raise HTTPException(400, "Path berada di luar folder backend/samples") from exc
+    if not target.is_file():
+        raise HTTPException(404, f"Berkas sample tidak ditemukan: {relpath}")
+    return target
+
+
+def _sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 16), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _atomic_json_write(path: Path, payload: dict) -> None:
+    fd, tmp = tempfile.mkstemp(prefix=".dev_cache_", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(payload, fh, ensure_ascii=False, default=str)
+        os.replace(tmp, path)
+    except Exception:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+
+
+def _load_or_parse_form(form_path: Path, use_cache: bool) -> tuple[dict, float, bool]:
+    started = time.perf_counter()
+    digest = _sha256_file(form_path)
+    cache_file = _dev_cache_dir() / f"form_{digest}_v1.json"
+    if use_cache and cache_file.is_file():
+        try:
+            data = json.loads(cache_file.read_text(encoding="utf-8"))
+            if isinstance(data, dict) and data.get("general"):
+                return data, round(time.perf_counter() - started, 3), True
+        except (OSError, ValueError):
+            pass
+    from src.parser import parse_application
+
+    application = parse_application(str(form_path))
+    if not isinstance(application, dict):
+        raise HTTPException(500, "Parser formulir tidak mengembalikan data")
+    try:
+        _atomic_json_write(cache_file, application)
+    except OSError:
+        pass
+    return application, round(time.perf_counter() - started, 3), False
+
+
+def _load_or_classify(sample_path: Path, use_content: bool = False) -> dict:
+    if not use_content:
+        return classify_document(sample_path.name)
+    digest = _sha256_file(sample_path)
+    cache_file = _dev_cache_dir() / f"cls_{digest}_v2.json"
+    if cache_file.is_file():
+        try:
+            data = json.loads(cache_file.read_text(encoding="utf-8"))
+            if isinstance(data, dict) and data.get("category"):
+                return data
+        except (OSError, ValueError):
+            pass
+    res = classify_document(sample_path.name, sample_path.read_bytes())
+    try:
+        _atomic_json_write(cache_file, res)
+    except OSError:
+        pass
+    return res
+
+
+def _finalize_legacy_rows(rows, doc):
+    rows = _postprocess_evidence(rows, doc)
+    rows = _improve_rows(rows, doc)
+    rows = _identity_postprocess(rows, doc)
+    rows = _guard_rows(rows, doc)
+    rows = _finalize_identity(rows, doc)
+    rows = improve_evidence_cohesion(rows, doc)
+    rows = improve_field_evidence(rows, doc)
+    return rows
+
+
+@router.get("/samples", dependencies=[Depends(authorize)])
+def list_samples():
+    if not SAMPLES_DIR.is_dir():
+        return {"samples_dir": str(SAMPLES_DIR), "batches": []}
+    batches = []
+    for folder in sorted(p for p in SAMPLES_DIR.iterdir() if p.is_dir() and not p.name.startswith(".")):
+        form_entry = None
+        docs = []
+        for f in sorted(p for p in folder.rglob("*") if p.is_file() and not p.name.startswith(".")):
+            rel = str(f.relative_to(SAMPLES_DIR))
+            cls = _load_or_classify(f, use_content=False)
+            item = {
+                "relpath": rel,
+                "filename": f.name,
+                "size": f.stat().st_size,
+                "category": cls.get("category") or "unknown",
+                "subtype": cls.get("subtype"),
+            }
+            if item["category"] == "formulir" and form_entry is None:
+                form_entry = item
+            else:
+                docs.append(item)
+        batches.append({"batch": folder.name, "form": form_entry, "documents": docs})
+    return {"samples_dir": str(SAMPLES_DIR), "batches": batches}
+
+
+@router.get("/file", dependencies=[Depends(authorize)])
+def get_sample_file(relpath: str = Query(...)):
+    target = _resolve_sample(relpath)
+    media_type, _ = mimetypes.guess_type(target.name)
+    return FileResponse(
+        path=target,
+        media_type=media_type or "application/octet-stream",
+        filename=target.name,
+        content_disposition_type="inline",
+    )
+
+
+@router.post("/clear-cache", dependencies=[Depends(authorize)])
+def clear_cache(payload: DevClearCacheRequest):
+    removed = 0
+    targets = [_dev_cache_dir(), storage.ROOT / "extraction_cache"]
+    if payload.clear_ocr_cache:
+        targets.append(storage.ROOT / "ocr_page_cache")
+    for directory in targets:
+        if directory.is_dir():
+            for child in directory.iterdir():
+                try:
+                    if child.is_dir():
+                        shutil.rmtree(child)
+                    else:
+                        child.unlink()
+                    removed += 1
+                except OSError:
+                    pass
+    return {"removed": removed, "cleared_ocr_cache": payload.clear_ocr_cache}
+
+
+def _execute_batch(
+    batch: str,
+    relpaths: list[str],
+    *,
+    category_override: Optional[str] = None,
+    subtype_override: Optional[str] = None,
+    use_cache: bool = True,
+    use_llm: bool = False,
+    use_vision: bool = False,
+) -> dict:
+    batch_dir = (SAMPLES_DIR / batch).resolve()
+    try:
+        batch_dir.relative_to(SAMPLES_DIR)
+    except ValueError as exc:
+        raise HTTPException(400, "Nama batch tidak valid") from exc
+    if not batch_dir.is_dir():
+        raise HTTPException(404, f"Batch tidak ditemukan: {batch}")
+
+    form_candidates = sorted(
+        p
+        for p in batch_dir.rglob("*.pdf")
+        if p.is_file() and classify_document(p.name).get("category") == "formulir"
+    )
+    if not form_candidates:
+        raise HTTPException(400, f"Formulir Permohonan tidak ditemukan di batch {batch}")
+    form_path = form_candidates[0]
+
+    total_started = time.perf_counter()
+    application, form_seconds, form_cached = _load_or_parse_form(form_path, use_cache)
+    form = _to_form(application)
+    reference = {
+        "nama_fasilitas": form["facility"],
+        "instansi": (application.get("general") or {}).get("instansi"),
+        "alamat_proyek": form["address"],
+        "personnel": application.get("personnel") or [],
+        "equipment": application.get("equipment") or [],
+        "general": application.get("general") or {},
+        "administration": application.get("administration") or {},
+    }
+    r_digest = hashlib.sha256(
+        json.dumps(reference, sort_keys=True, ensure_ascii=False, default=str).encode()
+    ).hexdigest()
+    source_digest = performance.code_digest()
+
+    docs = []
+    for rel in relpaths:
+        target = _resolve_sample(rel)
+        if category_override:
+            if category_override not in CATEGORIES or category_override == "formulir":
+                raise HTTPException(400, f"Kategori tidak valid: {category_override}")
+            cat = category_override
+            sub = subtype_override if cat == "personel" else None
+        else:
+            cls = _load_or_classify(target, use_content=True)
+            cat = cls.get("category") or "unknown"
+            sub = cls.get("subtype") if cat == "personel" else None
+            if cat not in HANDLERS:
+                raise HTTPException(
+                    400,
+                    f"Kategori '{cat}' untuk {target.name} belum dikenali otomatis; pilih kategori override.",
+                )
+        docs.append(
+            {
+                "id": rel,
+                "app_id": "dev",
+                "category": cat,
+                "subtype": sub,
+                "filename": target.name,
+                "disk_filename": target.name,
+                "size": target.stat().st_size,
+                "sha256": _sha256_file(target),
+                "extra_categories": [],
+                "_analysis_path": str(target),
+            }
+        )
+
+    sections = []
+    timings = []
+    warnings = []
+    errors = []
+
+    with _DEV_LOCK:
+        prev_llm = os.environ.get("BAPETEN_PROTECTION_LLM")
+        prev_vision = os.environ.get("BAPETEN_VISION_OCR")
+        prev_ocr_cache = os.environ.get("BAPETEN_OCR_PAGE_CACHE")
+        os.environ["BAPETEN_PROTECTION_LLM"] = "1" if use_llm else "0"
+        os.environ["BAPETEN_VISION_OCR"] = "1" if use_vision else "0"
+        os.environ["BAPETEN_OCR_PAGE_CACHE"] = "1"
+        try:
+            label_docs = [d for d in docs if d["category"] == "label"]
+            other_docs = [d for d in docs if d["category"] != "label"]
+
+            if label_docs:
+                started = time.perf_counter()
+                try:
+                    rows = _label_group(label_docs, application, reference)
+                    sections.append(
+                        {
+                            "id": label_docs[0]["id"],
+                            "category": "label",
+                            "name": f"{NAMES['label']} · {len(label_docs)} file",
+                            "document_id": label_docs[0]["id"],
+                            "source_documents": [
+                                {"id": d["id"], "filename": d["filename"]} for d in label_docs
+                            ],
+                            "rows": rows,
+                            "info": "Matching gabungan label (Dev Runner)",
+                        }
+                    )
+                    timings.append(
+                        {
+                            "category": "label",
+                            "filename": " + ".join(d["filename"] for d in label_docs),
+                            "seconds": round(time.perf_counter() - started, 3),
+                            "cache_hit": False,
+                        }
+                    )
+                except Exception as exc:
+                    errors.append(
+                        {
+                            "document_id": label_docs[0]["id"],
+                            "category": "label",
+                            "filename": label_docs[0]["filename"],
+                            "error": str(exc),
+                        }
+                    )
+
+            for d in other_docs:
+                started = time.perf_counter()
+                cache_hit = False
+                key = performance.cache_key(d, r_digest, source_digest)
+                cache_file = (
+                    _dev_cache_dir()
+                    / f"eval_{key}_llm{int(use_llm)}_vis{int(use_vision)}.json"
+                )
+                try:
+                    rows = None
+                    if use_cache and cache_file.is_file():
+                        try:
+                            cached = json.loads(cache_file.read_text(encoding="utf-8"))
+                            if isinstance(cached, dict) and isinstance(cached.get("rows"), list):
+                                rows = cached["rows"]
+                                cache_hit = True
+                        except (OSError, ValueError):
+                            rows = None
+
+                    if rows is None:
+                        handler = HANDLERS[d["category"]]
+                        raw_rows = handler(d, application, reference)
+                        rows = (
+                            raw_rows
+                            if d["category"]
+                            in (
+                                "proteksi",
+                                "manajemen",
+                                "personel",
+                                "impor",
+                                "mutu",
+                                "kalibrasi",
+                                "spesifikasi",
+                                "kesesuaian",
+                                "perawatan",
+                                "teknis",
+                            )
+                            else _finalize_legacy_rows(raw_rows, d)
+                        )
+                        if use_cache:
+                            try:
+                                _atomic_json_write(cache_file, {"rows": rows})
+                            except OSError:
+                                pass
+
+                    name = (
+                        _personnel_title(d, rows)
+                        if d["category"] == "personel"
+                        else NAMES.get(d["category"], d["category"])
+                    )
+                    sections.append(
+                        {
+                            "id": d["id"],
+                            "category": d["category"],
+                            "name": name,
+                            "document_id": d["id"],
+                            "source_documents": [{"id": d["id"], "filename": d["filename"]}],
+                            "rows": rows,
+                            "info": f"Sumber: {d['filename']}",
+                        }
+                    )
+                    timings.append(
+                        {
+                            "category": d["category"],
+                            "filename": d["filename"],
+                            "seconds": round(time.perf_counter() - started, 3),
+                            "cache_hit": cache_hit,
+                        }
+                    )
+                except Exception as exc:
+                    errors.append(
+                        {
+                            "document_id": d["id"],
+                            "category": d["category"],
+                            "filename": d["filename"],
+                            "error": str(exc),
+                        }
+                    )
+        finally:
+            if prev_llm is None:
+                os.environ.pop("BAPETEN_PROTECTION_LLM", None)
+            else:
+                os.environ["BAPETEN_PROTECTION_LLM"] = prev_llm
+            if prev_vision is None:
+                os.environ.pop("BAPETEN_VISION_OCR", None)
+            else:
+                os.environ["BAPETEN_VISION_OCR"] = prev_vision
+            if prev_ocr_cache is None:
+                os.environ.pop("BAPETEN_OCR_PAGE_CACHE", None)
+            else:
+                os.environ["BAPETEN_OCR_PAGE_CACHE"] = prev_ocr_cache
+
+    sections = _group_personnel_sections(sections)
+    return {
+        "batch": batch,
+        "form_reference": form,
+        "matching_sections": sections,
+        "timings": timings,
+        "form_seconds": form_seconds,
+        "form_cached": form_cached,
+        "total_seconds": round(time.perf_counter() - total_started, 3),
+        "llm_enabled": use_llm,
+        "vision_enabled": use_vision,
+        "warnings": warnings,
+        "errors": errors,
+    }
+
+
+@router.post("/run", dependencies=[Depends(authorize)])
+def run_dev_sample(payload: DevRunRequest):
+    return _execute_batch(
+        payload.batch,
+        payload.relpaths,
+        category_override=payload.category_override,
+        subtype_override=payload.subtype_override,
+        use_cache=payload.use_cache,
+        use_llm=payload.use_llm,
+        use_vision=payload.use_vision,
+    )
+
+
+def _run_dev_job_worker(job_id: str, payload: DevJobRequest) -> None:
+    started = time.perf_counter()
+    job = _load_job(job_id) or {"job_id": job_id, "created_at": time.time()}
+    try:
+        if payload.all_batches:
+            category = payload.category or ""
+            batches = sorted(
+                p.name for p in SAMPLES_DIR.iterdir() if p.is_dir() and not p.name.startswith(".")
+            )
+            batch_results = []
+            total = max(len(batches), 1)
+            for idx, batch_name in enumerate(batches, 1):
+                job.update(
+                    status="running",
+                    progress=min(95, int(((idx - 1) / total) * 90) + 5),
+                    message=f"Batch {idx}/{total}: {batch_name} (memeriksa kategori {category})...",
+                )
+                _save_job(job)
+                batch_dir = SAMPLES_DIR / batch_name
+                relpaths = []
+                for f in sorted(
+                    p for p in batch_dir.rglob("*") if p.is_file() and not p.name.startswith(".")
+                ):
+                    cls = _load_or_classify(f, use_content=True)
+                    if cls.get("category") == category:
+                        relpaths.append(str(f.relative_to(SAMPLES_DIR)))
+                if not relpaths:
+                    batch_results.append(
+                        {
+                            "batch": batch_name,
+                            "form_reference": None,
+                            "matching_sections": [],
+                            "timings": [],
+                            "form_seconds": 0.0,
+                            "form_cached": True,
+                            "total_seconds": 0.0,
+                            "llm_enabled": payload.use_llm,
+                            "vision_enabled": payload.use_vision,
+                            "warnings": [],
+                            "errors": [],
+                            "note": f"Tidak ada dokumen berkategori {category} di batch ini.",
+                        }
+                    )
+                else:
+                    res = _execute_batch(
+                        batch_name,
+                        relpaths,
+                        use_cache=payload.use_cache,
+                        use_llm=payload.use_llm,
+                        use_vision=payload.use_vision,
+                    )
+                    batch_results.append(res)
+                job.update(
+                    progress=min(98, int((idx / total) * 90) + 5),
+                    result={
+                        "mode": "all_batches",
+                        "category": category,
+                        "batch_results": list(batch_results),
+                        "total_seconds": round(time.perf_counter() - started, 3),
+                        "llm_enabled": payload.use_llm,
+                        "vision_enabled": payload.use_vision,
+                    },
+                )
+                _save_job(job)
+            result_payload = {
+                "mode": "all_batches",
+                "category": category,
+                "batch_results": batch_results,
+                "total_seconds": round(time.perf_counter() - started, 3),
+                "llm_enabled": payload.use_llm,
+                "vision_enabled": payload.use_vision,
+            }
+        else:
+            job.update(
+                status="running",
+                progress=25,
+                message=f"Memproses {len(payload.relpaths)} dokumen di {payload.batch}...",
+            )
+            _save_job(job)
+            res = _execute_batch(
+                payload.batch or "",
+                payload.relpaths,
+                category_override=payload.category_override,
+                subtype_override=payload.subtype_override,
+                use_cache=payload.use_cache,
+                use_llm=payload.use_llm,
+                use_vision=payload.use_vision,
+            )
+            result_payload = {
+                "mode": "single_batch",
+                "category": payload.category_override,
+                "batch_results": [res],
+                "total_seconds": res["total_seconds"],
+                "llm_enabled": payload.use_llm,
+                "vision_enabled": payload.use_vision,
+            }
+        job.update(
+            status="completed",
+            progress=100,
+            message="Selesai",
+            result=result_payload,
+            error=None,
+            finished_at=time.time(),
+        )
+        _save_job(job)
+    except Exception as exc:
+        detail = getattr(exc, "detail", None) or str(exc)
+        job.update(
+            status="failed",
+            progress=100,
+            message="Gagal",
+            error=str(detail),
+            finished_at=time.time(),
+        )
+        _save_job(job)
+
+
+@router.post("/jobs", dependencies=[Depends(authorize)])
+def create_dev_job(payload: DevJobRequest):
+    if payload.all_batches:
+        if not payload.category or payload.category not in HANDLERS:
+            raise HTTPException(400, f"Kategori tidak valid untuk uji lintas batch: {payload.category}")
+    else:
+        if not payload.batch or not payload.relpaths:
+            raise HTTPException(400, "Batch dan relpaths wajib diisi")
+    job_id = uuid.uuid4().hex
+    job = {
+        "job_id": job_id,
+        "status": "running",
+        "progress": 5,
+        "message": "Menyiapkan pengujian...",
+        "result": None,
+        "error": None,
+        "created_at": time.time(),
+        "finished_at": None,
+    }
+    _save_job(job)
+    thread = threading.Thread(
+        target=_run_dev_job_worker,
+        args=(job_id, payload),
+        daemon=True,
+        name=f"bapeten-dev-job-{job_id[:8]}",
+    )
+    thread.start()
+    return {
+        "job_id": job_id,
+        "status": job["status"],
+        "progress": job["progress"],
+        "message": job["message"],
+    }
+
+
+@router.get("/jobs/latest", dependencies=[Depends(authorize)])
+def get_latest_dev_job():
+    latest_path = _latest_job_file()
+    if not latest_path.is_file():
+        return {"job": None}
+    try:
+        meta = json.loads(latest_path.read_text(encoding="utf-8"))
+        jid = meta.get("job_id")
+        if not jid:
+            return {"job": None}
+        job = _load_job(jid)
+        return {"job": job}
+    except (OSError, ValueError):
+        return {"job": None}
+
+
+@router.get("/jobs/{job_id}", dependencies=[Depends(authorize)])
+def get_dev_job(job_id: str):
+    job = _load_job(job_id)
+    if not job:
+        raise HTTPException(404, f"Job dev tidak ditemukan: {job_id}")
+    return job
