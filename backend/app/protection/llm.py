@@ -6,9 +6,11 @@ import hashlib
 import json
 import logging
 import os
+import tempfile
 import time
 import urllib.request
 from contextlib import contextmanager
+from pathlib import Path
 from .. import storage
 
 _LOGGER = logging.getLogger("uvicorn.error")
@@ -197,6 +199,48 @@ def vision_request_slot(*, wait_seconds=None):
         yield
 
 
+def _llm_cache_enabled() -> bool:
+    return any(
+        os.getenv(k, "").strip().lower() in ("1", "true", "yes")
+        for k in ("BAPETEN_LLM_CACHE", "BAPETEN_OCR_PAGE_CACHE", "BAPETEN_DEV_MODE")
+    )
+
+
+def _llm_cache_path(prefix: str, key_obj: dict) -> Path:
+    digest = hashlib.sha256(
+        json.dumps(key_obj, sort_keys=True, ensure_ascii=False).encode("utf-8")
+    ).hexdigest()
+    cache_dir = storage.ROOT / "llm_response_cache"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    return cache_dir / f"{prefix}_{digest}.json"
+
+
+def _read_llm_cache(path: Path) -> dict | None:
+    if not path.is_file():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else None
+    except (OSError, ValueError):
+        return None
+
+
+def _write_llm_cache(path: Path, payload: dict) -> None:
+    try:
+        fd, tmp = tempfile.mkstemp(prefix=".llm_cache_", dir=path.parent)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                json.dump(payload, fh, ensure_ascii=False)
+            os.replace(tmp, path)
+        except Exception:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+    except OSError:
+        pass
+
+
 def request_records(schema, task, pages, instructions, *, output_limit=2300):
     """All extraction tasks share the same local queue and bounded transport."""
     config = configuration()
@@ -238,6 +282,22 @@ def request_records(schema, task, pages, instructions, *, output_limit=2300):
     timeout = int(os.getenv("BAPETEN_LLM_TIMEOUT", "180"))
     started = time.perf_counter()
     page_nums = [p.get("page") for p in pages]
+    cache_path = None
+    if _llm_cache_enabled():
+        cache_path = _llm_cache_path(
+            "rec",
+            {
+                "v": 1,
+                "model": config["model"],
+                "schema": schema,
+                "num_ctx": num_ctx,
+                "num_predict": output_limit,
+                "messages": payload["messages"],
+            },
+        )
+        cached = _read_llm_cache(cache_path)
+        if cached and isinstance(cached.get("records"), list):
+            return cached["records"]
     try:
         with request_slot():
             request = urllib.request.Request(
@@ -252,6 +312,8 @@ def request_records(schema, task, pages, instructions, *, output_limit=2300):
             parsed = json.loads(result["message"]["content"])
             if not isinstance(parsed.get("records"), list):
                 raise ValueError("Invalid records")
+            if cache_path is not None:
+                _write_llm_cache(cache_path, {"records": parsed["records"]})
             elapsed = time.perf_counter() - started
             _LOGGER.info(
                 "[LLM] task=%r pages=%s ctx=%s durasi=%.2fs records=%d",
@@ -353,6 +415,21 @@ def transcribe_image_text(
         int(timeout) if timeout is not None else int(os.getenv("BAPETEN_VISION_TIMEOUT", "90"))
     )
     started = time.perf_counter()
+    vlm_cache_path = None
+    if _llm_cache_enabled():
+        vlm_cache_path = _llm_cache_path(
+            "vlm",
+            {
+                "v": 1,
+                "model": vision_cfg["model"],
+                "prompt": prompt or "",
+                "max_tokens": int(max_tokens),
+                "img": hashlib.sha256(image_bytes).hexdigest(),
+            },
+        )
+        cached_vlm = _read_llm_cache(vlm_cache_path)
+        if cached_vlm and isinstance(cached_vlm.get("text"), str):
+            return cached_vlm["text"]
     try:
         with vision_request_slot():
             request = urllib.request.Request(
@@ -374,6 +451,8 @@ def transcribe_image_text(
             else:
                 parsed = json.loads(result["message"]["content"])
                 text = str(parsed.get("text") or "").strip()
+            if vlm_cache_path is not None:
+                _write_llm_cache(vlm_cache_path, {"text": text})
             elapsed = time.perf_counter() - started
             _LOGGER.info(
                 "[VLM] model=%s durasi=%.2fs chars=%d",

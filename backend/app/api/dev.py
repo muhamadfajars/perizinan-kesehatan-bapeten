@@ -246,6 +246,7 @@ def clear_cache(payload: DevClearCacheRequest):
     targets = [_dev_cache_dir(), storage.ROOT / "extraction_cache"]
     if payload.clear_ocr_cache:
         targets.append(storage.ROOT / "ocr_page_cache")
+        targets.append(storage.ROOT / "llm_response_cache")
     for directory in targets:
         if directory.is_dir():
             for child in directory.iterdir():
