@@ -31,42 +31,60 @@ export function SectionTopicSplitView({
 
   const activeTab = tabs.find((tab) => tab.key === activeKey) ?? tabs[0];
   const label = category === 'proteksi' ? 'Program Proteksi' : 'Sistem Manajemen';
+  const comparisonTabs = tabs.filter((tab) => (tab.group ?? (tab.key === 'perbandingan' ? 'comparison' : 'content')) === 'comparison');
+  const contentTabs = tabs.filter((tab) => (tab.group ?? (tab.key === 'perbandingan' ? 'comparison' : 'content')) === 'content');
+
+  const renderTabButton = (tab: SectionTopicTab) => {
+    const isActive = tab.key === activeTab.key;
+    const showBadge = tab.status === 'REVIEW' || tab.status === 'MISMATCH';
+    const badgeText = tab.badgeLabel ?? (tab.status === 'MISMATCH' ? 'Mismatch' : 'Review');
+    return (
+      <button
+        key={tab.key}
+        type="button"
+        role="tab"
+        aria-selected={isActive}
+        className={`personnel-doc-tab ${isActive ? 'active' : ''}`}
+        onClick={() => setActiveKey(tab.key)}
+      >
+        <div className="doc-tab-top">
+          <span
+            className={`doc-tab-status-dot status-dot-${tab.status.toLowerCase()}`}
+            aria-hidden="true"
+          />
+          <span className="doc-tab-title">{tab.label}</span>
+          {showBadge && (
+            <span className="doc-tab-badges">
+              <span className={`doc-tab-badge-status status-${tab.status.toLowerCase()}`}>
+                {badgeText}
+              </span>
+            </span>
+          )}
+        </div>
+        <div className="doc-tab-owner">{tab.subtitle}</div>
+      </button>
+    );
+  };
 
   return (
     <div className="personnel-documents">
       <aside className="personnel-doc-sidebar">
-        <div className="personnel-doc-list-title">Bagian Evaluasi ({tabs.length})</div>
         <div className="personnel-doc-tabs" role="tablist" aria-label={`Bagian ${label}`}>
-          {tabs.map((tab) => {
-            const isActive = tab.key === activeTab.key;
-            const showBadge = tab.status === 'REVIEW' || tab.status === 'MISMATCH';
-            return (
-              <button
-                key={tab.key}
-                type="button"
-                role="tab"
-                aria-selected={isActive}
-                className={`personnel-doc-tab ${isActive ? 'active' : ''}`}
-                onClick={() => setActiveKey(tab.key)}
-              >
-                <div className="doc-tab-top">
-                  <span
-                    className={`doc-tab-status-dot status-dot-${tab.status.toLowerCase()}`}
-                    aria-hidden="true"
-                  />
-                  <span className="doc-tab-title">{tab.label}</span>
-                  {showBadge && (
-                    <span className="doc-tab-badges">
-                      <span className={`doc-tab-badge-status status-${tab.status.toLowerCase()}`}>
-                        {tab.status === 'MISMATCH' ? 'Mismatch' : 'Review'}
-                      </span>
-                    </span>
-                  )}
-                </div>
-                <div className="doc-tab-owner">{tab.subtitle}</div>
-              </button>
-            );
-          })}
+          {comparisonTabs.length > 0 && (
+            <>
+              <div className="personnel-doc-list-title">Perbandingan Formulir</div>
+              {comparisonTabs.map(renderTabButton)}
+            </>
+          )}
+          {comparisonTabs.length > 0 && contentTabs.length > 0 && (
+            <div className="topic-tab-divider" aria-hidden="true" />
+          )}
+          {contentTabs.length > 0 && (
+            <>
+              <div className="personnel-doc-list-title">Kelengkapan Isi Dokumen</div>
+              {contentTabs.map(renderTabButton)}
+            </>
+          )}
         </div>
       </aside>
 

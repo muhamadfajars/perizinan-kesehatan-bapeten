@@ -111,6 +111,9 @@ export function MatchingSection({
       : section.category === 'manajemen'
         ? buildSectionTopicTabs('manajemen', comparisonRows, managementRows)
         : [];
+  const contentAttentionCount = topicTabs.filter(
+    (tab) => tab.group === 'content' && tab.status === 'REVIEW',
+  ).length;
   const renderComparisonTable = () => (
     <>
       <p className="matching-table-hint">Klik baris untuk melihat detail dan bukti sumber.</p>
@@ -232,6 +235,9 @@ export function MatchingSection({
           <span className="pill green">{stats.match} Match</span>
           {stats.review > 0 && <span className="pill amber">{stats.review} Review</span>}
           {stats.mismatch > 0 && <span className="pill red">{stats.mismatch} Mismatch</span>}
+          {contentAttentionCount > 0 && (
+            <span className="pill amber">{contentAttentionCount} Perlu cek isi</span>
+          )}
           {stats.info > 0 && <span className="pill">{stats.info} Informasi</span>}
         </span>
         <ChevronDown size={19} className={`match-chevron ${isOpen ? 'rotated' : ''}`} />
@@ -265,7 +271,7 @@ export function MatchingSection({
                     );
                   })()}
                   <p className="matching-summary-title">
-                    <strong>Total field sesuai</strong>
+                    <strong>Kesesuaian dengan formulir</strong>
                     <span>
                       {stats.match} dari {stats.compared} field
                     </span>

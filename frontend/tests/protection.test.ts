@@ -107,7 +107,7 @@ test('buildSectionTopicTabs organizes protection and management views for split 
       ['perbandingan', 'Perbandingan Field', 'REVIEW', '1/2 sesuai formulir'],
       ['dasar-hukum', 'Dasar Hukum', 'REVIEW', '1/2 dasar hukum wajib'],
       ['zonasi', 'Pembagian Daerah Kerja', 'INFO', 'Ditemukan (Opsional)'],
-      ['pembatas-dosis', 'Pembatas Dosis', 'INFO', 'Ditemukan'],
+      ['pembatas-dosis', 'Penetapan Pembatas Dosis', 'INFO', 'Ditemukan'],
       ['pengesahan', 'Lembar Pengesahan', 'INFO', 'Halaman ditemukan'],
     ],
   );
@@ -181,7 +181,7 @@ test('splitRegulationTitle separates compact law code from tentang subject', () 
     splitRegulationTitle('Dasar hukum: Undang-Undang Nomor 10 Tahun 1997 tentang Ketenaganukliran'),
     {
       code: 'UU No. 10 Tahun 1997',
-      subject: 'tentang Ketenaganukliran',
+      subject: 'Tentang Ketenaganukliran',
     },
   );
   assert.deepEqual(
@@ -190,7 +190,7 @@ test('splitRegulationTitle separates compact law code from tentang subject', () 
     ),
     {
       code: 'Perba Nomor 1 Tahun 2026',
-      subject: 'tentang Sistem Proteksi Fisik Instalasi Nuklir dan Bahan Nuklir',
+      subject: 'Tentang Sistem Proteksi Fisik Instalasi Nuklir dan Bahan Nuklir',
     },
   );
   assert.deepEqual(
@@ -200,7 +200,7 @@ test('splitRegulationTitle separates compact law code from tentang subject', () 
     {
       code: 'Perba Nomor 7 Tahun 2020',
       subject:
-        'tentang Perubahan atas Peraturan BAPETEN Nomor 15 Tahun 2014 tentang Keselamatan Radiasi dalam Produksi Pesawat Sinar-X',
+        'Tentang Perubahan atas Peraturan BAPETEN Nomor 15 Tahun 2014 tentang Keselamatan Radiasi dalam Produksi Pesawat Sinar-X',
     },
   );
   assert.deepEqual(splitRegulationTitle('Dasar hukum: PP Nomor 5 Tahun 2021'), {

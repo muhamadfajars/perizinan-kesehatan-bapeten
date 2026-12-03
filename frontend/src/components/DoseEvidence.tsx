@@ -29,17 +29,15 @@ export function DoseEvidence({
             <span className={`law-item-icon ${found ? 'is-found' : 'is-missing'}`} aria-hidden="true">
               {found ? <CheckCircle2 size={17} /> : <AlertCircle size={17} />}
             </span>
-            <h4>Penetapan Pembatas Dosis</h4>
+            <h4>Pernyataan pada Dokumen</h4>
             <span className={found ? 'law-status-found' : 'law-status-missing'}>
               {found ? 'Ditemukan' : isReview ? 'Perlu diperiksa' : 'Belum ditemukan'}
             </span>
           </div>
         </div>
         <div className="info-evidence-body">
-          {isReview && row.detail?.review_reason ? (
+          {isReview && row.detail?.review_reason && (
             <p className="law-item-reason">{row.detail.review_reason}</p>
-          ) : (
-            <p className="info-evidence-caption">Pernyataan pembatas dosis operasional dalam dokumen:</p>
           )}
           <blockquote className={`dose-statement-box ${found ? '' : 'is-attention'}`.trim()}>
             {statement

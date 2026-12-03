@@ -115,7 +115,10 @@ export function splitRegulationTitle(field: string): { code: string; subject: st
   const title = regulationDisplayTitle(field).trim();
   const match = title.match(/^(.*?)\s+(tentang\s+.+)$/i);
   if (!match) return { code: title, subject: '' };
-  return { code: match[1].trim(), subject: match[2].trim() };
+  return {
+    code: match[1].trim(),
+    subject: match[2].trim().replace(/^tentang\b/i, 'Tentang'),
+  };
 }
 
 export function isManagementInformation(row: MatchRow): boolean {
@@ -141,6 +144,8 @@ export interface SectionTopicTab {
   headerTitle: string;
   subtitle: string;
   status: MatchStatus;
+  group?: 'comparison' | 'content';
+  badgeLabel?: string;
   rows: MatchRow[];
 }
 
@@ -178,6 +183,7 @@ export function buildSectionTopicTabs(
                 ? `${matched}/${compared.length} sesuai formulir`
                 : `${comparisonRows.length} field`,
             status: summarizeComparisonStatus(comparisonRows),
+            group: 'comparison',
             rows: comparisonRows,
           };
         })()
@@ -203,6 +209,8 @@ export function buildSectionTopicTabs(
             ? `${foundCount}/${required.length} dasar hukum wajib`
             : `${foundCount}/${groupRows.length} ditemukan`,
           status: hasReview ? 'REVIEW' : 'INFO',
+          group: 'content',
+          badgeLabel: foundCount < target.length ? 'Belum Lengkap' : hasReview ? 'Perlu Cek' : undefined,
           rows: groupRows,
         };
       }
@@ -221,6 +229,7 @@ export function buildSectionTopicTabs(
           headerTitle: def.headerTitle,
           subtitle,
           status: 'INFO',
+          group: 'content',
           rows: groupRows,
         };
       }
@@ -244,6 +253,8 @@ export function buildSectionTopicTabs(
         headerTitle: def.headerTitle,
         subtitle,
         status: hasReview ? 'REVIEW' : 'INFO',
+        group: 'content',
+        badgeLabel: hasReview ? 'Perlu Cek' : undefined,
         rows: groupRows,
       };
     };
@@ -262,7 +273,11 @@ export function buildSectionTopicTabs(
       { key: 'perbandingan' },
       { key: 'dasar-hukum', label: 'Dasar Hukum', headerTitle: 'Dasar Hukum' },
       { key: 'zonasi', label: 'Pembagian Daerah Kerja', headerTitle: 'Pembagian Daerah Kerja' },
-      { key: 'pembatas-dosis', label: 'Pembatas Dosis', headerTitle: 'Pembatas Dosis' },
+      {
+        key: 'pembatas-dosis',
+        label: 'Penetapan Pembatas Dosis',
+        headerTitle: 'Penetapan Pembatas Dosis',
+      },
       { key: 'pengesahan', label: 'Lembar Pengesahan', headerTitle: 'Lembar Pengesahan' },
     ];
     for (const def of babDefs) {
@@ -318,6 +333,8 @@ export function buildSectionTopicTabs(
       headerTitle: def.headerTitle,
       subtitle,
       status: hasReview ? 'REVIEW' : 'INFO',
+      group: 'content',
+      badgeLabel: hasReview ? 'Perlu Cek' : undefined,
       rows: groupRows,
     });
   }

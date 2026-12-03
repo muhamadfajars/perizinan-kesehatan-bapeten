@@ -435,6 +435,12 @@
   padding: 2px 4px 4px;
 }
 
+.topic-tab-divider {
+  height: 1px;
+  background: #e9edf3;
+  margin: 4px 0 2px;
+}
+
 .personnel-doc-tabs {
   display: flex;
   flex-direction: column;
