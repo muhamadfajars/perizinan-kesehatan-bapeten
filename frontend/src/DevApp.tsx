@@ -33,13 +33,15 @@ export default function DevApp() {
   return (
     <div className="dev-shell">
       <header className="dev-topbar">
-        <div className="dev-topbar-brand">
-          <FlaskConical size={20} />
-          <strong>BAPETEN Kesehatan</strong>
-          <span className="dev-topbar-badge">DEV SAMPLE TESTER · PORT 8012</span>
-        </div>
-        <div className="dev-topbar-hint">
-          Mode khusus pengembangan (terpisah dari evaluator utama di port 8010)
+        <div className="dev-topbar-inner">
+          <div className="dev-topbar-brand">
+            <FlaskConical size={18} aria-hidden="true" />
+            <strong>BAPETEN Kesehatan</strong>
+            <span className="dev-topbar-badge">Dev · Port 8012</span>
+          </div>
+          <div className="dev-topbar-hint">
+            Lingkungan uji sample (terpisah dari evaluator utama di port 8010)
+          </div>
         </div>
       </header>
 

@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ChevronDown,
   Clock,
   Code2,
   Eye,
+  FileText,
   FlaskConical,
+  FolderOpen,
   Layers,
   LoaderCircle,
   Play,
@@ -22,7 +25,6 @@ import {
   type DevSampleBatch,
   type DevSampleFile,
 } from '../devApi';
-import { SectionHeading } from '../components/Common';
 import { MatchingSection } from '../components/MatchingSection';
 import { SourceDocumentViewer } from '../components/SourceDocumentViewer';
 import { CATEGORIES, categoryById } from '../data/categories';
@@ -31,6 +33,9 @@ import type { CategoryId, MatchRow, MatchSection } from '../types/models';
 import { PERSONNEL_TYPES } from '../types/models';
 
 const DEV_JOB_STORAGE_KEY = 'bapeten_dev_job_id';
+const DEV_MODE_STORAGE_KEY = 'bapeten_dev_test_mode';
+
+type TestMode = 'cross' | 'batch';
 
 type Props = {
   onSelectDetail: (row: MatchRow, section: MatchSection) => void;
@@ -38,6 +43,10 @@ type Props = {
 };
 
 export function DevTesterPage({ onSelectDetail, announce }: Props) {
+  const [testMode, setTestMode] = useState<TestMode>(() => {
+    const saved = sessionStorage.getItem(DEV_MODE_STORAGE_KEY);
+    return saved === 'batch' ? 'batch' : 'cross';
+  });
   const [batches, setBatches] = useState<DevSampleBatch[]>([]);
   const [loadingBatches, setLoadingBatches] = useState(false);
   const [selectedBatch, setSelectedBatch] = useState('');
@@ -53,6 +62,7 @@ export function DevTesterPage({ onSelectDetail, announce }: Props) {
   const [activeJob, setActiveJob] = useState<DevJob | null>(null);
   const [result, setResult] = useState<DevJobResult | null>(null);
   const [viewMode, setViewMode] = useState<'ui' | 'json'>('ui');
+  const [expandedBatches, setExpandedBatches] = useState<Record<string, boolean>>({});
   const [previewDoc, setPreviewDoc] = useState<{ relpath: string; title: string; page?: number } | null>(
     null,
   );
@@ -60,11 +70,27 @@ export function DevTesterPage({ onSelectDetail, announce }: Props) {
 
   const isRunning = activeJob?.status === 'running';
 
+  const switchMode = useCallback((mode: TestMode) => {
+    setTestMode(mode);
+    sessionStorage.setItem(DEV_MODE_STORAGE_KEY, mode);
+  }, []);
+
   const stopPolling = useCallback(() => {
     if (pollTimer.current !== null) {
       window.clearTimeout(pollTimer.current);
       pollTimer.current = null;
     }
+  }, []);
+
+  const applyResult = useCallback((nextResult: DevJobResult) => {
+    setResult(nextResult);
+    setExpandedBatches((prev) => {
+      const next: Record<string, boolean> = {};
+      for (const br of nextResult.batch_results) {
+        next[br.batch] = prev[br.batch] ?? true;
+      }
+      return next;
+    });
   }, []);
 
   const pollJob = useCallback(
@@ -74,7 +100,7 @@ export function DevTesterPage({ onSelectDetail, announce }: Props) {
         const job = await devGetJob(jobId);
         setActiveJob(job);
         if (job.result) {
-          setResult(job.result);
+          applyResult(job.result);
         }
         if (job.status === 'completed' && job.result) {
           if (!silentRestore) {
@@ -103,7 +129,7 @@ export function DevTesterPage({ onSelectDetail, announce }: Props) {
         }
       }
     },
-    [announce, stopPolling],
+    [announce, applyResult, stopPolling],
   );
 
   const loadBatches = useCallback(async () => {
@@ -243,80 +269,352 @@ export function DevTesterPage({ onSelectDetail, announce }: Props) {
     [announce],
   );
 
-  return (
-    <section className="page-section dev-tester-section" id="dev">
-      <SectionHeading
-        eyebrow="MODE DEVELOPER · PENGUJIAN CEPAT"
-        title="Dev Sample Tester"
-        description="Uji per dokumen, per kategori, atau serentak lintas semua 6 batch langsung dari backend/samples/. Proses tetap berjalan dan pulih otomatis jika halaman di-refresh."
-        action={
-          <div className="dev-header-actions">
-            <button
-              type="button"
-              className="button button-secondary"
-              disabled={loadingBatches || isRunning}
-              onClick={() => void loadBatches()}
-            >
-              <RefreshCw size={15} />
-              Muat Ulang Sample
-            </button>
-            <button
-              type="button"
-              className="button button-secondary"
-              disabled={isRunning}
-              onClick={() => void handleClearCache(false)}
-              title="Hapus cache formulir dan hasil evaluasi; cache OCR halaman tetap disimpan"
-            >
-              <Trash2 size={15} />
-              Hapus Cache Eval
-            </button>
-            <button
-              type="button"
-              className="button button-secondary"
-              disabled={isRunning}
-              onClick={() => void handleClearCache(true)}
-              title="Hapus seluruh cache termasuk cache OCR halaman"
-            >
-              Reset Semua Cache
-            </button>
-          </div>
-        }
-      />
+  const allBatchesExpanded = useMemo(() => {
+    if (!result?.batch_results.length) return false;
+    return result.batch_results.every((br) => expandedBatches[br.batch] !== false);
+  }, [result, expandedBatches]);
 
-      <div className="surface dev-cross-batch-bar">
-        <div className="dev-cross-batch-left">
-          <Layers size={18} />
-          <div>
-            <strong>Uji 1 Kategori Lintas Semua Batch ({batches.length} Batch)</strong>
-            <div className="dev-doc-meta">
-              Menjalankan evaluasi kategori terpilih pada seluruh batch (tetap lanjut jika di-refresh).
-            </div>
-          </div>
+  const toggleAllBatches = () => {
+    if (!result) return;
+    const nextOpen = !allBatchesExpanded;
+    const next: Record<string, boolean> = {};
+    for (const br of result.batch_results) {
+      next[br.batch] = nextOpen;
+    }
+    setExpandedBatches(next);
+  };
+
+  return (
+    <section className="dev-tester-section" id="dev">
+      <div className="dev-page-header">
+        <div className="dev-page-heading">
+          <h1>Dev Sample Tester</h1>
+          <p>
+            Jalankan evaluasi langsung dari <code>backend/samples/</code> tanpa unggah manual. Proses
+            tetap berjalan dan pulih otomatis jika halaman dimuat ulang.
+          </p>
         </div>
-        <div className="dev-cross-batch-actions">
-          <select
-            aria-label="Kategori untuk uji lintas semua batch"
-            className="dev-select"
-            value={crossCategory}
-            disabled={isRunning}
-            onChange={(e) => setCrossCategory(e.target.value)}
-          >
-            {CATEGORIES.filter((c) => c.id !== 'formulir').map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-              </option>
-            ))}
-          </select>
+        <div className="dev-header-actions">
           <button
             type="button"
-            className="button button-primary"
-            disabled={isRunning || !batches.length}
-            onClick={() => void runCrossBatchCategory()}
+            className="button button-secondary dev-util-btn"
+            disabled={loadingBatches || isRunning}
+            onClick={() => void loadBatches()}
           >
-            {isRunning ? <LoaderCircle className="analysis-spinner" size={16} /> : <Play size={15} />}
-            Uji di Semua {batches.length} Batch
+            <RefreshCw size={14} aria-hidden="true" />
+            Muat Ulang
+          </button>
+          <button
+            type="button"
+            className="button button-secondary dev-util-btn"
+            disabled={isRunning}
+            onClick={() => void handleClearCache(false)}
+            title="Hapus cache formulir dan hasil evaluasi; cache OCR halaman tetap disimpan"
+          >
+            <Trash2 size={14} aria-hidden="true" />
+            Hapus Cache Eval
+          </button>
+          <button
+            type="button"
+            className="button button-secondary dev-util-btn"
+            disabled={isRunning}
+            onClick={() => void handleClearCache(true)}
+            title="Hapus seluruh cache termasuk cache OCR halaman"
+          >
+            Reset Semua Cache
           </button>
         </div>
+      </div>
+
+      <div className="surface dev-control-panel">
+        <div className="dev-panel-top">
+          <div className="dev-mode-tabs" role="tablist" aria-label="Mode pengujian sample">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={testMode === 'cross'}
+              className={`dev-mode-tab ${testMode === 'cross' ? 'active' : ''}`}
+              onClick={() => switchMode('cross')}
+            >
+              <Layers size={15} aria-hidden="true" />
+              <span>Uji Lintas Batch ({batches.length})</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={testMode === 'batch'}
+              className={`dev-mode-tab ${testMode === 'batch' ? 'active' : ''}`}
+              onClick={() => switchMode('batch')}
+            >
+              <FolderOpen size={15} aria-hidden="true" />
+              <span>Uji per Batch &amp; Berkas</span>
+            </button>
+          </div>
+
+          <div className="dev-engine-strip" aria-label="Opsi mesin evaluasi">
+            <span className="dev-engine-label">Opsi mesin:</span>
+            <label
+              className="dev-toggle"
+              title="Gunakan hasil cache evaluasi sebelumnya agar eksekusi lebih cepat"
+            >
+              <input
+                type="checkbox"
+                checked={useCache}
+                disabled={isRunning}
+                onChange={(e) => setUseCache(e.target.checked)}
+              />
+              <span>Cache Evaluasi</span>
+            </label>
+            <label className="dev-toggle" title="Aktifkan verifikasi/ekstraksi berbasis LLM (Qwen)">
+              <input
+                type="checkbox"
+                checked={useLlm}
+                disabled={isRunning}
+                onChange={(e) => setUseLlm(e.target.checked)}
+              />
+              <span>LLM (Qwen)</span>
+            </label>
+            <label className="dev-toggle" title="Aktifkan Vision OCR untuk dokumen scan">
+              <input
+                type="checkbox"
+                checked={useVision}
+                disabled={isRunning}
+                onChange={(e) => setUseVision(e.target.checked)}
+              />
+              <span>Vision OCR</span>
+            </label>
+          </div>
+        </div>
+
+        {testMode === 'cross' ? (
+          <div className="dev-panel-body dev-cross-body" role="tabpanel">
+            <p className="dev-panel-desc">
+              Pilih 1 kategori dokumen untuk diuji serentak di seluruh {batches.length} batch sample.
+            </p>
+            <div className="dev-cross-row">
+              <label htmlFor="dev-cross-category" className="dev-field-label">
+                Kategori Dokumen
+              </label>
+              <select
+                id="dev-cross-category"
+                className="dev-select"
+                value={crossCategory}
+                disabled={isRunning}
+                onChange={(e) => setCrossCategory(e.target.value)}
+              >
+                {CATEGORIES.filter((c) => c.id !== 'formulir').map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                className="button button-primary"
+                disabled={isRunning || !batches.length}
+                onClick={() => void runCrossBatchCategory()}
+              >
+                {isRunning ? <LoaderCircle className="analysis-spinner" size={16} /> : <Play size={15} />}
+                Uji di Semua {batches.length} Batch
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="dev-panel-body dev-batch-body" role="tabpanel">
+            <div className="dev-batch-row">
+              <div className="dev-batch-picker">
+                <label htmlFor="dev-batch-select" className="dev-field-label">
+                  Batch Sample
+                </label>
+                <select
+                  id="dev-batch-select"
+                  className="dev-select"
+                  value={selectedBatch}
+                  disabled={loadingBatches || isRunning}
+                  onChange={(e) => {
+                    setSelectedBatch(e.target.value);
+                    setCategoryFilter('ALL');
+                  }}
+                >
+                  {batches.map((b) => (
+                    <option key={b.batch} value={b.batch}>
+                      {b.batch} ({b.documents.length} dok)
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {currentBatch?.form && (
+                <button
+                  type="button"
+                  className="dev-form-chip"
+                  title={`Lihat formulir acuan: ${currentBatch.form.filename}`}
+                  onClick={() =>
+                    currentBatch.form &&
+                    setPreviewDoc({
+                      relpath: currentBatch.form.relpath,
+                      title: currentBatch.form.filename,
+                    })
+                  }
+                >
+                  <FileText size={14} aria-hidden="true" />
+                  <span>Acuan: {currentBatch.form.filename}</span>
+                </button>
+              )}
+            </div>
+
+            <div className="dev-docs-toolbar">
+              <div className="dev-cat-pills" role="group" aria-label="Filter kategori sample">
+                <button
+                  type="button"
+                  className={`dev-pill ${categoryFilter === 'ALL' ? 'active' : ''}`}
+                  onClick={() => setCategoryFilter('ALL')}
+                >
+                  Semua ({currentBatch?.documents.length ?? 0})
+                </button>
+                {availableCategories.map(([cat, count]) => (
+                  <button
+                    key={cat}
+                    type="button"
+                    className={`dev-pill ${categoryFilter === cat ? 'active' : ''}`}
+                    onClick={() => setCategoryFilter(cat)}
+                  >
+                    {categoryById(cat)?.name ?? cat} ({count})
+                  </button>
+                ))}
+              </div>
+
+              <div className="dev-docs-search-row">
+                <input
+                  type="search"
+                  className="dev-search-input"
+                  placeholder="Cari nama berkas dalam batch..."
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                />
+                {categoryFilter !== 'ALL' && visibleDocs.length > 0 && (
+                  <button
+                    type="button"
+                    className="button button-primary"
+                    disabled={isRunning}
+                    onClick={() => void runDocs(visibleDocs)}
+                  >
+                    <Play size={15} />
+                    Uji {visibleDocs.length} Dokumen ({categoryById(categoryFilter)?.name ?? categoryFilter})
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="dev-table-scroll">
+              <table className="dev-docs-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Berkas Sample</th>
+                    <th scope="col">Kategori (Override Opsional)</th>
+                    <th scope="col" className="dev-col-actions">
+                      Aksi
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {visibleDocs.map((doc) => {
+                    const cat = effectiveCategory(doc);
+                    const sub = effectiveSubtype(doc);
+                    return (
+                      <tr key={doc.relpath}>
+                        <td>
+                          <div className="dev-doc-name">{doc.filename}</div>
+                          <div className="dev-doc-meta">
+                            {sizeLabel(doc.size)}
+                            {sub ? ` · ${sub}` : ''}
+                          </div>
+                        </td>
+                        <td>
+                          <div className="dev-override-controls">
+                            <select
+                              aria-label={`Kategori untuk ${doc.filename}`}
+                              className="dev-select dev-select-sm"
+                              value={cat}
+                              disabled={isRunning}
+                              onChange={(e) => {
+                                const nextCat = e.target.value as CategoryId;
+                                setOverrides((prev) => ({
+                                  ...prev,
+                                  [doc.relpath]: {
+                                    category: nextCat,
+                                    subtype: nextCat === 'personel' ? PERSONNEL_TYPES[0] : undefined,
+                                  },
+                                }));
+                              }}
+                            >
+                              {cat === 'unknown' && (
+                                <option value="unknown">Auto (baca isi saat uji)</option>
+                              )}
+                              {CATEGORIES.filter((c) => c.id !== 'formulir').map((c) => (
+                                <option key={c.id} value={c.id}>
+                                  {c.name}
+                                </option>
+                              ))}
+                            </select>
+                            {cat === 'personel' && (
+                              <select
+                                aria-label={`Subjenis personel untuk ${doc.filename}`}
+                                className="dev-select dev-select-sm"
+                                value={sub ?? PERSONNEL_TYPES[0]}
+                                disabled={isRunning}
+                                onChange={(e) =>
+                                  setOverrides((prev) => ({
+                                    ...prev,
+                                    [doc.relpath]: { category: 'personel', subtype: e.target.value },
+                                  }))
+                                }
+                              >
+                                {PERSONNEL_TYPES.map((pt) => (
+                                  <option key={pt} value={pt}>
+                                    {pt}
+                                  </option>
+                                ))}
+                              </select>
+                            )}
+                          </div>
+                        </td>
+                        <td className="dev-col-actions">
+                          <button
+                            type="button"
+                            className="button button-primary dev-btn-sm"
+                            disabled={isRunning}
+                            onClick={() => void runDocs([doc])}
+                          >
+                            <Play size={13.5} />
+                            Uji
+                          </button>
+                          <button
+                            type="button"
+                            className="button button-secondary dev-btn-sm"
+                            onClick={() => setPreviewDoc({ relpath: doc.relpath, title: doc.filename })}
+                          >
+                            <Eye size={13.5} />
+                            Lihat
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                  {!visibleDocs.length && (
+                    <tr>
+                      <td colSpan={3} className="dev-empty-cell">
+                        {loadingBatches
+                          ? 'Memuat daftar sample...'
+                          : 'Tidak ada dokumen yang cocok dengan filter.'}
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
       </div>
 
       {isRunning && activeJob && (
@@ -332,307 +630,150 @@ export function DevTesterPage({ onSelectDetail, announce }: Props) {
         </div>
       )}
 
-      <div className="surface dev-controls-bar">
-        <div className="dev-batch-picker">
-          <label htmlFor="dev-batch-select">Batch Sample ({batches.length})</label>
-          <select
-            id="dev-batch-select"
-            className="dev-select"
-            value={selectedBatch}
-            disabled={loadingBatches || isRunning}
-            onChange={(e) => {
-              setSelectedBatch(e.target.value);
-              setCategoryFilter('ALL');
-            }}
-          >
-            {batches.map((b) => (
-              <option key={b.batch} value={b.batch}>
-                {b.batch} ({b.documents.length} dok)
-              </option>
-            ))}
-          </select>
-          {currentBatch?.form && (
-            <span className="dev-form-pill" title={currentBatch.form.filename}>
-              Acuan: {currentBatch.form.filename}
-            </span>
-          )}
-        </div>
-
-        <div className="dev-toggles">
-          <label className="dev-toggle">
-            <input
-              type="checkbox"
-              checked={useCache}
-              disabled={isRunning}
-              onChange={(e) => setUseCache(e.target.checked)}
-            />
-            <span>Cache Evaluasi</span>
-          </label>
-          <label className="dev-toggle">
-            <input
-              type="checkbox"
-              checked={useLlm}
-              disabled={isRunning}
-              onChange={(e) => setUseLlm(e.target.checked)}
-            />
-            <span>LLM (Qwen)</span>
-          </label>
-          <label className="dev-toggle">
-            <input
-              type="checkbox"
-              checked={useVision}
-              disabled={isRunning}
-              onChange={(e) => setUseVision(e.target.checked)}
-            />
-            <span>Vision OCR</span>
-          </label>
-        </div>
-      </div>
-
-      <div className="surface dev-docs-card">
-        <div className="dev-docs-toolbar">
-          <div className="dev-cat-pills" role="group" aria-label="Filter kategori sample">
-            <button
-              type="button"
-              className={`dev-pill ${categoryFilter === 'ALL' ? 'active' : ''}`}
-              onClick={() => setCategoryFilter('ALL')}
-            >
-              Semua ({currentBatch?.documents.length ?? 0})
-            </button>
-            {availableCategories.map(([cat, count]) => (
-              <button
-                key={cat}
-                type="button"
-                className={`dev-pill ${categoryFilter === cat ? 'active' : ''}`}
-                onClick={() => setCategoryFilter(cat)}
-              >
-                {categoryById(cat)?.name ?? cat} ({count})
-              </button>
-            ))}
-          </div>
-
-          <div className="dev-docs-search-row">
-            <input
-              type="search"
-              className="dev-search-input"
-              placeholder="Cari nama berkas..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-            />
-            {categoryFilter !== 'ALL' && visibleDocs.length > 0 && (
-              <button
-                type="button"
-                className="button button-primary"
-                disabled={isRunning}
-                onClick={() => void runDocs(visibleDocs)}
-              >
-                <Play size={15} />
-                Uji {visibleDocs.length} Dokumen ({categoryFilter})
-              </button>
-            )}
-          </div>
-        </div>
-
-        <div className="table-scroll">
-          <table className="dev-docs-table">
-            <thead>
-              <tr>
-                <th scope="col">Berkas Sample</th>
-                <th scope="col">Kategori (Override Opsional)</th>
-                <th scope="col" className="dev-col-actions">
-                  Aksi
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {visibleDocs.map((doc) => {
-                const cat = effectiveCategory(doc);
-                const sub = effectiveSubtype(doc);
-                return (
-                  <tr key={doc.relpath}>
-                    <td>
-                      <div className="dev-doc-name">{doc.filename}</div>
-                      <div className="dev-doc-meta">
-                        {sizeLabel(doc.size)}
-                        {sub ? ` · ${sub}` : ''}
-                      </div>
-                    </td>
-                    <td>
-                      <div className="dev-override-controls">
-                        <select
-                          aria-label={`Kategori untuk ${doc.filename}`}
-                          className="dev-select dev-select-sm"
-                          value={cat}
-                          disabled={isRunning}
-                          onChange={(e) => {
-                            const nextCat = e.target.value as CategoryId;
-                            setOverrides((prev) => ({
-                              ...prev,
-                              [doc.relpath]: {
-                                category: nextCat,
-                                subtype: nextCat === 'personel' ? PERSONNEL_TYPES[0] : undefined,
-                              },
-                            }));
-                          }}
-                        >
-                          {cat === 'unknown' && <option value="unknown">Auto (baca isi saat uji)</option>}
-                          {CATEGORIES.filter((c) => c.id !== 'formulir').map((c) => (
-                            <option key={c.id} value={c.id}>
-                              {c.name}
-                            </option>
-                          ))}
-                        </select>
-                        {cat === 'personel' && (
-                          <select
-                            aria-label={`Subjenis personel untuk ${doc.filename}`}
-                            className="dev-select dev-select-sm"
-                            value={sub ?? PERSONNEL_TYPES[0]}
-                            disabled={isRunning}
-                            onChange={(e) =>
-                              setOverrides((prev) => ({
-                                ...prev,
-                                [doc.relpath]: { category: 'personel', subtype: e.target.value },
-                              }))
-                            }
-                          >
-                            {PERSONNEL_TYPES.map((pt) => (
-                              <option key={pt} value={pt}>
-                                {pt}
-                              </option>
-                            ))}
-                          </select>
-                        )}
-                      </div>
-                    </td>
-                    <td className="dev-col-actions">
-                      <button
-                        type="button"
-                        className="button button-primary dev-btn-sm"
-                        disabled={isRunning}
-                        onClick={() => void runDocs([doc])}
-                      >
-                        <Play size={14} />
-                        Uji
-                      </button>
-                      <button
-                        type="button"
-                        className="button button-secondary dev-btn-sm"
-                        onClick={() => setPreviewDoc({ relpath: doc.relpath, title: doc.filename })}
-                      >
-                        <Eye size={14} />
-                        Lihat
-                      </button>
-                    </td>
-                  </tr>
-                );
-              })}
-              {!visibleDocs.length && (
-                <tr>
-                  <td colSpan={3} className="dev-empty-cell">
-                    {loadingBatches ? 'Memuat daftar sample...' : 'Tidak ada dokumen yang cocok dengan filter.'}
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      {result && (
+      {result ? (
         <div className="dev-results-wrap">
-          <div className="surface dev-timing-bar">
-            <div className="dev-timing-summary">
-              <Clock size={16} />
-              <strong>Total: {result.total_seconds.toFixed(2)} dtk</strong>
-              {result.category && (
-                <span>· {categoryById(result.category)?.name ?? result.category}</span>
-              )}
-              <span>· {result.batch_results.length} batch</span>
-              <span>
-                · LLM: {result.llm_enabled ? 'ON' : 'OFF'} · Vision: {result.vision_enabled ? 'ON' : 'OFF'}
-              </span>
+          <div className="surface dev-results-header">
+            <div className="dev-results-meta">
+              <h2>Hasil Pengujian</h2>
+              <div className="dev-timing-summary">
+                <span className="dev-stat-chip">
+                  <Clock size={13.5} aria-hidden="true" />
+                  <strong>{result.total_seconds.toFixed(2)} dtk</strong>
+                </span>
+                {result.category && (
+                  <span className="dev-stat-chip">
+                    {categoryById(result.category)?.name ?? result.category}
+                  </span>
+                )}
+                <span className="dev-stat-chip">{result.batch_results.length} batch</span>
+                <span className="dev-stat-chip">
+                  LLM {result.llm_enabled ? 'ON' : 'OFF'} · Vision {result.vision_enabled ? 'ON' : 'OFF'}
+                </span>
+              </div>
             </div>
-            <div className="dev-view-switch" role="tablist" aria-label="Mode tampilan hasil">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={viewMode === 'ui'}
-                className={`dev-pill ${viewMode === 'ui' ? 'active' : ''}`}
-                onClick={() => setViewMode('ui')}
-              >
-                <FlaskConical size={14} />
-                Tampilan Evaluator
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={viewMode === 'json'}
-                className={`dev-pill ${viewMode === 'json' ? 'active' : ''}`}
-                onClick={() => setViewMode('json')}
-              >
-                <Code2 size={14} />
-                Raw JSON
-              </button>
+
+            <div className="dev-results-controls">
+              {viewMode === 'ui' && result.batch_results.length > 1 && (
+                <button
+                  type="button"
+                  className="button button-secondary dev-util-btn"
+                  onClick={toggleAllBatches}
+                >
+                  {allBatchesExpanded ? 'Tutup Semua Batch' : 'Buka Semua Batch'}
+                </button>
+              )}
+              <div className="dev-view-switch" role="tablist" aria-label="Mode tampilan hasil">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={viewMode === 'ui'}
+                  className={`dev-switch-btn ${viewMode === 'ui' ? 'active' : ''}`}
+                  onClick={() => setViewMode('ui')}
+                >
+                  <FlaskConical size={14} aria-hidden="true" />
+                  Evaluator
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={viewMode === 'json'}
+                  className={`dev-switch-btn ${viewMode === 'json' ? 'active' : ''}`}
+                  onClick={() => setViewMode('json')}
+                >
+                  <Code2 size={14} aria-hidden="true" />
+                  Raw JSON
+                </button>
+              </div>
             </div>
           </div>
 
           {viewMode === 'ui' ? (
             <div className="dev-batch-results-list">
-              {result.batch_results.map((br) => (
-                <details key={br.batch} className="surface dev-batch-result-card" open>
-                  <summary className="dev-batch-result-summary">
-                    <div>
-                      <strong>{br.batch}</strong>
-                      <span className="dev-doc-meta">
-                        {' '}
-                        · {br.total_seconds.toFixed(2)} dtk (Form: {br.form_seconds.toFixed(2)} dtk{' '}
-                        {br.form_cached ? 'cache' : 'fresh'})
-                      </span>
-                    </div>
-                    <div className="dev-batch-badges">
-                      {br.timings.map((t, idx) => (
-                        <span key={`${t.filename}-${idx}`} className="dev-mini-badge">
-                          {t.seconds.toFixed(2)}s {t.cache_hit ? 'cache' : 'fresh'}
+              {result.batch_results.map((br) => {
+                const isOpen = expandedBatches[br.batch] !== false;
+                return (
+                  <section key={br.batch} className="surface dev-batch-result-card">
+                    <button
+                      type="button"
+                      className="dev-batch-result-head"
+                      aria-expanded={isOpen}
+                      onClick={() =>
+                        setExpandedBatches((prev) => ({
+                          ...prev,
+                          [br.batch]: !(prev[br.batch] !== false),
+                        }))
+                      }
+                    >
+                      <div className="dev-batch-result-title">
+                        <ChevronDown
+                          size={16}
+                          aria-hidden="true"
+                          className={`dev-batch-chevron ${isOpen ? 'is-open' : ''}`}
+                        />
+                        <strong>{br.batch}</strong>
+                        <span className="dev-batch-timing-text">
+                          {br.total_seconds.toFixed(2)} dtk · Form {br.form_seconds.toFixed(2)} dtk (
+                          {br.form_cached ? 'cache' : 'fresh'})
                         </span>
-                      ))}
-                      {br.errors.length > 0 && (
-                        <span className="dev-mini-badge is-error">{br.errors.length} error</span>
-                      )}
-                    </div>
-                  </summary>
-                  <div className="dev-batch-result-body">
-                    {br.note && <p className="dev-doc-meta">{br.note}</p>}
-                    {br.errors.length > 0 && (
-                      <div className="dev-error-box">
-                        {br.errors.map((e, idx) => (
-                          <div key={`${e.document_id}-${idx}`}>
-                            <strong>{e.filename}</strong> ({e.category}): {e.error}
-                          </div>
+                      </div>
+                      <div className="dev-batch-badges">
+                        {br.timings.map((t, idx) => (
+                          <span key={`${t.filename}-${idx}`} className="dev-mini-badge">
+                            {t.seconds.toFixed(2)}s {t.cache_hit ? 'cache' : 'fresh'}
+                          </span>
                         ))}
+                        {br.errors.length > 0 && (
+                          <span className="dev-mini-badge is-error">{br.errors.length} error</span>
+                        )}
+                      </div>
+                    </button>
+
+                    {isOpen && (
+                      <div className="dev-batch-result-body">
+                        {br.note && <p className="dev-batch-note">{br.note}</p>}
+                        {br.errors.length > 0 && (
+                          <div className="dev-error-box">
+                            {br.errors.map((e, idx) => (
+                              <div key={`${e.document_id}-${idx}`}>
+                                <strong>{e.filename}</strong> ({e.category}): {e.error}
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                        <div className="matching-sections-list">
+                          {br.matching_sections.map((section) => (
+                            <MatchingSection
+                              key={`${br.batch}-${section.id}`}
+                              section={section}
+                              search=""
+                              filter="ALL"
+                              expandedByDefault={true}
+                              onRowClick={(r, s) => onSelectDetail(r, s)}
+                              openEvidence={(docId, page) => void openSampleExternal(docId, page)}
+                              loadSourceDocument={(docId) => devFetchSampleFile(docId)}
+                            />
+                          ))}
+                        </div>
                       </div>
                     )}
-                    <div className="matching-sections-list">
-                      {br.matching_sections.map((section) => (
-                        <MatchingSection
-                          key={`${br.batch}-${section.id}`}
-                          section={section}
-                          search=""
-                          filter="ALL"
-                          expandedByDefault={true}
-                          onRowClick={(r, s) => onSelectDetail(r, s)}
-                          openEvidence={(docId, page) => void openSampleExternal(docId, page)}
-                          loadSourceDocument={(docId) => devFetchSampleFile(docId)}
-                        />
-                      ))}
-                    </div>
-                  </div>
-                </details>
-              ))}
+                  </section>
+                );
+              })}
             </div>
           ) : (
             <pre className="surface dev-json-pre">{JSON.stringify(result, null, 2)}</pre>
           )}
         </div>
+      ) : (
+        !isRunning && (
+          <div className="surface dev-empty-results">
+            <strong>Belum ada hasil pengujian</strong>
+            <p>
+              Pilih kategori pada tab <strong>Uji Lintas Batch</strong> atau pilih berkas pada{' '}
+              <strong>Uji per Batch &amp; Berkas</strong>, lalu klik tombol <strong>Uji</strong>.
+            </p>
+          </div>
+        )
       )}
 
       {previewDoc && (
