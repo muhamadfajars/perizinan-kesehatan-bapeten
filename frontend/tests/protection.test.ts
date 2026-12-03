@@ -104,8 +104,8 @@ test('buildSectionTopicTabs organizes protection and management views for split 
   assert.deepEqual(
     protTabs.map((t) => [t.key, t.label, t.status, t.subtitle]),
     [
-      ['dasar-hukum', 'Dasar Hukum', 'REVIEW', '1/2 dasar hukum wajib'],
       ['perbandingan', 'Perbandingan Field', 'REVIEW', '1/2 sesuai formulir'],
+      ['dasar-hukum', 'Dasar Hukum', 'REVIEW', '1/2 dasar hukum wajib'],
       ['zonasi', 'Pembagian Daerah Kerja', 'INFO', 'Ditemukan (Opsional)'],
       ['pembatas-dosis', 'Pembatas Dosis', 'INFO', 'Ditemukan'],
       ['pengesahan', 'Lembar Pengesahan', 'INFO', 'Halaman ditemukan'],

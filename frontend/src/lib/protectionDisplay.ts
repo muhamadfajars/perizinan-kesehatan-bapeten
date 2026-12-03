@@ -259,8 +259,8 @@ export function buildSectionTopicTabs(
     const babDefs: Array<
       { key: 'perbandingan' } | { key: ProtectionTabKey; label: string; headerTitle: string }
     > = [
-      { key: 'dasar-hukum', label: 'Dasar Hukum', headerTitle: 'Dasar Hukum' },
       { key: 'perbandingan' },
+      { key: 'dasar-hukum', label: 'Dasar Hukum', headerTitle: 'Dasar Hukum' },
       { key: 'zonasi', label: 'Pembagian Daerah Kerja', headerTitle: 'Pembagian Daerah Kerja' },
       { key: 'pembatas-dosis', label: 'Pembatas Dosis', headerTitle: 'Pembatas Dosis' },
       { key: 'pengesahan', label: 'Lembar Pengesahan', headerTitle: 'Lembar Pengesahan' },

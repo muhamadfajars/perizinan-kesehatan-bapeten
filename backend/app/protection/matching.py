@@ -414,9 +414,13 @@ def compare_address(expected, observed):
         if (content_overlap >= 0.85 and min_content >= 3) or (
             same_admin_city and content_overlap >= 0.70 and min_content >= 3
         ):
-            effective_score = max(
-                score, min(95.0, round(0.5 * score + 0.5 * (content_overlap * 100), 1))
-            )
+            if same_admin_city and content_overlap >= 0.70:
+                city_anchored = round(85.0 + 10.0 * min(1.0, (content_overlap - 0.70) / 0.30), 1)
+                effective_score = max(score, min(95.0, city_anchored))
+            else:
+                effective_score = max(
+                    score, min(95.0, round(0.25 * score + 0.75 * (content_overlap * 100), 1))
+                )
             return (
                 "MATCH",
                 effective_score,
