@@ -1,5 +1,5 @@
 import { Fragment, useState } from 'react';
-import { AlertCircle, ArrowUpRight, CheckCircle2, FileText, Users } from 'lucide-react';
+import { AlertCircle, CheckCircle2, FileText, Users } from 'lucide-react';
 import type { MatchRow, MatchSection, MatchStatus } from '../types/models';
 import { isPersonnelInformation } from '../lib/matching';
 import {
@@ -399,7 +399,6 @@ function PersonnelEvidenceCard({
                     >
                       <FileText size={13} aria-hidden="true" />
                       <span>{confirmed ? `Lihat · Hal. ${item.page}` : `Periksa · Hal. ${item.page}`}</span>
-                      <ArrowUpRight size={13.5} aria-hidden="true" />
                     </button>
                   ) : (
                     item.page != null && <span className="personnel-period-page">Hal. {item.page}</span>

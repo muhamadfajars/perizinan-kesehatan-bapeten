@@ -358,22 +358,22 @@
 
 .status-match {
   background: #e6f8ec;
-  color: #199755;
+  color: #065f46;
 }
 
 .status-review {
-  background: #fff4d7;
-  color: #b58315;
+  background: #fef3c7;
+  color: #92400e;
 }
 
 .status-mismatch {
-  background: #feebed;
-  color: #ce5360;
+  background: #ffe4e6;
+  color: #9f1239;
 }
 
 .status-missing {
-  background: #eef0f3;
-  color: #777d88;
+  background: #f1f5f9;
+  color: #334155;
 }
 
 .table-footer {
@@ -437,8 +437,8 @@
 
 .topic-tab-divider {
   height: 1px;
-  background: #e9edf3;
-  margin: 4px 0 2px;
+  background: #dbe3ec;
+  margin: 6px 0 4px;
 }
 
 .personnel-doc-tabs {
@@ -451,22 +451,22 @@
 }
 
 .personnel-doc-tab {
+  position: relative;
   width: 100%;
   display: flex;
   flex-direction: column;
   align-items: stretch;
   text-align: left;
-  gap: 4px;
+  gap: 3px;
   padding: 10px 12px;
-  border: 1px solid #e6ebf2;
-  border-radius: 9px;
-  background: #fff;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  background: #ffffff;
   color: #334155;
   cursor: pointer;
   transition:
     background 0.15s ease,
-    border-color 0.15s ease,
-    box-shadow 0.15s ease;
+    border-color 0.15s ease;
 }
 
 .personnel-doc-tab:hover {
@@ -474,10 +474,29 @@
   border-color: #cbd5e1;
 }
 
+.personnel-doc-tab:active {
+  background: #f1f5f9;
+}
+
+.personnel-doc-tab:focus-visible {
+  outline: 2px solid var(--accent-strong, #065f46);
+  outline-offset: -2px;
+}
+
 .personnel-doc-tab.active {
-  background: var(--accent-pale, #f0f9ff);
-  border-color: var(--accent-border, #9bdcf7);
-  box-shadow: inset 3px 0 0 var(--accent-strong, #0369a1);
+  background: var(--accent-pale, #ecfdf5);
+  border-color: #6ee7b7;
+}
+
+.personnel-doc-tab.active::before {
+  content: '';
+  position: absolute;
+  top: 7px;
+  bottom: 7px;
+  left: 0;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--accent-strong, #065f46);
 }
 
 .doc-tab-top {
@@ -558,42 +577,38 @@
 }
 
 .doc-tab-status-dot.status-dot-match {
-  background: #199755;
+  background: #15803d;
 }
 
 .doc-tab-status-dot.status-dot-review {
-  background: #d99b16;
+  background: #d97706;
 }
 
 .doc-tab-status-dot.status-dot-mismatch {
-  background: #ce5360;
+  background: #be123c;
 }
 
 .doc-tab-status-dot.status-dot-info {
-  background: #0284c7;
+  background: #94a3b8;
 }
 
 .doc-tab-badge-status {
   display: inline-block;
   font-size: 11px;
-  font-weight: 700;
-  padding: 2px 6px;
-  border-radius: 10px;
-  text-transform: uppercase;
-  letter-spacing: 0.3px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 6px;
 }
 
 .doc-tab-badge-shared {
   display: inline-block;
   flex-shrink: 0;
   font-size: 11px;
-  font-weight: 700;
-  padding: 2px 6px;
-  border-radius: 10px;
-  background: #e0f2fe;
-  color: #0369a1;
-  text-transform: uppercase;
-  letter-spacing: 0.3px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: #f1f5f9;
+  color: #334155;
 }
 
 /* Header Dokumen yang Dipilih */

@@ -1,4 +1,4 @@
-import { AlertCircle, ArrowUpRight, CheckCircle2, FileText } from 'lucide-react';
+import { AlertCircle, CheckCircle2, FileText } from 'lucide-react';
 import type { MatchRow } from '../types/models';
 
 /** The operating statement has one rendering location, outside the image viewer. */
@@ -68,7 +68,6 @@ export function DoseEvidence({
                 >
                   <FileText size={13.5} aria-hidden="true" />
                   <span>{actionLabel}</span>
-                  <ArrowUpRight size={14} aria-hidden="true" />
                 </button>
               ) : (
                 <span className="law-page-static">Halaman {page}</span>

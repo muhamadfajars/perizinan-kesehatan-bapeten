@@ -617,7 +617,7 @@
   display: inline-flex;
   align-items: center;
   padding: 2px 9px;
-  border-radius: 999px;
+  border-radius: 6px;
   border: 1px solid transparent;
   font-size: 12.5px;
   font-weight: 600;
@@ -627,14 +627,14 @@
 
 .law-summary-badge.is-complete {
   background: #ecfdf5;
-  border-color: #bbf7d0;
-  color: #15803d;
+  border-color: #a7f3d0;
+  color: #065f46;
 }
 
 .law-summary-badge.is-attention {
   background: #fef3c7;
   border-color: #fde68a;
-  color: #b45309;
+  color: #92400e;
 }
 
 .law-summary-copy p {
@@ -778,16 +778,16 @@
   align-items: center;
   gap: 6px;
   padding: 6px 12px;
-  border: 1px solid #38bdf8;
+  border: 1px solid #a7f3d0;
   border-radius: 7px;
-  background: #e0f2fe;
-  color: #0c4a6e;
-  box-shadow: 0 1px 1px rgba(12, 74, 110, 0.06);
+  background: #ecfdf5;
+  color: #065f46;
   font-size: 13px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   line-height: 1.35;
   white-space: nowrap;
+  cursor: pointer;
   transition:
     border-color 0.15s ease,
     background-color 0.15s ease,
@@ -795,19 +795,19 @@
 }
 
 .law-source-link:hover {
-  border-color: #0369a1;
-  background: #0369a1;
+  border-color: #065f46;
+  background: #065f46;
   color: #ffffff;
 }
 
 .law-source-link:active {
-  border-color: #0c4a6e;
-  background: #0c4a6e;
+  border-color: #064e3b;
+  background: #064e3b;
   color: #ffffff;
 }
 
 .law-source-link:focus-visible {
-  outline: 2px solid #0369a1;
+  outline: 2px solid #047857;
   outline-offset: 2px;
 }
 
@@ -821,7 +821,7 @@
   padding: 3px 9px;
   border-radius: 6px;
   background: #fef3c7;
-  color: #b45309;
+  color: #92400e;
   font-size: 12.5px;
   font-weight: 600;
   white-space: nowrap;
@@ -831,7 +831,7 @@
   padding: 3px 9px;
   border-radius: 6px;
   background: #ecfdf5;
-  color: #15803d;
+  color: #065f46;
   font-size: 12.5px;
   font-weight: 600;
   white-space: nowrap;

@@ -1,5 +1,5 @@
 import { useMemo, useState, type ReactNode } from 'react';
-import { AlertCircle, ArrowUpRight, CheckCircle2, ExternalLink, FileText } from 'lucide-react';
+import { AlertCircle, CheckCircle2, ExternalLink, FileText } from 'lucide-react';
 import type { MatchRow } from '../types/models';
 import {
   getProtectionTabKey,
@@ -20,7 +20,7 @@ interface ProtectionTab {
 const PROTECTION_TABS: ProtectionTab[] = [
   { key: 'dasar-hukum', label: 'Dasar Hukum' },
   { key: 'zonasi', label: 'Pembagian Daerah Kerja' },
-  { key: 'pembatas-dosis', label: 'Pembatas Dosis' },
+  { key: 'pembatas-dosis', label: 'Penetapan Pembatas Dosis' },
   { key: 'pengesahan', label: 'Lembar Pengesahan' },
 ];
 
@@ -71,7 +71,6 @@ export function SourceActionButton({
       >
         <FileText size={13.5} aria-hidden="true" />
         <span>{text}</span>
-        <ArrowUpRight size={14} aria-hidden="true" />
       </button>
     );
   }
