@@ -51,29 +51,31 @@ class ManagementTests(unittest.TestCase):
         self.assertEqual(form["managementDocument"], {"number": "SM-002", "date": "19/07/2026"})
         self.assertEqual(len(form["administrationDocuments"]), 2)
 
-    def test_only_three_comparison_fields_and_missing_address_is_not_invented(self):
+    def test_only_four_comparison_fields_and_missing_address_is_not_invented(self):
         rows = build_rows(
             "d",
             {
                 "general": {"instansi": "PT Contoh", "alamat_proyek": "Jalan Contoh 1"},
                 "administration": {
-                    "manajemen": {"number": "SM-002"},
-                    "proteksi": {"number": "PPR-001"},
+                    "manajemen": {"number": "SM-002", "date": "19/07/2026"},
+                    "proteksi": {"number": "PPR-001", "date": "19/07/2026"},
                 },
             },
-            [page("Nomor: SM-002"), page("LEMBAR PENGESAHAN", 2)],
+            [page("Nomor: SM-002\nTanggal: 19/07/2026"), page("LEMBAR PENGESAHAN", 2)],
             [{"institution": "PT Contoh", "page": 1, "quote": "PT Contoh"}],
         )
-        self.assertEqual(len(rows), 5)
+        self.assertEqual(len(rows), 6)
         self.assertEqual(
-            [r["field"] for r in rows[:3]], ["Nama Instansi", "Alamat", "Nomor Dokumen"]
+            [r["field"] for r in rows[:4]],
+            ["Nama Instansi", "Alamat", "Nomor Dokumen", "Tanggal Dokumen"],
         )
         self.assertEqual(rows[0]["status"], "MATCH")
         self.assertEqual(rows[1]["status"], "REVIEW")
         self.assertIsNone(rows[1]["score"])
         self.assertEqual(rows[2]["status"], "MATCH")
-        self.assertTrue(all(r["status"] == "INFO" and r["score"] is None for r in rows[3:]))
-        self.assertEqual(rows[3]["detail"]["pages"], [2])
+        self.assertEqual(rows[3]["status"], "MATCH")
+        self.assertTrue(all(r["status"] == "INFO" and r["score"] is None for r in rows[4:]))
+        self.assertEqual(rows[4]["detail"]["pages"], [2])
         self.assertTrue(all(r["detail"]["type"] == "management" for r in rows))
 
     def test_conflicting_numbers_are_review_and_absent_reference_is_info(self):
@@ -104,10 +106,10 @@ class ManagementTests(unittest.TestCase):
         self.assertFalse(any(t["found"] for t in culture_evidence([page("BAB IV PELATIHAN\n" + body, 7)])))
 
         # With dedicated chapter/subchapter heading, explanation is extracted
-        safety_chapter = "BAB I BUDAYA KESELAMATAN\n" + body
+        safety_chapter = "BAB 9\nBUDAYA KESELAMATAN (SAFETY CULTURE)\n" + body
         topics = culture_evidence([page(safety_chapter, 7)])
+        self.assertEqual(len(topics), 1)
         self.assertTrue(topics[0]["found"])
-        self.assertFalse(topics[1]["found"])
 
         both = (
             "BAB I BUDAYA KESELAMATAN DAN BUDAYA KEAMANAN\n"
@@ -279,7 +281,7 @@ class ManagementTests(unittest.TestCase):
             ),
         ]
         rows = build_rows("d", {}, doc_pages, [])
-        culture = next(r for r in rows if r["field"] == "Budaya Keselamatan dan Keamanan")
+        culture = next(r for r in rows if r["field"] == "Budaya Keselamatan")
         self.assertEqual(culture["observed"], "Ditemukan")
         self.assertEqual(culture["page"], 3)
         self.assertEqual(culture["detail"]["pages"][0], 3)
@@ -289,9 +291,31 @@ class ManagementTests(unittest.TestCase):
             page("BAB I\nBUDAYA KESELAMATAN DAN BUDAYA KEAMANAN\nA. UMUM\n1.1. LATAR BELAKANG\nTeks alat saja.", 3)
         ]
         empty_rows = build_rows("d", {}, empty_heading_pages, [])
-        empty_culture = next(r for r in empty_rows if r["field"] == "Budaya Keselamatan dan Keamanan")
+        empty_culture = next(r for r in empty_rows if r["field"] == "Budaya Keselamatan")
         self.assertEqual(empty_culture["observed"], "Belum ditemukan")
         self.assertEqual(empty_culture["detail"]["pages"], [])
+
+    def test_toc_continuation_pages_with_ellipsis_or_dotless_columns_are_skipped(self):
+        from app.protection.evidence import toc
+
+        ellipsis_toc = (
+            "BAB 9\nBudaya Keselamatan (Safety Culture) …………… 51\n"
+            "9.1. Pengantar …………………… 51\n"
+            "9.2. Definisi …………………… 51\n"
+            "9.3. Prinsip …………………… 52\n"
+            "9.4. Elemen …………………… 53\n"
+        )
+        dotless_toc = (
+            "VII.11. Audit Dokumentasi   61\n"
+            "VII.12. Kesiapan Dokumentasi   61\n"
+            "VIII.1. Pengantar   63\n"
+            "VIII.2. Tujuan   63\n"
+            "VIII.3. Ruang Lingkup   64\n"
+            "BAB IX\nBUDAYA KESELAMATAN   69\n"
+            "IX.1. Pengantar   69\n"
+        )
+        self.assertTrue(toc(ellipsis_toc))
+        self.assertTrue(toc(dotless_toc))
 
 
 if __name__ == "__main__":

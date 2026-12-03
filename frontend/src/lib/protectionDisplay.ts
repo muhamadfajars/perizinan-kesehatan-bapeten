@@ -320,8 +320,8 @@ export function buildSectionTopicTabs(
           {
             key: 'budaya',
             group: 'Budaya',
-            label: 'Budaya Keselamatan & Keamanan',
-            headerTitle: 'Budaya Keselamatan dan Keamanan',
+            label: 'Budaya Keselamatan',
+            headerTitle: 'Budaya Keselamatan',
           },
           {
             key: 'pengesahan',

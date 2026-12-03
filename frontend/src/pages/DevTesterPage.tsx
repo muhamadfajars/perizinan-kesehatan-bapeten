@@ -750,7 +750,7 @@ export function DevTesterPage({ onSelectDetail, announce }: Props) {
                               expandedByDefault={true}
                               onRowClick={(r, s) => onSelectDetail(r, s)}
                               openEvidence={(docId, page) => void openSampleExternal(docId, page)}
-                              loadSourceDocument={(docId) => devFetchSampleFile(docId)}
+                              loadSourceDocument={devFetchSampleFile}
                             />
                           ))}
                         </div>
@@ -781,7 +781,7 @@ export function DevTesterPage({ onSelectDetail, announce }: Props) {
           documentId={previewDoc.relpath}
           page={previewDoc.page}
           title={previewDoc.title}
-          loadDocument={(docId) => devFetchSampleFile(docId)}
+          loadDocument={devFetchSampleFile}
           openExternal={(docId, page) => void openSampleExternal(docId, page)}
           close={() => setPreviewDoc(null)}
         />

@@ -68,9 +68,15 @@ def law_key(kind, number, year):
 
 
 def toc(text):
-    return bool(
-        re.search(r"daftar\s+isi", text[:1000], re.I) or len(re.findall(r"\.{4,}", text)) > 6
+    if re.search(r"daftar\s+isi", text[:1000], re.I) or len(re.findall(r"[.\u2026]{4,}", text)) > 4:
+        return True
+    # Dotless table-formatted TOC continuation pages: many section headings + trailing/standalone page numbers, no long prose.
+    trailing_nums = len(re.findall(r"(?m)(?:^\s*|\s{2,})\d{1,3}\s*$", text))
+    sec_headings = len(
+        re.findall(r"(?im)^\s*(?:BAB\s+(?:[IVXLCDM]+|\d+)|(?:[IVXLCDM]+|\d+)\.\d+)[.)]?\s*", text)
     )
+    has_long_prose = bool(re.search(r"(?m)^[^\n]{100,}[.!?]\s*$", text))
+    return trailing_nums >= 6 and sec_headings >= 5 and not has_long_prose
 
 
 def snippets(pages, pattern, *, numeric=False):

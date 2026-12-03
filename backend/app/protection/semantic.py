@@ -196,7 +196,7 @@ def culture_fallback(pages, topics):
         return [
             {**topic, "review_required": True}
             for topic in topics
-        ], ["Bab/subbab khusus budaya keselamatan dan keamanan tidak ditemukan pada dokumen sumber."]
+        ], ["Bab/subbab khusus budaya keselamatan tidak ditemukan pada dokumen sumber."]
     evidence, warnings = recover("culture", sections)
     result = []
     for topic, category in zip(topics, ("safety", "security")):
@@ -206,7 +206,7 @@ def culture_fallback(pages, topics):
         )
     if not all(t["found"] for t in result):
         warnings.append(
-            "Penjelasan budaya belum terkonfirmasi; hasil ini tidak membuktikan uraian tidak ada."
+            "Penjelasan budaya keselamatan belum terkonfirmasi; hasil ini tidak membuktikan uraian tidak ada."
         )
     return result, warnings
 

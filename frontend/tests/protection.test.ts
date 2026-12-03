@@ -171,7 +171,7 @@ test('buildSectionTopicTabs organizes protection and management views for split 
     mgmtTabs.map((t) => [t.key, t.label, t.status, t.subtitle]),
     [
       ['perbandingan', 'Perbandingan Field', 'MATCH', '1/1 sesuai formulir'],
-      ['budaya', 'Budaya Keselamatan & Keamanan', 'REVIEW', 'Belum lengkap'],
+      ['budaya', 'Budaya Keselamatan', 'REVIEW', 'Belum lengkap'],
       ['pengesahan', 'Lembar Pengesahan', 'MATCH', 'Halaman ditemukan'],
     ],
   );

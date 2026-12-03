@@ -28,6 +28,8 @@ export function SourceDocumentViewer({
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const searchInput = useRef<HTMLInputElement>(null);
+  const loadDocRef = useRef(loadDocument);
+  loadDocRef.current = loadDocument;
   const [url, setUrl] = useState('');
   const [isImageBlob, setIsImageBlob] = useState(false);
   const [error, setError] = useState('');
@@ -83,7 +85,8 @@ export function SourceDocumentViewer({
     setUrl('');
     setIsImageBlob(false);
     setError('');
-    loadDocument(documentId)
+    loadDocRef
+      .current(documentId)
       .then((blob) => {
         if (disposed) return;
         objectUrl = URL.createObjectURL(blob);
@@ -98,7 +101,7 @@ export function SourceDocumentViewer({
       disposed = true;
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [documentId, loadDocument, imageOnly]);
+  }, [documentId, imageOnly]);
 
   const jumpToMatch = (nextMatches: DocumentSearchMatch[], idx: number) => {
     if (!nextMatches.length) return;

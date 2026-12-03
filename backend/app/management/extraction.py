@@ -147,11 +147,12 @@ def identities(pages):
 
 
 def culture_sections(pages):
-    """Prefer dedicated culture sections; keep separate safety/security headings."""
+    """Prefer dedicated culture sections (e.g. BAB 9 Budaya Keselamatan (Safety Culture) or subchapters)."""
     bare_heading = (
         r"Budaya[ \t]+(?:Keselamatan|Keamanan)"
         r"(?:[ \t]+(?:dan|&|dan/atau)[ \t]+(?:Budaya[ \t]+)?(?:Keselamatan|Keamanan))?"
         r"(?:[ \t]+(?:Radiasi|Sumber(?:[ \t]+Radiasi)?(?:[ \t]+Pengion)?|Kerja|Perusahaan|Fasilitas))*"
+        r"(?:[ \t]*\([^()\n]{1,40}\))?"
         r"[ \t]*:?[ \t]*$"
     )
     heading = re.compile(
@@ -194,13 +195,7 @@ def culture_sections(pages):
 def culture_evidence(pages):
     pages = culture_sections(pages)
     topics = []
-    for label, pattern in (
-        ("Budaya Keselamatan", r"budaya\s+keselamatan"),
-        (
-            "Budaya Keamanan",
-            r"budaya\s+keamanan|budaya\s+keselamatan\s+(?:dan|&|dan/atau)\s+(?:budaya\s+)?keamanan",
-        ),
-    ):
+    for label, pattern in (("Budaya Keselamatan", r"budaya\s+keselamatan"),):
         evidence = []
         for page in pages:
             if toc(page["text"]):

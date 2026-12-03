@@ -79,17 +79,17 @@ export function ManagementCard({ row, open }: { row: MatchRow; open: (page: numb
               </span>
               <div className="law-item-body">
                 <div className="law-item-head">
-                  <span className="law-item-code">Budaya Keselamatan dan Keamanan</span>
+                  <span className="law-item-code">Budaya Keselamatan</span>
                   <span className={confirmed ? 'law-status-found' : 'law-status-missing'}>
                     {statusLabel}
                   </span>
                 </div>
                 <p className="law-item-subject">
                   {confirmed
-                    ? 'Uraian budaya keselamatan dan keamanan ditemukan — status menunjukkan keberadaan penjelasan, bukan penilaian penerapannya.'
+                    ? 'Uraian budaya keselamatan ditemukan — status menunjukkan keberadaan penjelasan, bukan penilaian penerapannya.'
                     : partial
-                      ? 'Sebagian uraian budaya ditemukan — periksa kelengkapan penjelasan keselamatan dan keamanan pada dokumen sumber.'
-                      : 'Uraian budaya keselamatan dan keamanan belum terdeteksi otomatis; periksa dokumen sumber.'}
+                      ? 'Sebagian uraian budaya keselamatan ditemukan — periksa kelengkapannya pada dokumen sumber.'
+                      : 'Uraian budaya keselamatan belum terdeteksi otomatis; periksa dokumen sumber.'}
                 </p>
                 {isReview && row.detail?.review_reason && (
                   <p className="law-item-reason">{row.detail.review_reason}</p>

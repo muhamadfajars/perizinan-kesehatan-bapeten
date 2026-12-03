@@ -3,8 +3,8 @@
 from .. import storage
 from ..protection.reader import read_document, rescue_kop_address
 from ..protection.extraction import metadata, norm
-from ..protection.matching import choose
-from ..protection.service import make_row, mark_unread_information
+from ..protection.matching import choose, date_key
+from ..protection.service import _has_institution_conflict, make_row, mark_unread_information
 from ..protection.evidence import approval_evidence
 from .extraction import identities, culture_evidence, culture_sections
 
@@ -16,6 +16,7 @@ def build_rows(document_id, application, pages, records, *, topics=None):
         return result
 
     general = application.get("general") or {}
+    administration = (application.get("administration") or {}).get("manajemen") or {}
     rows = []
     for title, key, expected, kind in (
         (
@@ -29,22 +30,38 @@ def build_rows(document_id, application, pages, records, *, topics=None):
         candidates = [r for r in records if r.get(key)]
         best = choose(candidates, key, expected)
         evidence = [best] + [r for r in candidates if r is not best] if best else []
-        rows.append(row(title, expected, best.get(key) if best else "", evidence, kind=kind))
-    expected_number = ((application.get("administration") or {}).get("manajemen") or {}).get(
-        "number"
-    )
-    numbers = metadata(pages, expected_number=expected_number or "")["number"]
-    values = {norm(item["value"]): item["value"] for item in numbers}
-    rows.append(
-        row(
-            "Nomor Dokumen",
-            expected_number,
-            " / ".join(values.values()),
-            numbers,
-            kind="number",
-            conflict=len(values) > 1,
+        rows.append(
+            row(
+                title,
+                expected,
+                best.get(key) if best else "",
+                evidence,
+                kind=kind,
+                conflict=kind == "institution" and _has_institution_conflict(expected, best, candidates),
+            )
         )
+    meta = metadata(
+        pages,
+        expected_number=administration.get("number") or "",
+        expected_date=administration.get("date") or "",
     )
+    for key, title in (("number", "Nomor Dokumen"), ("date", "Tanggal Dokumen")):
+        values = meta[key]
+        unique = {}
+        for value in values:
+            identity = date_key(value["value"]) if key == "date" else norm(value["value"])
+            unique.setdefault(identity or value["value"], value["value"])
+        observed = " / ".join(unique.values())
+        rows.append(
+            row(
+                title,
+                administration.get(key),
+                observed,
+                values,
+                kind=key,
+                conflict=len(unique) > 1,
+            )
+        )
     approval = approval_evidence(pages)
     rows.append(
         row(
@@ -62,11 +79,11 @@ def build_rows(document_id, application, pages, records, *, topics=None):
     evidence = [item for topic in topics for item in topic["evidence"]]
     unique = {(item["page"], item["quote"]): item for item in evidence}
     culture = row(
-        "Budaya Keselamatan dan Keamanan",
+        "Budaya Keselamatan",
         "",
         "Ditemukan" if found else "Belum lengkap" if evidence else "Belum ditemukan",
         list(unique.values()),
-        "Status menunjukkan ditemukannya uraian, bukan penilaian kecukupan penerapan budaya.",
+        "Status menunjukkan ditemukannya uraian, bukan penilaian kecukupan penerapan budaya keselamatan.",
         group="Budaya",
     )
     if evidence:
@@ -82,7 +99,7 @@ def build_rows(document_id, application, pages, records, *, topics=None):
     if any(t.get("review_required") for t in topics):
         culture["detail"].update(
             review_required=True,
-            review_reason="Uraian kedua aspek budaya belum terkonfirmasi; periksa dokumen sumber.",
+            review_reason="Uraian budaya keselamatan belum terkonfirmasi; periksa dokumen sumber.",
         )
     rows.append(culture)
     return rows
