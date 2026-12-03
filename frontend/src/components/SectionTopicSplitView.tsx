@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import type { MatchRow } from '../types/models';
 import type { ProtectionTabKey, SectionTopicTab } from '../lib/protectionDisplay';
+import { MaintenanceClauseCard } from './MaintenanceClauseEvidence';
 import { ManagementCard } from './ManagementInformation';
 import { ProtectionInformationCards } from './ProtectionEvidence';
 import { SourceDocumentViewer } from './SourceDocumentViewer';
@@ -12,7 +13,7 @@ export function SectionTopicSplitView({
   openEvidence,
   loadSourceDocument,
 }: {
-  category: 'proteksi' | 'manajemen';
+  category: 'proteksi' | 'manajemen' | 'perawatan';
   tabs: SectionTopicTab[];
   renderComparison: () => ReactNode;
   openEvidence: (documentId: string, page?: number) => void;
@@ -30,7 +31,12 @@ export function SectionTopicSplitView({
   }
 
   const activeTab = tabs.find((tab) => tab.key === activeKey) ?? tabs[0];
-  const label = category === 'proteksi' ? 'Program Proteksi' : 'Sistem Manajemen';
+  const label =
+    category === 'proteksi'
+      ? 'Program Proteksi'
+      : category === 'manajemen'
+        ? 'Sistem Manajemen'
+        : 'Program Perawatan';
   const comparisonTabs = tabs.filter((tab) => (tab.group ?? (tab.key === 'perbandingan' ? 'comparison' : 'content')) === 'comparison');
   const contentTabs = tabs.filter((tab) => (tab.group ?? (tab.key === 'perbandingan' ? 'comparison' : 'content')) === 'content');
 
@@ -104,6 +110,23 @@ export function SectionTopicSplitView({
               rows={activeTab.rows}
               openEvidence={(documentId, page, title) => setSource({ documentId, page, title })}
             />
+          </div>
+        ) : category === 'perawatan' && activeTab.key === 'uji-kesesuaian' ? (
+          <div className="protection-tab-panel">
+            {activeTab.rows.map((row: MatchRow) => (
+              <MaintenanceClauseCard
+                key={row.id}
+                row={row}
+                open={(page) =>
+                  row.document_id &&
+                  setSource({
+                    documentId: row.document_id,
+                    page,
+                    title: row.field,
+                  })
+                }
+              />
+            ))}
           </div>
         ) : (
           <div className="protection-tab-panel">

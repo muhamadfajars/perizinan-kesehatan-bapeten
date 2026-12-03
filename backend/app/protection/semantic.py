@@ -54,6 +54,14 @@ TASKS = {
         "yang bertentangan, keluarkan keduanya; jangan menyelesaikan konflik sendiri. "
         "category dose; quote kalimat utuh maksimal 1800 karakter. Jangan menghitung angka baru.",
     ),
+    "maintenance_clause": (
+        ["constancy_test"],
+        r"uji\s+kesesuaian|constancy\s+test|uji\s+kinerja|evaluasi\s+kesesuaian",
+        "Temukan subbab atau klausul lengkap tentang Uji Kesesuaian (Constancy Test) pesawat Sinar-X "
+        "(meliputi tujuan, pelaksana, frekuensi atau jadwal, serta parameter bila ada). "
+        "Jangan ambil daftar isi atau sekadar penyebutan singkat di tabel. "
+        "category constancy_test; salin kutipan utuh dari dokumen sumber maksimal 2500 karakter.",
+    ),
 }
 
 
@@ -86,7 +94,7 @@ def recover(task, pages, *, max_calls=3):
         if task == "laws":
             found_laws = {law_key(*m.groups()) for e in evidence for m in LAW.finditer(e["quote"])}
             return set(REQUIRED_LAWS) <= found_laws
-        if task == "dose":
+        if task in ("dose", "maintenance_clause"):
             return bool(evidence)
         return False
 
@@ -144,6 +152,12 @@ def recover(task, pages, *, max_calls=3):
                 valid = valid and bool(LAW.search(quote))
             elif task == "culture":
                 valid = valid and len(quote.split()) >= 20
+            elif task == "maintenance_clause":
+                valid = (
+                    valid
+                    and len(quote.split()) >= 12
+                    and bool(re.search(TASKS["maintenance_clause"][1], quote, re.I))
+                )
             else:
                 valid = valid and bool(
                     re.search(r"\d[\d.,]*\s*(?:mSv|µSv|μSv|uSv|Sv)\b", quote, re.I)
@@ -195,6 +209,24 @@ def culture_fallback(pages, topics):
             "Penjelasan budaya belum terkonfirmasi; hasil ini tidak membuktikan uraian tidak ada."
         )
     return result, warnings
+
+
+def constancy_clause_fallback(pages, clauses):
+    """Run LLM fallback only when regex/rule extraction found no Uji Kesesuaian clause."""
+    if clauses:
+        return clauses, []
+    evidence, warnings = recover("maintenance_clause", pages, max_calls=2)
+    if not evidence:
+        return [], warnings
+    item = evidence[0]
+    return [
+        {
+            "page": item["page"],
+            "pages": [item["page"]],
+            "quote": item["quote"],
+            "method": "llm",
+        }
+    ], warnings
 
 
 _DOSE_CURRENT_RE = re.compile(r"saat\s+ini|saat\s+sekarang|saat\s+beroperasi", re.I)

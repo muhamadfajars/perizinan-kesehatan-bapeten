@@ -74,6 +74,7 @@ def _to_form(app):
         for key, label in (
             ("proteksi", "Dokumen Program Proteksi dan Keselamatan Radiasi"),
             ("manajemen", "Dokumen Sistem Manajemen"),
+            ("perawatan", "Dokumen Program Perawatan"),
         ):
             item = admin.get(key) or {}
             if _text(item.get("number")) or _text(item.get("date")):

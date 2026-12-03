@@ -151,3 +151,137 @@ def read_document(path):
         except OSError:
             pass
     return pages, warnings
+
+
+def _render_kop_crop_png(pdf_page, *, dpi: int = 360, top_fraction: float = 0.36) -> bytes:
+    """Render top kop header region of a scanned PDF page with mild sharpening for targeted re-OCR."""
+    import io
+    from PIL import Image, ImageFilter, ImageOps
+
+    rect = pdf_page.rect
+    clip = pymupdf.Rect(rect.x0, rect.y0, rect.x1, rect.y0 + rect.height * top_fraction)
+    pix = pdf_page.get_pixmap(dpi=dpi, colorspace=pymupdf.csGRAY, alpha=False, clip=clip)
+    raw = pix.tobytes("png")
+    try:
+        img = ImageOps.autocontrast(Image.open(io.BytesIO(raw)), cutoff=2).filter(ImageFilter.SHARPEN)
+        buf = io.BytesIO()
+        img.save(buf, format="PNG")
+        return buf.getvalue()
+    except Exception:
+        return raw
+
+
+def rescue_kop_address(path, pages, existing_records, expected_address):
+    """Two-tier fallback when early OCR kop pages fail to MATCH expected_address.
+
+    Tier 1: High-DPI grayscale crop Tesseract re-OCR (~0.3s, no LLM).
+    Tier 2: Targeted Vision OCR on that kop crop only if Tier 1 still misses MATCH and Vision OCR is enabled.
+    Zero overhead on native-text documents or already-MATCHed scanned addresses.
+    """
+    if not expected_address or not path:
+        return []
+    path_str = str(path)
+    if not path_str.lower().endswith(".pdf") or not os.path.isfile(path_str):
+        return []
+
+    from .extraction import native_identity
+    from .matching import choose, compare
+    from . import llm
+
+    addr_cands = [r for r in (existing_records or []) if r.get("project_address")]
+    best = choose(addr_cands, "project_address", expected_address)
+    best_status, best_score, _ = (
+        compare(expected_address, best["project_address"], "address") if best else ("REVIEW", 0.0, "")
+    )
+    if best_status == "MATCH":
+        return []
+
+    ocr_early = [p for p in pages if p.get("page", 99) <= 2 and p.get("method") == "ocr"]
+    if not ocr_early:
+        return []
+    # Prefer page 1 cover/header crop first; only include page 2 when page 1 shows no address cue.
+    if len(ocr_early) > 1 and any(r.get("page") == ocr_early[0]["page"] for r in addr_cands):
+        ocr_early = ocr_early[:1]
+
+    rescued = []
+    crops: list[tuple[int, bytes]] = []
+    try:
+        with pymupdf.open(path_str) as pdf:
+            for p in ocr_early:
+                idx = p["page"] - 1
+                if 0 <= idx < len(pdf):
+                    png = _render_kop_crop_png(pdf[idx])
+                    crops.append((p["page"], png))
+    except Exception:
+        return []
+
+    if not crops:
+        return []
+
+    # Tier 1: High-DPI Tesseract crop re-OCR.
+    for page_num, png in crops:
+        try:
+            text = _run_tesseract(png)
+        except (OSError, subprocess.TimeoutExpired, RuntimeError):
+            continue
+        if not text:
+            continue
+        cands = [
+            r
+            for r in native_identity(
+                [{"page": page_num, "text": text, "method": "ocr", "native_text": "", "has_visual": True}]
+            )
+            if r.get("project_address")
+        ]
+        for cand in cands:
+            st, sc, _ = compare(expected_address, cand["project_address"], "address")
+            if st == "MATCH" or (sc or 0.0) > (best_score or 0.0):
+                cand["method"] = "ocr_hidpi"
+                rescued.append(cand)
+                if st == "MATCH":
+                    return rescued
+                best_score = sc or best_score
+
+    # Tier 2: Targeted Vision OCR on the kop crop (only when enabled and still not MATCH).
+    text_cfg = llm.configuration()
+    vision_cfg = llm.vision_configuration()
+    if text_cfg.get("enabled") == "1" and vision_cfg.get("enabled") == "1":
+        prompt = (
+            "Transkripsikan persis teks kop surat (nama instansi dan alamat lengkap jalan, "
+            "kecamatan, kabupaten/kota, provinsi) yang terlihat pada gambar ini. "
+            "Jangan mengarang atau menebak huruf yang tidak ada; jika kosong kembalikan string kosong."
+        )
+        for page_num, _ in crops:
+            try:
+                with pymupdf.open(path_str) as pdf:
+                    vis_png = _render_kop_crop_png(pdf[page_num - 1], dpi=180, top_fraction=0.36)
+                vis_text = llm.transcribe_image_text(vis_png, prompt=prompt, timeout=12, max_tokens=180)
+            except Exception:
+                continue
+            if not vis_text:
+                continue
+            cands = [
+                r
+                for r in native_identity(
+                    [
+                        {
+                            "page": page_num,
+                            "text": vis_text,
+                            "method": "ocr",
+                            "native_text": "",
+                            "has_visual": True,
+                        }
+                    ]
+                )
+                if r.get("project_address")
+            ]
+            for cand in cands:
+                st, sc, _ = compare(expected_address, cand["project_address"], "address")
+                if st == "MATCH" or (sc or 0.0) > (best_score or 0.0):
+                    cand["method"] = "vision"
+                    rescued.append(cand)
+                    if st == "MATCH":
+                        return rescued
+                    best_score = sc or best_score
+
+    return rescued

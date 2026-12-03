@@ -125,6 +125,13 @@ export function isManagementInformation(row: MatchRow): boolean {
   return row.detail?.type === 'management' && ['Pengesahan', 'Budaya'].includes(row.detail.group ?? '');
 }
 
+export function isMaintenanceInformation(row: MatchRow): boolean {
+  return (
+    row.detail?.type === 'maintenance' &&
+    ['Uji Kesesuaian', 'Pengesahan'].includes(row.detail.group ?? '')
+  );
+}
+
 export function isExposureInformation(row: MatchRow): boolean {
   return row.detail?.type === 'exposure' && row.detail.group === 'Pengesahan';
 }
@@ -163,7 +170,7 @@ function isInfoRowFound(row: MatchRow): boolean {
 }
 
 export function buildSectionTopicTabs(
-  category: 'proteksi' | 'manajemen',
+  category: 'proteksi' | 'manajemen' | 'perawatan',
   comparisonRows: MatchRow[],
   infoRows: MatchRow[],
 ): SectionTopicTab[] {
@@ -293,21 +300,38 @@ export function buildSectionTopicTabs(
 
   if (comparisonTab) tabs.push(comparisonTab);
 
-  const mgmtDefs = [
-    {
-      key: 'budaya',
-      group: 'Budaya',
-      label: 'Budaya Keselamatan & Keamanan',
-      headerTitle: 'Budaya Keselamatan dan Keamanan',
-    },
-    {
-      key: 'pengesahan',
-      group: 'Pengesahan',
-      label: 'Lembar Pengesahan',
-      headerTitle: 'Lembar Pengesahan',
-    },
-  ];
-  for (const def of mgmtDefs) {
+  const defs =
+    category === 'perawatan'
+      ? [
+          {
+            key: 'uji-kesesuaian',
+            group: 'Uji Kesesuaian',
+            label: 'Klausul Uji Kesesuaian',
+            headerTitle: 'Klausul Uji Kesesuaian',
+          },
+          {
+            key: 'pengesahan',
+            group: 'Pengesahan',
+            label: 'Lembar Pengesahan',
+            headerTitle: 'Lembar Pengesahan',
+          },
+        ]
+      : [
+          {
+            key: 'budaya',
+            group: 'Budaya',
+            label: 'Budaya Keselamatan & Keamanan',
+            headerTitle: 'Budaya Keselamatan dan Keamanan',
+          },
+          {
+            key: 'pengesahan',
+            group: 'Pengesahan',
+            label: 'Lembar Pengesahan',
+            headerTitle: 'Lembar Pengesahan',
+          },
+        ];
+
+  for (const def of defs) {
     const groupRows = infoRows.filter((r) => r.detail?.group === def.group);
     if (!groupRows.length) continue;
     const foundCount = groupRows.filter(isInfoRowFound).length;
@@ -322,11 +346,15 @@ export function buildSectionTopicTabs(
           : firstTopics?.some((t) => t.found)
             ? 'Belum lengkap'
             : 'Belum ditemukan'
-        : groupRows.length === 1
+        : def.key === 'uji-kesesuaian'
           ? foundCount === 1
-            ? 'Halaman ditemukan'
-            : 'Perlu diperiksa'
-          : `${foundCount}/${groupRows.length} ditemukan`;
+            ? 'Ditemukan'
+            : 'Belum ditemukan'
+          : groupRows.length === 1
+            ? foundCount === 1
+              ? 'Halaman ditemukan'
+              : 'Perlu diperiksa'
+            : `${foundCount}/${groupRows.length} ditemukan`;
     tabs.push({
       key: def.key,
       label: def.label,

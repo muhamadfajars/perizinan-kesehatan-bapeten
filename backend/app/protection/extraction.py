@@ -1024,6 +1024,7 @@ _HEADER_RIGHT_COL_RE = re.compile(
     r"No(?:mor)?\.?\s*Dok(?:umen)?\s*:|"
     r"(?:Tanggal|Date)\s*:|"
     r"Halaman\s+\d+(?:\s+dari\s+\d+)?\b|"
+    r"Halaman\s+(?:Cover|Sampul)\b|"
     r"Page\s+\d+\b).*$",
     re.I,
 )
@@ -1032,7 +1033,8 @@ _ADDR_TRAILING_NOISE_RE = re.compile(
     r"TAHUN\s+\d{4}|LEMBAR\s+PENGESAHAN|HALAMAN\s+(?:PENGESAHAN|PERNYATAAN)|"
     r"PEMERINTAH\b|PEMEGANG\s+IZIN\b|"
     r"Merk\b|Merek\b|Model(?:/Tipe)?\b|Tipe(?:/Model)?\b|Pabrikan\b|"
-    r"No(?:mor)?\.?\s*Seri\b|Serial\b)\s*(?::|\(|\b\d|[A-Za-z]).*$",
+    r"No(?:mor)?\.?\s*Seri\b|Serial\b)\s*(?::|\(|\b\d|[A-Za-z]).*$|"
+    r"\s+(?:\d+\s+)?[A-Za-z0-9.-]+\.(?:com|co\.id|go\.id|ac\.id|or\.id|net|org)\b.*$",
     re.I,
 )
 _VENDOR_INST_CONTEXT_RE = re.compile(
@@ -1128,15 +1130,39 @@ def native_identity(pages):
                         has_addr_label = True
             if re.search(r"\bradiografer\s+tingkat\b", address, re.I):
                 continue
-            unlabeled_ok = (
-                identity_context
-                and bool(
-                    re.match(
-                        r"^(?:jl|jalan|jln|komplek[s]?|komp|kawasan|gedung|ruko|outlet|cabang)\b\.?\s+[A-Za-z0-9]",
+            unlabeled_match = None
+            if not has_addr_label and identity_context:
+                unlabeled_match = re.match(
+                    r"^(?:jl|jalan|jln|komplek[s]?|komp|kawasan|gedung|ruko|outlet|cabang)\b\.?\s+[A-Za-z0-9]",
+                    address,
+                    re.I,
+                )
+                if (
+                    not unlabeled_match
+                    and page.get("method") == "ocr"
+                    and page["page"] <= 3
+                ):
+                    # On scanned cover/header pages, short left-column logo text can precede `Jl`/`Jalan` on the same line.
+                    embedded = re.search(
+                        r"^([^\n]{1,24}?)\s+((?:jl|jalan|jln)\b\.?\s+[A-Za-z0-9].+)$",
                         address,
                         re.I,
                     )
-                )
+                    if embedded:
+                        prefix = embedded.group(1).strip()
+                        if (
+                            len(prefix.split()) <= 3
+                            and not re.search(
+                                r"\b(?:di|ke|dari|pada|untuk|tentang|kawasan|area|lokasi|berlokasi|berada|terletak|kantor)\b",
+                                prefix,
+                                re.I,
+                            )
+                        ):
+                            address = embedded.group(2)
+                            unlabeled_match = embedded
+            unlabeled_ok = (
+                identity_context
+                and bool(unlabeled_match)
                 and not re.search(
                     r"\b(?:merupakan|adalah|saat|telah|akan|memiliki|mempunyai|melakukan|menggunakan|menetapkan|bertanggung|menerapkan|harus|wajib|evakuasi|personel|personil|pekerja|radiografer|apabila)\b|[•●]",
                     address,
@@ -1770,6 +1796,32 @@ def _select_metadata(candidates, expected, key):
             ),
         )
         selected.append(rep)
+    # If an OCR-only outlier on 1 page conflicts with a repeating kop consensus (freq >= 5)
+    # of a similar document code in the same document, drop the OCR outlier.
+    if len(selected) > 1:
+        cluster_freqs = [sum(1 for c in deduped if _same_number_cluster(c["value"], s["value"])) for s in selected]
+        kept = []
+        for idx, item in enumerate(selected):
+            if not item.get("from_native") and cluster_freqs[idx] == 1:
+                sub = item["identity"]
+                superseded = any(
+                    j != idx
+                    and cluster_freqs[j] >= 3
+                    and (
+                        sub in selected[j]["identity"]
+                        or (len(sub) >= 6 and sub[1:] in selected[j]["identity"])
+                        or (
+                            cluster_freqs[j] >= 5
+                            and SequenceMatcher(None, sub, selected[j]["identity"]).ratio() >= 0.50
+                        )
+                    )
+                    for j in range(len(selected))
+                )
+                if superseded:
+                    continue
+            kept.append(item)
+        if kept:
+            selected = kept
     unique = set()
     return [
         item
@@ -1786,6 +1838,38 @@ _EXT_ATTACHMENT_RE = re.compile(
 )
 
 
+def _stitch_wrapped_doc_numbers(raw: str) -> str:
+    """Rejoin header document numbers wrapped across two kop lines (e.g. `...RSUSM-\\nPROGRAM ... BRB/VI/2026`)."""
+    lines = raw.splitlines()
+    for idx in range(len(lines) - 1):
+        cur = compact(lines[idx])
+        m = re.search(
+            r"(?i)\b(?:Nomor|No\.?|Kode)(?:\s+Dok(?:umen)?)?\b[^A-Za-z0-9\n]{0,6}(?:[\[(]\s*)?"
+            r"([A-Za-z0-9][A-Za-z0-9./-]{3,}[/-])\s*$",
+            cur,
+        )
+        if not m:
+            continue
+        nxt_idx = idx + 1
+        while nxt_idx < len(lines) and not compact(lines[nxt_idx]):
+            nxt_idx += 1
+        if nxt_idx >= len(lines):
+            continue
+        nxt = compact(lines[nxt_idx])
+        tail = re.search(
+            r"(?:^|\s)([A-Za-z0-9]{2,}(?:[/-][A-Za-z0-9]{1,})+)[_.,]*\s*$",
+            nxt,
+        )
+        if not tail:
+            continue
+        cont = tail.group(1)
+        if re.match(r"^(?:\d+\s*/\s*\d+)$", cont):
+            continue
+        lines[idx] = re.sub(r"([A-Za-z0-9./-]{3,}[/-])\s*$", m.group(1) + cont, cur)
+        lines[nxt_idx] = nxt[: tail.start(1)].strip()
+    return "\n".join(lines)
+
+
 def metadata(pages, *, expected_number="", expected_date=""):
     number, date = [], []
     scan_pages = []
@@ -1795,20 +1879,20 @@ def metadata(pages, *, expected_number="", expected_date=""):
             seen_pages.add(page["page"])
             scan_pages.append(page)
     header_context_re = re.compile(
-        r"PROGRAM\s+PROTEKSI|DOKUMEN\s+SISTEM\s+MANAJEMEN|SISTEM\s+MANAJEMEN",
+        r"PROGRAM\s+PROTEKSI|PROGRAM\s+PERAWATAN|DOKUMEN\s+SISTEM\s+MANAJEMEN|SISTEM\s+MANAJEMEN",
         re.I,
     )
     for page in scan_pages:
         sources = []
         if page.get("method") == "ocr":
             native_part = compact(page.get("native_text"))
-            ocr_part = compact(page["text"])
+            ocr_part = compact(_stitch_wrapped_doc_numbers(page["text"]))
             if native_part:
                 sources.append((native_part, True))
             if ocr_part and ocr_part != native_part:
                 sources.append((ocr_part, False))
         else:
-            text_part = compact(page.get("native_text") or page["text"])
+            text_part = compact(_stitch_wrapped_doc_numbers(page.get("native_text") or page["text"]))
             if text_part:
                 sources.append((text_part, True))
         is_attachment_page = page["page"] > 3 and bool(
@@ -1817,10 +1901,12 @@ def metadata(pages, *, expected_number="", expected_date=""):
         )
         for text, from_native in sources:
             if toc(text):
-                continue
+                # Even on Daftar Isi pages, the top running kop block can carry a clean doc number/date.
+                head_only = "\n".join(text.splitlines()[:8]) if "\n" in text else text[:220]
+                text = head_only
             for match in re.finditer(
-                r"\b(?:(?P<label_doc>(?:Nomor|No\.?|Kode)\s+Dok(?:umen)?|Doc(?:ument)?\s+(?:Number|No\.?))\b(?P<sep_doc>\s*(?::|\||–|-))?|"
-                r"(?P<label_short>Nomor|No)\b\.?(?P<sep_short>\s*(?::|\||–|-|\s+)))\s*"
+                r"\b(?:(?P<label_doc>(?:Nomor|No\.?|Kode)\s+Dok(?:umen)?|Doc(?:ument)?\s+(?:Number|No\.?))\b(?P<sep_doc>\s*(?::|\||–|-|\[))?|"
+                r"(?P<label_short>Nomor|No)\b\.?(?P<sep_short>\s*(?::|\||–|-|\[|\s+)))\s*"
                 r"(?P<value>[A-Za-z0-9]+(?:\s*[/–—-]\s*[A-Za-z0-9]+|\.[A-Za-z0-9]+|_[A-Za-z0-9]+(?:\s+(?!Versi\b|Version\b|Tanggal\b|Date\b|Status\b|Pemilik\b|Owner\b|Page\b|Halaman\b|Uncontrolled\b)[A-Za-z0-9]+)*)+"
                 r"(?:[\s./–—-]*\bRev(?:isi)?\.?\s*\d+[A-Za-z]?)?)",
                 text,
@@ -1830,7 +1916,7 @@ def metadata(pages, *, expected_number="", expected_date=""):
                 split_pat = (
                     r"\b(?:(?:Revision|Revisi)(?!\s*\.?\s*\d)|Tanggal|Date|Page|Halaman|Versi|Version|Status|Pemilik|Owner|Uncontrolled)\b"
                     if "_" in raw_value
-                    else r"\b(?:(?:Revision|Revisi)(?!\s*\.?\s*\d)|Tanggal|Date|Page|Halaman|PROGRAM|DOKUMEN|SISTEM|Departemen)\b"
+                    else r"\b(?:(?:Revision|Revisi)(?!\s*\.?\s*\d)|Tanggal|Date|Page|Halaman|PROGRAM|DOKUMEN|SISTEM|PESAWAT|SINAR[\s-]*X|Departemen)\b"
                 )
                 value = re.split(
                     split_pat,

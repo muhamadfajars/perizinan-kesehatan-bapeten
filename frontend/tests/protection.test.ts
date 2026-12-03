@@ -4,6 +4,7 @@ import {
   buildSectionTopicTabs,
   isAdditionalLocation,
   isExposureInformation,
+  isMaintenanceInformation,
   isManagementInformation,
   isSupportingInformation,
   personnelGroups,
@@ -171,6 +172,49 @@ test('buildSectionTopicTabs organizes protection and management views for split 
     [
       ['perbandingan', 'Perbandingan Field', 'MATCH', '1/1 sesuai formulir'],
       ['budaya', 'Budaya Keselamatan & Keamanan', 'REVIEW', 'Belum lengkap'],
+      ['pengesahan', 'Lembar Pengesahan', 'MATCH', 'Halaman ditemukan'],
+    ],
+  );
+
+  const maintComparison: MatchRow[] = [
+    {
+      id: 'mw1',
+      field: 'Nama Instansi',
+      expected: 'PT X',
+      observed: 'PT X',
+      score: 100,
+      status: 'MATCH',
+      detail: { type: 'maintenance', group: 'Data acuan' },
+    },
+  ];
+  const maintInfo: MatchRow[] = [
+    {
+      id: 'mw2',
+      field: 'Klausul Uji Kesesuaian',
+      expected: '—',
+      observed: '4.4.3. Uji Kesesuaian (Constancy Test)',
+      score: null,
+      status: 'INFO',
+      detail: { type: 'maintenance', group: 'Uji Kesesuaian', pages: [26] },
+    },
+    {
+      id: 'mw3',
+      field: 'Lembar Pengesahan',
+      expected: '—',
+      observed: 'Halaman pengesahan ditemukan',
+      score: null,
+      status: 'INFO',
+      detail: { type: 'maintenance', group: 'Pengesahan', pages: [2] },
+    },
+  ];
+  assert.equal(isMaintenanceInformation(maintInfo[0]), true);
+  assert.equal(isMaintenanceInformation(maintComparison[0]), false);
+  const maintTabs = buildSectionTopicTabs('perawatan', maintComparison, maintInfo);
+  assert.deepEqual(
+    maintTabs.map((t) => [t.key, t.label, t.status, t.subtitle]),
+    [
+      ['perbandingan', 'Perbandingan Field', 'MATCH', '1/1 sesuai formulir'],
+      ['uji-kesesuaian', 'Klausul Uji Kesesuaian', 'MATCH', 'Ditemukan'],
       ['pengesahan', 'Lembar Pengesahan', 'MATCH', 'Halaman ditemukan'],
     ],
   );

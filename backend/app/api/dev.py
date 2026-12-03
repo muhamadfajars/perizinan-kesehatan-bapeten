@@ -50,8 +50,8 @@ class DevRunRequest(BaseModel):
     category_override: Optional[str] = None
     subtype_override: Optional[str] = None
     use_cache: bool = True
-    use_llm: bool = False
-    use_vision: bool = False
+    use_llm: bool = True
+    use_vision: bool = True
 
 
 class DevJobRequest(BaseModel):
@@ -62,8 +62,8 @@ class DevJobRequest(BaseModel):
     category_override: Optional[str] = None
     subtype_override: Optional[str] = None
     use_cache: bool = True
-    use_llm: bool = False
-    use_vision: bool = False
+    use_llm: bool = True
+    use_vision: bool = True
 
 
 class DevClearCacheRequest(BaseModel):
@@ -101,6 +101,12 @@ def _load_job(job_id: str) -> Optional[dict]:
             try:
                 data = json.loads(path.read_text(encoding="utf-8"))
                 if isinstance(data, dict):
+                    if data.get("status") == "running":
+                        data["status"] = "failed"
+                        data["error"] = (
+                            "Proses pengujian terhenti karena server dimuat ulang. Silakan jalankan ulang."
+                        )
+                        _atomic_json_write(path, data)
                     _JOBS[job_id] = data
                     return dict(data)
             except (OSError, ValueError):
@@ -151,7 +157,8 @@ def _atomic_json_write(path: Path, payload: dict) -> None:
 def _load_or_parse_form(form_path: Path, use_cache: bool) -> tuple[dict, float, bool]:
     started = time.perf_counter()
     digest = _sha256_file(form_path)
-    cache_file = _dev_cache_dir() / f"form_{digest}_v1.json"
+    source_digest = performance.code_digest()[:12]
+    cache_file = _dev_cache_dir() / f"form_{digest}_{source_digest}_v2.json"
     if use_cache and cache_file.is_file():
         try:
             data = json.loads(cache_file.read_text(encoding="utf-8"))

@@ -58,6 +58,10 @@ def parse_application(pdf_path):
                 if management:
                     result["administration"]["manajemen"] = management
 
+                maintenance = administration_from_table(table, "perawatan")
+                if maintenance:
+                    result["administration"]["perawatan"] = maintenance
+
                 if is_personnel_table(table):
                     result["personnel"].extend(parse_personnel_table(table))
 

@@ -57,8 +57,8 @@ export function DevTesterPage({ onSelectDetail, announce }: Props) {
     Record<string, { category: CategoryId; subtype?: string }>
   >({});
   const [useCache, setUseCache] = useState(true);
-  const [useLlm, setUseLlm] = useState(false);
-  const [useVision, setUseVision] = useState(false);
+  const [useLlm, setUseLlm] = useState(true);
+  const [useVision, setUseVision] = useState(true);
   const [activeJob, setActiveJob] = useState<DevJob | null>(null);
   const [result, setResult] = useState<DevJobResult | null>(null);
   const [viewMode, setViewMode] = useState<'ui' | 'json'>('ui');

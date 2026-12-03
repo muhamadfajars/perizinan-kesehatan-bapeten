@@ -14,6 +14,7 @@ import {
   buildSectionTopicTabs,
   isAdditionalLocation,
   isExposureInformation,
+  isMaintenanceInformation,
   isManagementInformation,
   isSupportingInformation,
   personnelGroups,
@@ -89,11 +90,13 @@ export function MatchingSection({
   const filtered = scopedRows.filter((row) => rowMatchesFilter(row, filter, search));
   const isPerson = (row: MatchRow) => row.detail?.type === 'protection' && row.detail.group === 'Petugas';
   const managementRows = filtered.filter(isManagementInformation);
+  const maintenanceRows = filtered.filter(isMaintenanceInformation);
   const exposureInfoRows = filtered.filter(isExposureInformation);
   const comparisonRows = filtered.filter(
     (row) =>
       !isSupportingInformation(row) &&
       !isManagementInformation(row) &&
+      !isMaintenanceInformation(row) &&
       !isExposureInformation(row),
   );
   const personLabels = new Map(
@@ -104,13 +107,18 @@ export function MatchingSection({
     ),
   );
   const informationRows = filtered.filter(isSupportingInformation);
-  const isTopicSplitSection = section.category === 'proteksi' || section.category === 'manajemen';
+  const isTopicSplitSection =
+    section.category === 'proteksi' ||
+    section.category === 'manajemen' ||
+    section.category === 'perawatan';
   const topicTabs =
     section.category === 'proteksi'
       ? buildSectionTopicTabs('proteksi', comparisonRows, informationRows)
       : section.category === 'manajemen'
         ? buildSectionTopicTabs('manajemen', comparisonRows, managementRows)
-        : [];
+        : section.category === 'perawatan'
+          ? buildSectionTopicTabs('perawatan', comparisonRows, maintenanceRows)
+          : [];
   const contentAttentionCount = topicTabs.filter(
     (tab) => tab.group === 'content' && tab.status === 'REVIEW',
   ).length;
@@ -199,7 +207,9 @@ export function MatchingSection({
           </tbody>
         </table>
       </div>
-      <MatchingEvidence section={section} filter={filter} search={search} />
+      {!isTopicSplitSection && (
+        <MatchingEvidence section={section} filter={filter} search={search} />
+      )}
       {exposureInfoRows.length > 0 && (
         <ManagementInformation
           rows={exposureInfoRows}
@@ -334,7 +344,7 @@ export function MatchingSection({
             />
           ) : isTopicSplitSection ? (
             <SectionTopicSplitView
-              category={section.category as 'proteksi' | 'manajemen'}
+              category={section.category as 'proteksi' | 'manajemen' | 'perawatan'}
               tabs={topicTabs}
               renderComparison={renderComparisonTable}
               openEvidence={openEvidence}

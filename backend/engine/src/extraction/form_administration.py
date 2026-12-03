@@ -25,7 +25,7 @@ def extract_administration(text):
     flat = _compact(text)
     match = re.search(
         r"Dokumen Program Proteksi(?: dan Keselamatan)?(?: Radiasi)?(.*?)"
-        r"(?=\d*\s*Dokumen Sistem Manajemen|B\.\s*Kelengkapan|$)",
+        r"(?=\d*\s*Dokumen Sistem Manajemen|Dokumen Program Perawatan|B\.\s*Kelengkapan|$)",
         flat,
         re.I,
     )
@@ -35,6 +35,12 @@ def extract_administration(text):
         r"Dokumen\s+Sistem\s+Manajemen(.*?)(?=B\.\s*Kelengkapan|Dokumen\s+Program|$)", flat, re.I
     )
     manajemen = _parse_number_and_date(management.group(1) if management else "")
+    maintenance = re.search(
+        r"Dokumen\s+Program\s+Perawatan(.*?)(?=B\.\s*Kelengkapan|Dokumen\s+Teknis|Dokumen\s+Program|$)",
+        flat,
+        re.I,
+    )
+    perawatan = _parse_number_and_date(maintenance.group(1) if maintenance else "")
     documents = []
     if match:
         documents.append(
@@ -42,19 +48,27 @@ def extract_administration(text):
         )
     if management:
         documents.append({"document": "Dokumen Sistem Manajemen", **manajemen})
+    if maintenance:
+        documents.append({"document": "Dokumen Program Perawatan", **perawatan})
     return {
         "manajemen": manajemen,
         "proteksi": proteksi,
+        "perawatan": perawatan,
         "documents": documents,
     }
 
 
 def administration_from_table(table, category="proteksi"):
+    patterns = {
+        "manajemen": r"Sistem\s+Manajemen",
+        "perawatan": r"Program\s+Perawatan",
+        "proteksi": r"Program\s+Proteksi",
+    }
+    pattern = patterns.get(category, r"Program\s+Proteksi")
     for row in table:
         if len(row) < 3:
             continue
         label = _compact(str(row[1] or "").replace("\\n", " "))
-        pattern = r"Sistem\s+Manajemen" if category == "manajemen" else r"Program\s+Proteksi"
         if not re.search(pattern, label, re.I):
             continue
         return _parse_number_and_date(row[2] or "")

@@ -6,7 +6,7 @@ import uuid
 from .identity import person_similarity, person_key
 from .. import storage
 from ..analysis.constants import FIELDS
-from .reader import read_document
+from .reader import read_document, rescue_kop_address
 from .extraction import extract_records, metadata, norm, _serial_core
 from .evidence import information
 from .matching import compare, choose, date_key
@@ -85,6 +85,10 @@ def evaluate(doc, application, reference):
     reading_incomplete = bool(warnings)
     records, extraction_warnings = extract_records(path, pages, application)
     warnings.extend(extraction_warnings)
+    expected_addr = (application.get("general") or {}).get("alamat_proyek")
+    records.setdefault("identity", []).extend(
+        rescue_kop_address(path, pages, records.get("identity", []), expected_addr)
+    )
     from .semantic import protection_fallback
 
     semantic, semantic_warnings = protection_fallback(pages)

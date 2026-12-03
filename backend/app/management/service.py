@@ -1,7 +1,7 @@
 """Compare management identities to the form; show culture and approval as information."""
 
 from .. import storage
-from ..protection.reader import read_document
+from ..protection.reader import read_document, rescue_kop_address
 from ..protection.extraction import metadata, norm
 from ..protection.matching import choose
 from ..protection.service import make_row, mark_unread_information
@@ -89,9 +89,12 @@ def build_rows(document_id, application, pages, records, *, topics=None):
 
 
 def evaluate(doc, application, reference):
-    pages, warnings = read_document(storage.file_path(doc))
+    path = storage.file_path(doc)
+    pages, warnings = read_document(path)
     reading_incomplete = bool(warnings)
     records, extraction_warnings = identities(pages)
+    expected_addr = (application.get("general") or {}).get("alamat_proyek")
+    records.extend(rescue_kop_address(path, pages, records, expected_addr))
     from ..protection.semantic import culture_fallback
 
     topics, semantic_warnings = culture_fallback(pages, culture_evidence(pages))

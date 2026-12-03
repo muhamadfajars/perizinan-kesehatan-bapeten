@@ -10,6 +10,7 @@ from .constants import SUPP
 from ..protection.service import evaluate as evaluate_protection
 
 from ..management.service import evaluate as evaluate_management
+from ..maintenance.service import evaluate as evaluate_maintenance
 from ..quality_hybrid import evaluate as evaluate_quality
 from ..calibration_hybrid import evaluate as evaluate_calibration
 from ..specification_hybrid import evaluate as evaluate_specification
@@ -34,7 +35,7 @@ HANDLERS = {
     "mutu": evaluate_quality,
     "kalibrasi": evaluate_calibration,
     "kesesuaian": _placeholder_category,
-    "perawatan": _placeholder_category,
+    "perawatan": evaluate_maintenance,
     "teknis": _placeholder_category,
     "personel": _personnel,
     "spesifikasi": evaluate_specification,

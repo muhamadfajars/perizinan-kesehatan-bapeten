@@ -162,7 +162,16 @@ def analyze_application(aid, progress):
                 warnings.append(w)
         rows = (
             detail["rows"]
-            if d["category"] in ("proteksi", "manajemen", "personel", "impor", "mutu", "kalibrasi", "spesifikasi")
+            if d["category"] in (
+                "proteksi",
+                "manajemen",
+                "perawatan",
+                "personel",
+                "impor",
+                "mutu",
+                "kalibrasi",
+                "spesifikasi",
+            )
             else finalize_legacy_rows(detail["rows"], d)
         )
         timings.append(
