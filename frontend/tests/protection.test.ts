@@ -106,9 +106,9 @@ test('buildSectionTopicTabs organizes protection and management views for split 
     [
       ['perbandingan', 'Perbandingan Field', 'REVIEW', '1/2 sesuai formulir'],
       ['dasar-hukum', 'Dasar Hukum', 'REVIEW', '1/2 dasar hukum wajib'],
-      ['zonasi', 'Pembagian Daerah Kerja', 'INFO', 'Ditemukan (Opsional)'],
-      ['pembatas-dosis', 'Penetapan Pembatas Dosis', 'INFO', 'Ditemukan'],
-      ['pengesahan', 'Lembar Pengesahan', 'INFO', 'Halaman ditemukan'],
+      ['zonasi', 'Pembagian Daerah Kerja', 'MATCH', 'Ditemukan (Opsional)'],
+      ['pembatas-dosis', 'Penetapan Pembatas Dosis', 'MATCH', 'Ditemukan'],
+      ['pengesahan', 'Lembar Pengesahan', 'MATCH', 'Halaman ditemukan'],
     ],
   );
 
@@ -171,7 +171,7 @@ test('buildSectionTopicTabs organizes protection and management views for split 
     [
       ['perbandingan', 'Perbandingan Field', 'MATCH', '1/1 sesuai formulir'],
       ['budaya', 'Budaya Keselamatan & Keamanan', 'REVIEW', 'Belum lengkap'],
-      ['pengesahan', 'Lembar Pengesahan', 'INFO', 'Halaman ditemukan'],
+      ['pengesahan', 'Lembar Pengesahan', 'MATCH', 'Halaman ditemukan'],
     ],
   );
 });

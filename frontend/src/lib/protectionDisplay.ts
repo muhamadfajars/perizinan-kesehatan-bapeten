@@ -208,7 +208,7 @@ export function buildSectionTopicTabs(
           subtitle: required.length
             ? `${foundCount}/${required.length} dasar hukum wajib`
             : `${foundCount}/${groupRows.length} ditemukan`,
-          status: hasReview ? 'REVIEW' : 'INFO',
+          status: hasReview ? 'REVIEW' : 'MATCH',
           group: 'content',
           badgeLabel: foundCount < target.length ? 'Belum Lengkap' : hasReview ? 'Perlu Cek' : undefined,
           rows: groupRows,
@@ -228,7 +228,7 @@ export function buildSectionTopicTabs(
           label: def.label,
           headerTitle: def.headerTitle,
           subtitle,
-          status: 'INFO',
+          status: foundCount > 0 ? 'MATCH' : 'INFO',
           group: 'content',
           rows: groupRows,
         };
@@ -252,7 +252,7 @@ export function buildSectionTopicTabs(
         label: def.label,
         headerTitle: def.headerTitle,
         subtitle,
-        status: hasReview ? 'REVIEW' : 'INFO',
+        status: hasReview ? 'REVIEW' : 'MATCH',
         group: 'content',
         badgeLabel: hasReview ? 'Perlu Cek' : undefined,
         rows: groupRows,
@@ -332,7 +332,7 @@ export function buildSectionTopicTabs(
       label: def.label,
       headerTitle: def.headerTitle,
       subtitle,
-      status: hasReview ? 'REVIEW' : 'INFO',
+      status: hasReview ? 'REVIEW' : 'MATCH',
       group: 'content',
       badgeLabel: hasReview ? 'Perlu Cek' : undefined,
       rows: groupRows,
