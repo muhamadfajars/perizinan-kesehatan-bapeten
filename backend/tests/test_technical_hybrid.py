@@ -117,3 +117,47 @@ def test_evaluate_emits_only_6_equipment_fields_and_ocr_brand_review(monkeypatch
     assert by_field["Alat 1: Merek Tabung"]["status"] == "MATCH"
     assert by_field["Alat 1: Tipe Tabung"]["status"] == "MATCH"
     assert by_field["Alat 1: No. Seri Insersi Tabung"]["status"] == "MATCH"
+
+
+def test_ocr_single_char_serial_diff_is_review_not_mismatch(monkeypatch):
+    pages = [
+        {
+            "page": 6,
+            "source": "ocr",
+            "text": (
+                "BAB II\nData Pesawat Sinar-X\n"
+                "Merk Unit : Carestream\n"
+                "Tipe/Model Unit : GEMSS Horizon XVISION-525\n"
+                "No Seri Generator : XV5252PJ1616\n"
+                "Model Tabung : E7252\n"
+                "S/N Tabung : 2550572\n"
+            ),
+            "table_lines": [],
+        }
+    ]
+    monkeypatch.setattr(technical_hybrid, "read_technical_pages", lambda _p: pages)
+    monkeypatch.setattr(technical_hybrid.storage, "file_path", lambda _d: Path("dummy.pdf"))
+    monkeypatch.setattr(technical_hybrid, "_vision_rescue_bab2_pages", lambda *_a, **_kw: [])
+    monkeypatch.setattr(technical_hybrid, "_extract_technical_llm", lambda *_a, **_kw: ([], False))
+
+    app = {
+        "equipment": [
+            {
+                "merk_unit": "Carestream",
+                "tipe_unit": "GEMSS Horizon XVISION-525",
+                "nomor_seri_unit": "XV5252PJ1616",
+                "merk_tabung": "",
+                "tipe_tabung": "E7252",
+                "nomor_seri_tabung": "25J0572",
+            }
+        ]
+    }
+    rows = technical_hybrid.evaluate({"id": "doc-ocr"}, app, {})
+    by_field = {r["field"]: r for r in rows}
+    assert by_field["Alat 1: No. Seri Insersi Tabung"]["status"] == "REVIEW"
+
+    # Same 1-char diff on native text PDF must remain MISMATCH
+    pages[0]["source"] = "text"
+    rows_text = technical_hybrid.evaluate({"id": "doc-text"}, app, {})
+    by_field_text = {r["field"]: r for r in rows_text}
+    assert by_field_text["Alat 1: No. Seri Insersi Tabung"]["status"] == "MISMATCH"
