@@ -74,7 +74,7 @@ export function Sidebar({
         </nav>
         <div className="sidebar-foot">
           <div className="sidebar-copyright">
-            © 2026 BAPETEN · Asisten Evaluasi Perizinan
+            © 2026 BAPETEN · Asisten Evaluator Perizinan
             <br />
             Bidang Kesehatan
           </div>
