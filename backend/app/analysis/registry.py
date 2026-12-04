@@ -14,6 +14,7 @@ from ..maintenance.service import evaluate as evaluate_maintenance
 from ..quality_hybrid import evaluate as evaluate_quality
 from ..calibration_hybrid import evaluate as evaluate_calibration
 from ..specification_hybrid import evaluate as evaluate_specification
+from ..technical_hybrid import evaluate as evaluate_technical
 
 
 def _placeholder_category(doc, application, reference):
@@ -36,7 +37,7 @@ HANDLERS = {
     "kalibrasi": evaluate_calibration,
     "kesesuaian": _placeholder_category,
     "perawatan": evaluate_maintenance,
-    "teknis": _placeholder_category,
+    "teknis": evaluate_technical,
     "personel": _personnel,
     "spesifikasi": evaluate_specification,
     "impor": _import,
