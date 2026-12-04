@@ -13,6 +13,7 @@ from ..management.service import evaluate as evaluate_management
 from ..maintenance.service import evaluate as evaluate_maintenance
 from ..quality_hybrid import evaluate as evaluate_quality
 from ..calibration_hybrid import evaluate as evaluate_calibration
+from ..conformity_hybrid import evaluate as evaluate_conformity
 from ..specification_hybrid import evaluate as evaluate_specification
 from ..technical_hybrid import evaluate as evaluate_technical
 
@@ -35,7 +36,7 @@ HANDLERS = {
     "fungsi": _functional,
     "mutu": evaluate_quality,
     "kalibrasi": evaluate_calibration,
-    "kesesuaian": _placeholder_category,
+    "kesesuaian": evaluate_conformity,
     "perawatan": evaluate_maintenance,
     "teknis": evaluate_technical,
     "personel": _personnel,
