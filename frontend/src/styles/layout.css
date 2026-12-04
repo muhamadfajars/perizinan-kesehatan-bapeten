@@ -7,15 +7,14 @@
   padding: 27px 19px 23px;
   background: linear-gradient(
     175deg,
-    var(--accent-strong) 0%,
-    var(--accent-text) 20%,
-    var(--accent) 58%,
-    var(--accent-light) 100%
+    #955359 0%,
+    #8c4a50 60%,
+    #824248 100%
   );
   z-index: 60;
   display: flex;
   flex-direction: column;
-  box-shadow: 6px 0 28px rgba(6, 95, 70, 0.14);
+  box-shadow: 6px 0 28px rgba(120, 61, 67, 0.16);
 }
 
 .sidebar::before {
@@ -114,7 +113,7 @@
 }
 
 .brand-name {
-  color: var(--accent-contrast, #0c2b3a);
+  color: var(--accent-contrast, #5e2930);
   font-family:
     'Plus Jakarta Sans',
     system-ui,
@@ -126,7 +125,7 @@
   font-weight: 800;
   line-height: 1.2;
   letter-spacing: -0.5px;
-  -webkit-text-stroke: 0.35px var(--accent-contrast, #0c2b3a);
+  -webkit-text-stroke: 0.35px var(--accent-contrast, #5e2930);
 }
 
 .brand-description {
@@ -162,10 +161,10 @@
   height: 52px;
   padding: 0 15px;
   width: 100%;
-  border: 1px solid rgba(255, 255, 255, 0.48);
+  border: 1px solid rgba(255, 255, 255, 0.22);
   border-radius: 10px;
-  background: rgba(255, 255, 255, 0.72);
-  color: var(--accent-contrast, #0c2b3a);
+  background: rgba(255, 255, 255, 0.1);
+  color: #ffffff;
   font-size: 14px;
   font-weight: 600;
   transition:
@@ -175,23 +174,23 @@
 }
 
 .nav-link:hover {
-  background: rgba(255, 255, 255, 0.92);
-  color: var(--accent-contrast, #0c2b3a);
+  background: rgba(255, 255, 255, 0.2);
+  color: #ffffff;
   transform: translateX(2px);
 }
 
 .nav-link.active {
-  color: var(--accent-strong, #0369a1);
-  background: #ffffff;
-  box-shadow: 0 7px 14px rgba(12, 43, 58, 0.14);
-  border-color: rgba(255, 255, 255, 0.9);
+  color: var(--accent-strong, #783d43);
+  background: #ffeaee;
+  box-shadow: 0 7px 14px rgba(94, 41, 48, 0.16);
+  border-color: #ffeaee;
   font-weight: 700;
 }
 
 .active-marker {
   position: absolute;
   width: 4px;
-  background: var(--accent-strong, #0369a1);
+  background: var(--accent-strong, #783d43);
   top: 5px;
   bottom: 5px;
   border-radius: 5px;
@@ -201,14 +200,14 @@
 .sidebar-foot {
   margin-top: auto;
   padding: 14px 2px 2px;
-  border-top: 1px solid rgba(12, 43, 58, 0.18);
-  color: var(--accent-contrast, #0c2b3a);
+  border-top: 1px solid rgba(255, 255, 255, 0.22);
+  color: rgba(255, 255, 255, 0.9);
 }
 
 .sidebar-copyright {
   font-size: 9.5px;
   line-height: 1.45;
-  color: var(--accent-contrast, #0c2b3a);
+  color: rgba(255, 255, 255, 0.88);
   font-weight: 500;
   white-space: nowrap;
   letter-spacing: -0.2px;
@@ -260,9 +259,9 @@
 }
 
 .demo-indicator {
-  color: var(--accent-text, #0284c7);
+  color: var(--accent-text, #85464f);
   background: var(--accent-pale);
-  border: 1px solid var(--accent-border, #bae6fd);
+  border: 1px solid var(--accent-border, #e5b3b8);
   padding: 6px 11px;
   font-size: 11px;
   border-radius: 99px;
@@ -275,7 +274,7 @@
 .demo-indicator span {
   width: 7px;
   height: 7px;
-  background: var(--accent-strong, #0369a1);
+  background: var(--accent-strong, #783d43);
   border-radius: 100%;
 }
 

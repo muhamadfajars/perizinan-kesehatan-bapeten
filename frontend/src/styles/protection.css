@@ -35,7 +35,7 @@
 
 .protection-evidence summary {
   cursor: pointer;
-  color: var(--accent-text, #0284c7);
+  color: var(--accent-text, #85464f);
   padding: 8px 0;
 }
 
@@ -54,12 +54,12 @@
 }
 
 .status-info {
-  color: var(--accent-text, #0284c7);
+  color: var(--accent-text, #85464f);
 }
 
 .matching-table .matching-group-row th {
   background: var(--accent-pale);
-  color: var(--accent-text, #0284c7);
+  color: var(--accent-text, #85464f);
   padding: 10px 14px;
   text-align: left;
 }
@@ -80,7 +80,7 @@
 }
 
 .evidence-found {
-  color: var(--accent-strong, #0369a1);
+  color: var(--accent-strong, #783d43);
 }
 
 .evidence-missing {
@@ -91,7 +91,7 @@
   margin: 14px 0 10px;
   font-size: 13px;
   font-weight: 600;
-  color: var(--accent-text, #0284c7);
+  color: var(--accent-text, #85464f);
 }
 
 .field-source-evidence h4 {
@@ -109,13 +109,13 @@
   gap: 10px;
   padding: 11px 14px;
   background: var(--accent-pale);
-  border-left: 3px solid var(--accent, #87ceeb);
+  border-left: 3px solid var(--accent, #b36a71);
   border-radius: 6px;
   margin: 12px 0 14px;
 }
 
 .protection-hint-card svg {
-  color: var(--accent-text, #0284c7);
+  color: var(--accent-text, #85464f);
   flex-shrink: 0;
   margin-top: 2px;
 }
@@ -131,7 +131,7 @@
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.5px;
-  color: var(--accent-strong, #0369a1);
+  color: var(--accent-strong, #783d43);
 }
 
 .protection-hint-content p {
@@ -232,13 +232,13 @@
 }
 
 .protection-tab-btn:hover {
-  color: var(--accent-text, #0284c7);
+  color: var(--accent-text, #85464f);
   background: var(--accent-pale);
 }
 
 .protection-tab-btn.active {
-  color: var(--accent-strong, #0369a1);
-  border-bottom: 2px solid var(--accent, #87ceeb);
+  color: var(--accent-strong, #783d43);
+  border-bottom: 2px solid var(--accent, #b36a71);
   background: transparent;
   font-weight: 700;
 }
@@ -254,8 +254,8 @@
 }
 
 .protection-tab-btn.active .protection-tab-badge {
-  background: var(--accent, #87ceeb);
-  color: var(--accent-contrast, #0c2b3a);
+  background: var(--accent-pressed, #95434a);
+  color: #ffffff;
 }
 
 .protection-tab-panel {
@@ -288,24 +288,24 @@
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
 }
 
-/* Source actions match the primary sky-blue palette with crisp contrast. */
+/* Source actions match the primary rose/maroon theme palette with crisp contrast. */
 .button-source {
-  color: var(--accent-contrast, #0c2b3a);
+  color: #ffffff;
   font-weight: 700;
-  background: linear-gradient(135deg, var(--accent-light) 0%, var(--accent) 100%);
-  border-color: rgba(3, 105, 161, 0.22);
+  background: linear-gradient(135deg, var(--accent) 0%, var(--accent-pressed) 100%);
+  border-color: rgba(var(--accent-rgb), 0.28);
   box-shadow: 0 3px 10px rgba(var(--accent-rgb), 0.26);
 }
 
 .button-source:hover {
-  background: linear-gradient(135deg, var(--accent) 0%, var(--accent-pressed) 100%);
-  border-color: rgba(3, 105, 161, 0.34);
+  background: linear-gradient(135deg, var(--accent-pressed) 0%, var(--accent-strong) 100%);
+  border-color: rgba(var(--accent-rgb), 0.36);
   transform: translateY(-1px);
   box-shadow: 0 5px 14px rgba(var(--accent-rgb), 0.34);
 }
 
 .button-source:focus-visible {
-  outline: 2px solid var(--accent-strong, #0369a1);
+  outline: 2px solid var(--accent-strong, #783d43);
   outline-offset: 3px;
 }
 
@@ -410,10 +410,10 @@
 
 .protection-law-complete {
   padding: 14px 16px;
-  border-left: 3px solid var(--accent, #87ceeb);
+  border-left: 3px solid var(--accent, #b36a71);
   border-radius: 6px;
   background: var(--accent-pale);
-  color: var(--accent-strong, #0369a1);
+  color: var(--accent-strong, #783d43);
 }
 
 .protection-law-group {
@@ -441,7 +441,7 @@
 
 .law-presence-found {
   background: var(--accent-pale);
-  color: var(--accent-text, #0284c7);
+  color: var(--accent-text, #85464f);
 }
 
 .law-presence-missing {
@@ -778,10 +778,10 @@
   align-items: center;
   gap: 6px;
   padding: 6px 12px;
-  border: 1px solid #a7f3d0;
+  border: 1px solid #e5b3b8;
   border-radius: 7px;
-  background: #ecfdf5;
-  color: #065f46;
+  background: #fff1f2;
+  color: #783d43;
   font-size: 13px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
@@ -795,19 +795,19 @@
 }
 
 .law-source-link:hover {
-  border-color: #065f46;
-  background: #065f46;
+  border-color: #783d43;
+  background: #783d43;
   color: #ffffff;
 }
 
 .law-source-link:active {
-  border-color: #064e3b;
-  background: #064e3b;
+  border-color: #5e2930;
+  background: #5e2930;
   color: #ffffff;
 }
 
 .law-source-link:focus-visible {
-  outline: 2px solid #047857;
+  outline: 2px solid #85464f;
   outline-offset: 2px;
 }
 

@@ -249,11 +249,11 @@
 }
 
 .form-docs-table thead {
-  background: var(--accent-pale, #f0f9ff);
+  background: var(--accent-pale, #fff1f2);
 }
 
 .form-docs-table th {
-  color: var(--accent-strong, #0369a1);
+  color: var(--accent-strong, #783d43);
   font-size: 11px;
   font-weight: 700;
 }

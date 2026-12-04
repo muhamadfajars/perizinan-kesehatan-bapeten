@@ -99,7 +99,7 @@
 }
 
 .matching-summary-ring .ring-progress {
-  stroke: var(--accent-text, #0284c7);
+  stroke: var(--accent-text, #85464f);
   stroke-linecap: round;
   transition: stroke-dashoffset 0.35s ease;
 }

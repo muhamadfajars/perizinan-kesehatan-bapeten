@@ -42,8 +42,8 @@
 }
 
 .document-card:hover {
-  border-color: #7dd3fc;
-  box-shadow: 0 8px 20px rgba(3, 105, 161, 0.08);
+  border-color: var(--accent-border, #e5b3b8);
+  box-shadow: 0 8px 20px rgba(var(--accent-rgb), 0.08);
   transform: translateY(-2px);
 }
 
@@ -55,8 +55,8 @@
 }
 
 :where(.document-file-icon) {
-  background: #e0f2fe;
-  color: #0369a1;
+  background: #fff1f2;
+  color: #783d43;
 }
 
 .document-file-icon {
@@ -144,10 +144,10 @@
 }
 
 .open-file {
-  border: 1px solid #38bdf8;
+  border: 1px solid #e5b3b8;
   border-radius: 7px;
   padding: 5px 11px;
-  background: #e0f2fe;
+  background: #fff1f2;
   color: #0c4a6e;
   box-shadow: 0 1px 1px rgba(12, 74, 110, 0.06);
   display: inline-flex;
@@ -162,8 +162,8 @@
 }
 
 .open-file:hover {
-  border-color: #0369a1;
-  background: #0369a1;
+  border-color: #783d43;
+  background: #783d43;
   color: #ffffff;
   text-decoration: none;
 }
@@ -181,7 +181,7 @@
   height: 76px;
   background: var(--accent-pale);
   border-radius: 23px;
-  color: var(--accent-text, #0284c7);
+  color: var(--accent-text, #85464f);
   display: grid;
   place-items: center;
   margin-bottom: 15px;

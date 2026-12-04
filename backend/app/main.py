@@ -89,4 +89,7 @@ async def subpath_prefix_middleware(request: Request, call_next):
             if "raw_path" in request.scope:
                 request.scope["raw_path"] = new_path.encode("latin-1")
             break
-    return await call_next(request)
+    response = await call_next(request)
+    if response.headers.get("content-type", "").startswith("text/html"):
+        response.headers["Cache-Control"] = "no-store"
+    return response

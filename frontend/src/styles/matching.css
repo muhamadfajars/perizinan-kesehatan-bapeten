@@ -80,7 +80,7 @@
 
 .filter-buttons button.active {
   background: #fff;
-  color: var(--accent-text, #0284c7);
+  color: var(--accent-text, #85464f);
   font-weight: 700;
   box-shadow: 0 1px 4px rgba(34, 45, 65, 0.08);
 }
@@ -479,13 +479,13 @@
 }
 
 .personnel-doc-tab:focus-visible {
-  outline: 2px solid var(--accent-strong, #065f46);
+  outline: 2px solid var(--accent-strong, #783d43);
   outline-offset: -2px;
 }
 
 .personnel-doc-tab.active {
-  background: var(--accent-pale, #ecfdf5);
-  border-color: #6ee7b7;
+  background: var(--accent-pale, #fff1f2);
+  border-color: #e5b3b8;
 }
 
 .personnel-doc-tab.active::before {
@@ -496,7 +496,7 @@
   left: 0;
   width: 3px;
   border-radius: 0 3px 3px 0;
-  background: var(--accent-strong, #065f46);
+  background: var(--accent-strong, #783d43);
 }
 
 .doc-tab-top {
@@ -519,7 +519,7 @@
 }
 
 .personnel-doc-tab.active .doc-tab-title {
-  color: var(--accent-strong, #0369a1);
+  color: var(--accent-strong, #783d43);
 }
 
 .doc-tab-badges {
@@ -661,7 +661,7 @@
 
 .personnel-shared-notice svg {
   flex-shrink: 0;
-  color: #0284c7;
+  color: #85464f;
 }
 
 .personnel-period-list {

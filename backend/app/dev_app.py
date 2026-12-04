@@ -46,7 +46,7 @@ _DIST_DIR = Path(os.environ.get("BAPETEN_FRONTEND_DIST", str(_DEFAULT_DIST))).ex
 if (_DIST_DIR / "dev.html").is_file():
     @app.get("/", include_in_schema=False)
     def serve_dev_index():
-        return FileResponse(_DIST_DIR / "dev.html")
+        return FileResponse(_DIST_DIR / "dev.html", headers={"Cache-Control": "no-store"})
 
     if (_DIST_DIR / "assets").is_dir():
         app.mount("/assets", StaticFiles(directory=str(_DIST_DIR / "assets")), name="dev-assets")

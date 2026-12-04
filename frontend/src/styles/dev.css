@@ -264,9 +264,9 @@
   max-width: 380px;
   padding: 6px 11px;
   border-radius: 7px;
-  border: 1px solid #a7f3d0;
-  background: #ecfdf5;
-  color: #065f46;
+  border: 1px solid #e5b3b8;
+  background: #fff1f2;
+  color: #783d43;
   font-size: 12.5px;
   font-weight: 600;
   cursor: pointer;
@@ -282,8 +282,8 @@
 }
 
 .dev-form-chip:hover {
-  background: #d1fae5;
-  border-color: #6ee7b7;
+  background: #ffeaee;
+  border-color: #b36a71;
 }
 
 .dev-form-chip:focus-visible {
@@ -324,9 +324,9 @@
 }
 
 .dev-pill:hover {
-  border-color: #6ee7b7;
-  background: #ecfdf5;
-  color: #065f46;
+  border-color: #b36a71;
+  background: #fff1f2;
+  color: #783d43;
 }
 
 .dev-pill:focus-visible {
