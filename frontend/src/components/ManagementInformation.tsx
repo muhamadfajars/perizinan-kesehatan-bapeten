@@ -115,6 +115,38 @@ export function ManagementCard({ row, open }: { row: MatchRow; open: (page: numb
 
   const found = hasPages && !isReview;
   const isApproval = row.detail?.group === 'Pengesahan';
+  const isNoteOnly = row.detail?.type === 'conformity' && row.detail?.group === 'Keterangan';
+
+  if (isNoteOnly) {
+    const notePage = primaryPage ?? row.page ?? 1;
+    return (
+      <div className="law-ledger">
+        <div className="law-group">
+          <ul className="law-list">
+            <li className="law-item">
+              <div className="law-item-body">
+                <div className="law-item-head">
+                  <span className="law-item-code">{row.field}</span>
+                </div>
+                <p className="law-item-subject">{row.observed}</p>
+                {row.document_id && (
+                  <div className="law-item-actions">
+                    <SourceActionButton
+                      documentId={row.document_id}
+                      page={notePage}
+                      found={true}
+                      hasPages={true}
+                      onOpen={(_docId, pageNum) => open(pageNum ?? notePage)}
+                    />
+                  </div>
+                )}
+              </div>
+            </li>
+          </ul>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="law-ledger">

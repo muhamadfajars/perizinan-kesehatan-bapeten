@@ -66,7 +66,9 @@ export type MatchRow = {
       | 'personnel'
       | 'quality'
       | 'calibration'
-      | 'exposure';
+      | 'exposure'
+      | 'conformity'
+      | 'technical';
     source_label?: string;
     source_filename?: string;
     topics?: { label: string; found: boolean }[];

@@ -162,7 +162,7 @@ def _ocr_serial_key(value: str) -> str:
     return re.sub(r"[^a-z0-9]", "", _space(value).casefold()).translate(trans)
 
 
-def evaluate_exposure_field(field_key: str, expected: str, observed: str):
+def evaluate_exposure_field(field_key: str, expected: str, observed: str, *, brand: str = ""):
     """Compare expected vs observed equipment field conservatively without hardcoding."""
     if _absent(expected) or _absent(observed):
         return ("REVIEW", None, "")
@@ -195,6 +195,9 @@ def evaluate_exposure_field(field_key: str, expected: str, observed: str):
     if field_key.startswith("tipe"):
         if exp_norm == obs_norm:
             return ("MATCH", 100.0, "")
+        brand_norm = norm(brand) if brand else ""
+        if len(brand_norm) >= 2 and obs_norm == brand_norm + exp_norm:
+            return ("MATCH", 100.0, "Tipe alat mencantumkan nama merek di depan kode tipe.")
         # Trim trailing electrical ratings such as '30kW' when base model is exact.
         from .analysis.equipment import _trim_model_spec
 

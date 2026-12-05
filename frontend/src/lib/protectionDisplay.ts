@@ -133,7 +133,10 @@ export function isMaintenanceInformation(row: MatchRow): boolean {
 }
 
 export function isExposureInformation(row: MatchRow): boolean {
-  return row.detail?.type === 'exposure' && row.detail.group === 'Pengesahan';
+  return (
+    (row.detail?.type === 'exposure' && row.detail.group === 'Pengesahan') ||
+    (row.detail?.type === 'conformity' && row.detail.group === 'Keterangan')
+  );
 }
 
 export type ProtectionTabKey = 'dasar-hukum' | 'zonasi' | 'pembatas-dosis' | 'pengesahan';

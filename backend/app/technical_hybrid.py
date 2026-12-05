@@ -866,7 +866,14 @@ def evaluate(doc: dict, app: dict, ref: dict) -> list[dict]:
             observed_val = _space((rec or {}).get(ekey))
             if _absent(expected_val) and _absent(observed_val):
                 continue
-            status, score, note = evaluate_exposure_field(ekey, expected_val, observed_val)
+            brand_ctx = (
+                _space(eq.get("merk_unit"))
+                if ekey == "tipe_unit"
+                else _space(eq.get("merk_tabung"))
+                if ekey == "tipe_tabung"
+                else ""
+            )
+            status, score, note = evaluate_exposure_field(ekey, expected_val, observed_val, brand=brand_ctx)
             info = meta.get(ekey) or {}
             page_no = info.get("page") or fallback_page
             page_source = source_by_page.get(page_no)

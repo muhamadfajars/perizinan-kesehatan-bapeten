@@ -22,7 +22,9 @@ from .exposure_hybrid import (
     evaluate_exposure_field,
     read_exposure_pages,
 )
+from .ocr_fallback import run_rapidocr_png
 from .protection import llm
+from .protection.extraction import norm
 from .protection.service import make_row
 from .quality_hybrid import _clean_val
 
@@ -320,6 +322,56 @@ def _select_matching_equipment(extracted: dict, equipments: list[dict]) -> tuple
     return best_idx + 1, equipments[best_idx]
 
 
+def _rapidocr_rescue_conformity_pages(path: str, pages: list[dict]) -> list[dict]:
+    """Re-read scanned Uji Kesesuaian pages 1-2 using local CPU RapidOCR."""
+    if not path.lower().endswith(".pdf"):
+        return []
+    scan_pages = [p for p in pages[:2] if p.get("source") in ("ocr", "hybrid")]
+    if not scan_pages:
+        return []
+
+    import fitz
+
+    rescued: list[dict] = []
+    try:
+        with fitz.open(path) as doc:
+            for p in scan_pages:
+                pno = int(p["page"])
+                if pno < 1 or pno > len(doc):
+                    continue
+                png = doc[pno - 1].get_pixmap(dpi=200, alpha=False).tobytes("png")
+                txt = (run_rapidocr_png(png) or "").strip()
+                if txt:
+                    rescued.append({"page": pno, "text": txt, "source": "rapidocr"})
+    except Exception:
+        return []
+    return rescued
+
+
+def _needs_conformity_rescue(
+    extracted: dict,
+    expected_inst: str,
+    expected_addr: str,
+    target_eq: dict | None,
+) -> bool:
+    if expected_inst and _absent(extracted.get("institution")):
+        return True
+    if expected_addr and _absent(extracted.get("project_address")):
+        return True
+    if target_eq:
+        for ek in EQUIPMENT_FIELDS:
+            ev = _space(target_eq.get(ek))
+            if _absent(ev):
+                continue
+            ov = _space(extracted.get(ek))
+            if _absent(ov):
+                return True
+            st, _, _ = evaluate_exposure_field(ek, ev, ov)
+            if st != "MATCH":
+                return True
+    return False
+
+
 def evaluate(doc: dict, app: dict, ref: dict) -> list[dict]:
     """Evaluate Uji Kesesuaian (`kesesuaian`) on applicant identity + 6 equipment fields."""
     path = str(storage.file_path(doc))
@@ -351,6 +403,36 @@ def evaluate(doc: dict, app: dict, ref: dict) -> list[dict]:
     expected_addr = _space(general.get("alamat_proyek") or app.get("address"))
     equipments = list(app.get("equipment") or [])
     eq_idx, target_eq = _select_matching_equipment(extracted, equipments)
+
+    # Layer 2: local CPU RapidOCR fallback for scanned Uji Kesesuaian pages 1-2.
+    if _needs_conformity_rescue(extracted, expected_inst, expected_addr, target_eq):
+        rapid_pages = _rapidocr_rescue_conformity_pages(path, pages)
+        if rapid_pages:
+            rapid_ext = _extract_conformity_deterministic(rapid_pages)
+            for k in ("institution", "project_address"):
+                if _absent(extracted.get(k)) and not _absent(rapid_ext.get(k)):
+                    extracted[k] = rapid_ext[k]
+                    if k in (rapid_ext.get("meta") or {}):
+                        extracted["meta"][k] = rapid_ext["meta"][k]
+            for ek in EQUIPMENT_FIELDS:
+                rv = _space(rapid_ext.get(ek))
+                if _absent(rv):
+                    continue
+                dv = _space(extracted.get(ek))
+                ev = _space((target_eq or {}).get(ek))
+                if _absent(dv):
+                    extracted[ek] = rv
+                    if ek in (rapid_ext.get("meta") or {}):
+                        extracted["meta"][ek] = rapid_ext["meta"][ek]
+                elif not _absent(ev):
+                    st_d, _, _ = evaluate_exposure_field(ek, ev, dv)
+                    st_r, _, _ = evaluate_exposure_field(ek, ev, rv)
+                    if st_d != "MATCH" and st_r == "MATCH":
+                        extracted[ek] = rv
+                        if ek in (rapid_ext.get("meta") or {}):
+                            extracted["meta"][ek] = rapid_ext["meta"][ek]
+            if equipments and len(equipments) > 1:
+                eq_idx, target_eq = _select_matching_equipment(extracted, equipments)
 
     needed: set[str] = set()
     if expected_inst and _absent(extracted.get("institution")):
@@ -390,14 +472,36 @@ def evaluate(doc: dict, app: dict, ref: dict) -> list[dict]:
         rows.append(r)
 
     # 2. 6 standard equipment fields
+    source_by_page = {p["page"]: p.get("source") for p in pages}
     if target_eq and eq_idx is not None:
         for ek in EQUIPMENT_FIELDS:
             exp_val = _space(target_eq.get(ek))
             obs_val = _space(extracted.get(ek))
             if _absent(exp_val) and _absent(obs_val):
                 continue
-            status, score, note = evaluate_exposure_field(ek, exp_val, obs_val)
+            brand_ctx = (
+                _space(target_eq.get("merk_unit"))
+                if ek == "tipe_unit"
+                else _space(target_eq.get("merk_tabung"))
+                if ek == "tipe_tabung"
+                else ""
+            )
+            status, score, note = evaluate_exposure_field(ek, exp_val, obs_val, brand=brand_ctx)
             info = meta.get(ek) or {}
+            page_no = info.get("page") or 1
+            page_source = source_by_page.get(page_no)
+            if ek.startswith("merk") and status == "MISMATCH" and score is not None and score >= 88.0:
+                status = "REVIEW"
+                note = "Kemungkinan perbedaan karakter OCR pada merek; periksa visual."
+            elif (
+                ek.startswith("nomor_seri")
+                and status == "MISMATCH"
+                and page_source in ("ocr", "hybrid")
+            ):
+                en, on = norm(exp_val), norm(obs_val)
+                if len(en) >= 5 and len(en) == len(on) and sum(a != b for a, b in zip(en, on)) == 1:
+                    status = "REVIEW"
+                    note = "Kemungkinan perbedaan 1 karakter OCR pada nomor seri (halaman hasil scan); periksa visual."
             if not note:
                 if status == "MATCH":
                     note = "Sesuai dengan data pada dokumen Uji Kesesuaian."
@@ -436,12 +540,12 @@ def evaluate(doc: dict, app: dict, ref: dict) -> list[dict]:
             _row(
                 "Status Dokumen Uji Kesesuaian",
                 "—",
-                "LHU / Form Permohonan Hasil Uji Kesesuaian (belum Sertifikat)",
+                "LHU / Permohonan Hasil Uji (belum Sertifikat Uji Kesesuaian terbit).",
                 "INFO",
                 page=1,
-                note="Dokumen yang diunggah merupakan LHU / Form Permohonan Hasil Uji Kesesuaian, bukan Sertifikat Uji Kesesuaian terbit.",
+                note="",
                 document_id=doc["id"],
-                detail={"type": "conformity", "group": "Keterangan"},
+                detail={"type": "conformity", "group": "Keterangan", "pages": [1]},
             )
         )
 

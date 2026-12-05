@@ -29,6 +29,20 @@ def date_key(value):
         return None
 
 
+def _expand_institution_abbr(value: str) -> str:
+    t = re.sub(r"^(?:PT|CV)\.?\s+", "", str(value or ""), flags=re.I)
+    for pat, full in (
+        (r"\brsud\.?\b", "rumah sakit umum daerah"),
+        (r"\brsia\.?\b", "rumah sakit ibu dan anak"),
+        (r"\brsj\.?\b", "rumah sakit jiwa"),
+        (r"\brsu\.?\b", "rumah sakit umum"),
+        (r"\brs\.?\b|\brumkit\.?\b", "rumah sakit"),
+        (r"\btk\.?\b", "tingkat"),
+    ):
+        t = re.sub(pat, full, t, flags=re.I)
+    return t
+
+
 def compare(expected, observed, kind="text"):
     if not expected:
         return "INFO", None, "Tidak ada acuan pada formulir; hanya ditampilkan."
@@ -40,17 +54,7 @@ def compare(expected, observed, kind="text"):
         if not a or not b:
             return "REVIEW", None, "Tanggal belum dapat dinormalisasi."
     elif kind == "institution":
-        a, b = [
-            norm(
-                re.sub(
-                    r"\brs\.?\b",
-                    "rumahsakit",
-                    re.sub(r"^(?:PT|CV)\.?\s+", "", value, flags=re.I),
-                    flags=re.I,
-                )
-            )
-            for value in (expected, observed)
-        ]
+        a, b = [norm(_expand_institution_abbr(value)) for value in (expected, observed)]
     elif kind == "role":
         if any(
             re.search(
@@ -210,7 +214,7 @@ def compare_institution(expected, observed, score):
     """Distinguish minor institution/acronym/typo variants (REVIEW) from different entities (MISMATCH)."""
 
     def _inst_words(value):
-        t = re.sub(r"\brs\.?\b|\brumkit\b", "rumah sakit", str(value or "").lower())
+        t = _expand_institution_abbr(value).lower()
         return [w for w in re.findall(r"[a-z0-9]+", t) if w]
 
     raw_a = _inst_words(expected)
@@ -219,6 +223,15 @@ def compare_institution(expected, observed, score):
     core_list_b = [w for w in raw_b if w not in _INSTITUTION_GENERIC_TOKENS]
     words_a = set(core_list_a)
     words_b = set(core_list_b)
+
+    # If every expanded token (and core token) of the form's institution appears in the document's name
+    # (e.g. 'RS Tk. IV Pekanbaru' -> 'Rumah Sakit Tentara Tingkat IV Pekanbaru'), treat as MATCH.
+    if words_a and set(raw_a) <= set(raw_b) and words_a <= words_b:
+        return (
+            "MATCH",
+            max(score, 90.0),
+            "Nama instansi sesuai; dokumen mencantumkan penulisan atau singkatan yang lebih lengkap.",
+        )
 
     fuzzy_shared = any(
         SequenceMatcher(None, wa, wb).ratio() >= 0.80
@@ -384,12 +397,21 @@ def compare_address(expected, observed):
             a, b, b_raw = a_np, b_np, b_raw_np
     street_exact = bool(a and b and a_kind == b_kind and (a == b or _same_street_with_initials(a_raw, b_raw)))
 
+    def _non_rtrw_numbers(value: str) -> set[str]:
+        cleaned = re.sub(
+            r"(?i)\brt\b[\s.:/-]*\d+(?:\s*/\s*(?:rw[\s.:/-]*)?\d+)?|\brw\b[\s.:/-]*\d+",
+            " ",
+            str(value or ""),
+        )
+        toks = address_tokens(cleaned)
+        return {s for s in toks if s[0].isdigit() and not _is_postal_token(s)}
+
     numbers_a = {s for s in left if s[0].isdigit()}
     numbers_b = {s for s in right if s[0].isdigit()}
     postal_a = {s for s in numbers_a if _is_postal_token(s)}
     postal_b = {s for s in numbers_b if _is_postal_token(s)}
-    addr_nums_a = numbers_a - postal_a
-    addr_nums_b = numbers_b - postal_b
+    addr_nums_a = _non_rtrw_numbers(expected)
+    addr_nums_b = _non_rtrw_numbers(observed)
     postal_conflict = bool(postal_a and postal_b and postal_a != postal_b)
     addr_num_conflict = bool(addr_nums_a and addr_nums_b and addr_nums_a != addr_nums_b)
     conflict = postal_conflict or addr_num_conflict
