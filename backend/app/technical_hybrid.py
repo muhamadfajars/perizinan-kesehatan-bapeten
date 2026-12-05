@@ -13,6 +13,7 @@ import re
 from . import storage
 from .analysis.constants import FIELDS as DISPLAY_FIELDS
 from .analysis.rows import _row
+from .ocr_fallback import run_rapidocr_png
 from .exposure_hybrid import (
     EQUIPMENT_FIELDS,
     _absent,
@@ -700,6 +701,89 @@ def _merge_llm_into_paired(
     return merged
 
 
+def _rapidocr_rescue_bab2_pages(path: str, bab2_pages: list[dict]) -> list[dict]:
+    """Layer 2: re-read scanned Bab II pages using local CPU RapidOCR (ONNX PaddleOCR)."""
+    if not path.lower().endswith(".pdf"):
+        return []
+    scan_pages = [p for p in bab2_pages if p.get("source") in ("ocr", "hybrid")]
+    if not scan_pages:
+        return []
+
+    import fitz
+
+    rescued: list[dict] = []
+    try:
+        with fitz.open(path) as doc:
+            for p in scan_pages[:2]:
+                pno = int(p["page"])
+                if pno < 1 or pno > len(doc):
+                    continue
+                png = doc[pno - 1].get_pixmap(dpi=200, alpha=False).tobytes("png")
+                txt = (run_rapidocr_png(png) or "").strip()
+                if txt:
+                    rescued.append(
+                        {
+                            "page": pno,
+                            "text": txt,
+                            "table_lines": [],
+                            "source": "rapidocr",
+                        }
+                    )
+    except Exception:
+        return []
+    return rescued
+
+
+def _vision_rescue_bab2_pages(path: str, bab2_pages: list[dict]) -> list[dict]:
+    """Re-transcribe scanned Bab II pages with Vision LLM (or higher-DPI OCR) when needed."""
+    if not path.lower().endswith(".pdf"):
+        return []
+    scan_pages = [p for p in bab2_pages if p.get("source") in ("ocr", "hybrid")]
+    if not scan_pages:
+        return []
+
+    import fitz
+
+    prompt = (
+        "Transkripsikan secara PERSIS bagian Data Pesawat Sinar-X / spesifikasi unit dan tabung "
+        "pada gambar ini dalam format 'Label : Nilai' per baris. "
+        "Perhatikan dengan teliti huruf dan angka pada merek, tipe/model, dan nomor seri (mis. J vs 5, O vs 0, I vs 1). "
+        "Jangan mengarang atau mengubah karakter yang tidak terlihat."
+    )
+    rescued: list[dict] = []
+    try:
+        with fitz.open(path) as doc:
+            for p in scan_pages[:2]:
+                pno = int(p["page"])
+                if pno < 1 or pno > len(doc):
+                    continue
+                page = doc[pno - 1]
+                txt = ""
+                try:
+                    png = page.get_pixmap(dpi=220, alpha=False).tobytes("png")
+                    txt = (llm.transcribe_image_text(png, prompt=prompt, timeout=25, max_tokens=900) or "").strip()
+                except Exception:
+                    txt = ""
+                if len(re.sub(r"\s+", "", txt)) < 20:
+                    try:
+                        png_hi = page.get_pixmap(dpi=280, alpha=False).tobytes("png")
+                        txt = (_run_tesseract_png(png_hi) or "").strip()
+                    except Exception:
+                        txt = ""
+                if txt:
+                    rescued.append(
+                        {
+                            "page": pno,
+                            "text": txt,
+                            "table_lines": [],
+                            "source": "vision",
+                        }
+                    )
+    except Exception:
+        return []
+    return rescued
+
+
 def evaluate(doc: dict, app: dict, ref: dict) -> list[dict]:
     """Evaluate Dokumen Teknis (`teknis`) on the 6 standard X-ray equipment fields."""
     path = str(storage.file_path(doc))
@@ -737,6 +821,35 @@ def evaluate(doc: dict, app: dict, ref: dict) -> list[dict]:
     det_records = _extract_technical_units_deterministic(bab2_pages)
     paired = _pair_records_to_forms(det_records, equipments)
 
+    # Layer 2: local CPU RapidOCR fallback for scanned Bab II pages.
+    if _needs_llm_fallback(paired, equipments):
+        rapid_pages = _rapidocr_rescue_bab2_pages(path, bab2_pages)
+        if rapid_pages:
+            rapid_records = _extract_technical_units_deterministic(rapid_pages)
+            paired = _merge_llm_into_paired(paired, rapid_records, equipments)
+            rapid_by_page = {rp["page"]: rp for rp in rapid_pages}
+            bab2_pages = [
+                {**p, "text": (p.get("text") or "") + "\n" + rapid_by_page[p["page"]]["text"]}
+                if p["page"] in rapid_by_page
+                else p
+                for p in bab2_pages
+            ]
+
+    # Layer 3: Vision LLM / higher-DPI fallback if scanned fields are still incomplete.
+    if _needs_llm_fallback(paired, equipments):
+        rescued_pages = _vision_rescue_bab2_pages(path, bab2_pages)
+        if rescued_pages:
+            vision_records = _extract_technical_units_deterministic(rescued_pages)
+            paired = _merge_llm_into_paired(paired, vision_records, equipments)
+            # Update bab2_pages with rescued text so text LLM fallback sees cleaner text if still needed.
+            rescued_by_page = {rp["page"]: rp for rp in rescued_pages}
+            bab2_pages = [
+                {**p, "text": (p.get("text") or "") + "\n" + rescued_by_page[p["page"]]["text"]}
+                if p["page"] in rescued_by_page
+                else p
+                for p in bab2_pages
+            ]
+
     if _needs_llm_fallback(paired, equipments):
         llm_records, llm_warn = _extract_technical_llm(bab2_pages, equipments)
         if llm_warn:
@@ -744,6 +857,7 @@ def evaluate(doc: dict, app: dict, ref: dict) -> list[dict]:
         paired = _merge_llm_into_paired(paired, llm_records, equipments)
 
     rows: list[dict] = []
+    source_by_page = {p["page"]: p.get("source") for p in bab2_pages}
     for idx, (eq, rec) in enumerate(zip(equipments, paired), 1):
         meta = (rec or {}).get("meta") or {}
         fallback_page = (rec or {}).get("page") or (bab2_pages[0]["page"] if bab2_pages else None)
@@ -753,10 +867,21 @@ def evaluate(doc: dict, app: dict, ref: dict) -> list[dict]:
             if _absent(expected_val) and _absent(observed_val):
                 continue
             status, score, note = evaluate_exposure_field(ekey, expected_val, observed_val)
+            info = meta.get(ekey) or {}
+            page_no = info.get("page") or fallback_page
+            page_source = source_by_page.get(page_no)
             if ekey.startswith("merk") and status == "MISMATCH" and score is not None and score >= 88.0:
                 status = "REVIEW"
                 note = "Kemungkinan perbedaan karakter OCR pada merek; periksa visual."
-            info = meta.get(ekey) or {}
+            elif (
+                ekey.startswith("nomor_seri")
+                and status == "MISMATCH"
+                and page_source in ("ocr", "hybrid")
+            ):
+                en, on = norm(expected_val), norm(observed_val)
+                if len(en) >= 5 and len(en) == len(on) and sum(a != b for a, b in zip(en, on)) == 1:
+                    status = "REVIEW"
+                    note = "Kemungkinan perbedaan 1 karakter OCR pada nomor seri (halaman hasil scan); periksa visual."
             if not note:
                 if status == "MATCH":
                     note = "Sesuai dengan data Pesawat Sinar-X pada Dokumen Teknis."
