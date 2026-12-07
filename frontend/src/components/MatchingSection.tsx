@@ -142,61 +142,61 @@ export function MatchingSection({
             </tr>
           </thead>
           <tbody>
-            {comparisonRows.map((row, i) => (
-              <Fragment key={row.id}>
-                {row.detail?.type === 'personnel' &&
-                  (i === 0 || row.document_id !== comparisonRows[i - 1]?.document_id) && (
+            {comparisonRows.map((row, i) => {
+              const personLabel =
+                isPerson(row) && personLabels.get(row.id) !== personLabels.get(comparisonRows[i - 1]?.id)
+                  ? personLabels.get(row.id)
+                  : undefined;
+              const groupStartClass = personLabel && i > 0 ? ' matching-row-group-start' : '';
+              return (
+                <Fragment key={row.id}>
+                  {row.detail?.type === 'personnel' &&
+                    (i === 0 || row.document_id !== comparisonRows[i - 1]?.document_id) && (
+                      <tr className="matching-group-row">
+                        <th colSpan={5} scope="rowgroup">
+                          <span className="matching-group-pill">{row.detail.source_label}</span>
+                        </th>
+                      </tr>
+                    )}
+                  {!isPerson(row) && i > 0 && isPerson(comparisonRows[i - 1]) && (
                     <tr className="matching-group-row">
                       <th colSpan={5} scope="rowgroup">
-                        <span className="matching-group-pill">{row.detail.source_label}</span>
+                        <span className="matching-group-pill">{row.detail?.group ?? 'Data acuan'}</span>
                       </th>
                     </tr>
                   )}
-                {isPerson(row) &&
-                  personLabels.get(row.id) !== personLabels.get(comparisonRows[i - 1]?.id) && (
-                    <tr className="matching-group-row">
-                      <th colSpan={5} scope="rowgroup">
-                        <span className="matching-group-pill">{personLabels.get(row.id)}</span>
-                      </th>
-                    </tr>
-                  )}
-                {!isPerson(row) && i > 0 && isPerson(comparisonRows[i - 1]) && (
-                  <tr className="matching-group-row">
-                    <th colSpan={5} scope="rowgroup">
-                      <span className="matching-group-pill">{row.detail?.group ?? 'Data acuan'}</span>
-                    </th>
+                  <tr
+                    className={`matching-row-${row.status.toLowerCase()}${groupStartClass}`}
+                    onClick={() => onRowClick(row, section)}
+                  >
+                    <td className="field-column">
+                      {personLabel && <span className="field-person-label">{personLabel}</span>}
+                      <button
+                        type="button"
+                        className="field-detail-button"
+                        aria-label={`Lihat detail ${row.field}`}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          onRowClick(row, section);
+                        }}
+                      >
+                        {isPerson(row)
+                          ? (row.detail?.field_label ?? row.field.split(': ').pop())
+                          : protectionFieldLabel(row)}
+                      </button>
+                    </td>
+                    <td>{row.expected}</td>
+                    <td className={row.observed === '—' ? 'empty-observed' : ''}>{row.observed}</td>
+                    <td className="score-column">{row.score === null ? '—' : `${row.score.toFixed(1)}%`}</td>
+                    <td>
+                      <span className={`matching-status status-text-${row.status.toLowerCase()}`}>
+                        {row.status}
+                      </span>
+                    </td>
                   </tr>
-                )}
-                <tr
-                  className={`matching-row-${row.status.toLowerCase()}`}
-                  onClick={() => onRowClick(row, section)}
-                >
-                  <td className="field-column">
-                    <button
-                      type="button"
-                      className="field-detail-button"
-                      aria-label={`Lihat detail ${row.field}`}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        onRowClick(row, section);
-                      }}
-                    >
-                      {isPerson(row)
-                        ? (row.detail?.field_label ?? row.field.split(': ').pop())
-                        : protectionFieldLabel(row)}
-                    </button>
-                  </td>
-                  <td>{row.expected}</td>
-                  <td className={row.observed === '—' ? 'empty-observed' : ''}>{row.observed}</td>
-                  <td className="score-column">{row.score === null ? '—' : `${row.score.toFixed(1)}%`}</td>
-                  <td>
-                    <span className={`matching-status status-text-${row.status.toLowerCase()}`}>
-                      {row.status}
-                    </span>
-                  </td>
-                </tr>
-              </Fragment>
-            ))}
+                </Fragment>
+              );
+            })}
             {!comparisonRows.length && (
               <tr>
                 <td colSpan={5} className="empty-table">

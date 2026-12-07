@@ -527,3 +527,44 @@ class PersonnelPolicyTests(unittest.TestCase):
         self.assertEqual(rescued[0]["pages"][0]["lines"], ["Clean RapidOCR Line", "Second Line"])
         self.assertEqual(nested[0]["pages"][0]["method"], "OCR")
         self.assertEqual(nested[0]["pages"][0]["text"], "garbled")
+
+    def test_prefer_rapidocr_first_scopes_to_scanned_dose_and_multipage_assignment(self):
+        from app.analysis.personnel import _prefer_rapidocr_first
+
+        ocr_page = {"page": 1, "method": "OCR", "native_text": "", "ocr": [{"text": "scan"}]}
+        native_page = {
+            "page": 1,
+            "method": "NATIVE",
+            "native_text": "Dokumen digital dengan teks native yang cukup panjang untuk langsung diproses tanpa OCR tambahan.",
+            "ocr": [],
+        }
+
+        self.assertTrue(_prefer_rapidocr_first([ocr_page], "DOSE"))
+        self.assertTrue(_prefer_rapidocr_first([ocr_page, {**ocr_page, "page": 2}], "ASSIGNMENT"))
+        self.assertFalse(_prefer_rapidocr_first([native_page, {**native_page, "page": 2}], "DOSE"))
+        self.assertFalse(_prefer_rapidocr_first([native_page, {**native_page, "page": 2}], "ASSIGNMENT"))
+        self.assertFalse(_prefer_rapidocr_first([ocr_page], "ASSIGNMENT"))
+        self.assertFalse(_prefer_rapidocr_first([ocr_page], "SIB"))
+        self.assertFalse(_prefer_rapidocr_first([ocr_page, {**ocr_page, "page": 2}], "SIP"))
+        self.assertFalse(_prefer_rapidocr_first([ocr_page, {**ocr_page, "page": 2}], "COMPETENCE"))
+
+    def test_indonesian_salutation_prefixes_strip_cleanly_for_match(self):
+        from app.protection.matching import compare
+
+        for raw in ("SDR/I SITI AZIZAH", "Sdr. Siti Azizah", "Bpk. Siti Azizah", "Ibu Siti Azizah"):
+            with self.subTest(raw=raw):
+                status, score, _ = compare("Siti Azizah", raw, "person_name")
+                self.assertEqual(status, "MATCH")
+                self.assertEqual(score, 98)
+
+    def test_explicit_expiry_date_range_uses_end_date_status(self):
+        for statement, status in (
+            ("Masa berlaku: 1 Agustus 2026 s/d 27 November 2028", "INFO"),
+            ("Masa berlaku: 1 Agustus 2020 s/d 27 November 2024", "REVIEW"),
+            ("Berlaku sampai 19 Juli 2027\nBerlaku sampai 19 Juli 2028", "REVIEW"),
+        ):
+            with self.subTest(statement=statement):
+                rows = self.evaluate("Budi Santoso\n" + statement)
+                validity = next(r for r in rows if r["field"] == "Masa Berlaku")
+                self.assertEqual(validity["status"], status)
+                self.assertIsNone(validity["score"])

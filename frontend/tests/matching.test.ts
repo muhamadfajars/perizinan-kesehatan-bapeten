@@ -209,10 +209,20 @@ test('isPersonnelInformation separates comparison fields from supporting informa
     score: null,
     status: 'INFO',
   };
+  const roleReviewRequiredRow: MatchRow = {
+    id: '9',
+    field: 'Profesi / Keahlian',
+    expected: '—',
+    observed: 'Petugas Proteksi Radiasi',
+    score: null,
+    status: 'INFO',
+    detail: { type: 'personnel', review_required: true },
+  };
 
   assert.equal(isPersonnelInformation(nameRow), false);
   assert.equal(isPersonnelInformation(roleRow), false);
   assert.equal(isPersonnelInformation(unlinkedRoleReviewRow), false);
+  assert.equal(isPersonnelInformation(roleReviewRequiredRow), false);
   assert.equal(isPersonnelInformation(roleInfoRow), true);
   assert.equal(isPersonnelInformation(expiryRow), true);
   assert.equal(isPersonnelInformation(approvalRow), true);

@@ -1096,3 +1096,108 @@ class PersonnelSemanticTests(unittest.TestCase):
         self.assertEqual(calls, [[3], [1, 2, 3]])
         by_field = {r["field"]: r for r in result}
         self.assertEqual(by_field["Nama"]["observed"], "Andi Pratama")
+
+    def test_ocr_homoglyph_name_links_unique_form_person_as_review_and_matches_role(self):
+        from app.personnel_semantic import _unique_candidate_person
+
+        page_text = "\n".join(
+            [
+                "SURAT IZIN PRAKTIK (SIP) DOKTER",
+                "memberikan Izin Praktik kepada:",
+                "dr. H. HARKANL Sp. Rad., M. Kes.",
+                "Untuk Praktik DOKTER SPESIALIS RADIOLOGI",
+                "SIP berlaku sampai dengan 3 November 2028",
+            ]
+        )
+        parsed = {
+            "document_type": "SIP",
+            "pages": [{"page": 1, "native_text": "", "ocr": [{"text": page_text}]}],
+        }
+        app = {
+            "personnel": [
+                {"nama": "dr. Harkani, Sp.Rad", "keahlian": "Dokter Spesialis Radiologi"},
+            ]
+        }
+        doc = {
+            "id": "sip_homoglyph",
+            "filename": "sip_harkani.pdf",
+            "subtype": "SIP / SIPR / SIKR",
+        }
+        llm_records = [
+            {
+                "page": 1,
+                "person": "dr. H. HARKANL Sp. Rad., M. Kes.",
+                "role": "DOKTER SPESIALIS RADIOLOGI",
+                "expiry": "3 November 2028",
+                "start_line": 2,
+                "end_line": 5,
+            }
+        ]
+        with patch("app.personnel_semantic.llm.request_records", return_value=llm_records):
+            base_rows = conditional_rows(parsed, [], app, doc)
+            result = enrich(parsed, base_rows, app, doc)
+
+        by_field = {r["field"]: r for r in result}
+        self.assertEqual(by_field["Nama"]["expected"], "dr. Harkani, Sp.Rad")
+        self.assertEqual(by_field["Nama"]["status"], "REVIEW")
+        self.assertEqual(by_field["Nama"]["score"], 85.7)
+        self.assertEqual(by_field["Nama"]["detail"].get("person_name"), "dr. Harkani, Sp.Rad")
+        self.assertIn("OCR", by_field["Nama"]["note"])
+        self.assertEqual(by_field["Profesi / Keahlian"]["expected"], "Dokter Spesialis Radiologi")
+        self.assertEqual(by_field["Profesi / Keahlian"]["status"], "MATCH")
+        self.assertEqual(by_field["Profesi / Keahlian"]["score"], 100)
+
+        # Ambiguous or too-short (< 5 char) homoglyph must not auto-link
+        self.assertEqual(
+            _unique_candidate_person("dr. H. HARKANL", [{"nama": "Harkani"}, {"nama": "Harkan1"}]),
+            (None, False),
+        )
+        self.assertEqual(
+            _unique_candidate_person("Lia", [{"nama": "Iia"}]),
+            (None, False),
+        )
+
+    def test_semantic_expiry_explicit_date_range_resolves_end_date_as_info(self):
+        page_text = "\n".join(
+            [
+                "SURAT PENUNJUKAN",
+                "Dengan ini menugaskan kepada:",
+                "Sdr/i Siti Azizah",
+                "Sebagai Petugas Proteksi Radiasi",
+                "Berlaku tanggal 1 Agustus 2026 s/d 27 November 2028",
+            ]
+        )
+        parsed = {
+            "document_type": "ASSIGNMENT",
+            "pages": [{"page": 1, "native_text": "", "ocr": [{"text": page_text}]}],
+        }
+        app = {
+            "personnel": [
+                {"nama": "Siti Azizah", "keahlian": "Petugas Proteksi Radiasi (PPR)"},
+            ]
+        }
+        doc = {
+            "id": "sk_range",
+            "filename": "sk_range.pdf",
+            "subtype": "Surat Penugasan / Keterangan Kerja",
+        }
+        llm_records = [
+            {
+                "page": 1,
+                "person": "Sdr/i Siti Azizah",
+                "role": "Petugas Proteksi Radiasi",
+                "expiry": "1 Agustus 2026 s/d 27 November 2028",
+                "start_line": 2,
+                "end_line": 5,
+            }
+        ]
+        with patch("app.personnel_semantic.llm.request_records", return_value=llm_records):
+            base_rows = conditional_rows(parsed, [], app, doc)
+            result = enrich(parsed, base_rows, app, doc, today=date(2026, 12, 7))
+
+        by_field = {r["field"]: r for r in result}
+        self.assertEqual(by_field["Nama"]["status"], "MATCH")
+        self.assertEqual(by_field["Nama"]["score"], 98)
+        self.assertEqual(by_field["Masa Berlaku"]["status"], "INFO")
+        self.assertEqual(by_field["Masa Berlaku"]["observed"], "01/08/2026 s/d 27/11/2028")
+        self.assertIn("27/11/2028", by_field["Masa Berlaku"]["note"])

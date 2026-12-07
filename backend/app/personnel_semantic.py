@@ -4,7 +4,12 @@ import re
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from .personnel_policy import is_same_person_dual_role, person_role, select_person_for_role
+from .personnel_policy import (
+    is_same_person_dual_role,
+    person_role,
+    resolve_expiry_range_end,
+    select_person_for_role,
+)
 from .protection import llm
 from .protection.evidence import compact
 from .protection.identity import is_initial_name_match, person_key, person_similarity
@@ -553,6 +558,31 @@ def assigned_holder(pages):
     return found
 
 
+_OCR_HOMOGLYPH_TRANS = str.maketrans({"l": "i", "1": "i", "0": "o"})
+
+
+def _ocr_homoglyph_key(value):
+    return person_key(value).translate(_OCR_HOMOGLYPH_TRANS)
+
+
+def _apply_holder_review_status(row, values, link_mode):
+    if link_mode == "ocr_homoglyph":
+        row.update(
+            status="REVIEW",
+            note="Nama pada dokumen memiliki perbedaan karakter ambiguitas OCR (mis. I/L/1 atau 0/O); periksa kesesuaiannya dengan data formulir.",
+        )
+    elif link_mode:
+        row.update(
+            status="REVIEW",
+            note="Nama pada dokumen menggunakan singkatan inisial; periksa kesesuaiannya dengan data formulir.",
+        )
+    elif len({person_key(v) for v in values}) == 1:
+        row.update(
+            status="MATCH",
+            note="Nama pemilik sesuai setelah normalisasi gelar dan tanda baca; bukti sumber terverifikasi.",
+        )
+
+
 def _unique_candidate_person(owner_name, personnel):
     candidates = [p for p in (personnel or []) if p.get("nama") or p.get("name")]
     ranked = sorted(
@@ -577,6 +607,15 @@ def _unique_candidate_person(owner_name, personnel):
     ]
     if len(initial_hits) == 1 or is_same_person_dual_role(initial_hits):
         return initial_hits[0], True
+    owner_hkey = _ocr_homoglyph_key(owner_name)
+    if len(owner_hkey) >= 5:
+        homoglyph_hits = [
+            p
+            for p in candidates
+            if _ocr_homoglyph_key(p.get("nama") or p.get("name")) == owner_hkey
+        ]
+        if len(homoglyph_hits) == 1 or is_same_person_dual_role(homoglyph_hits):
+            return homoglyph_hits[0], "ocr_homoglyph"
     return None, False
 
 
@@ -602,6 +641,8 @@ def _multi_worker_dose_rows(parsed, rows, application, doc, records, holders):
         bucket["evidence"].extend(evidence)
         if not via_initial:
             bucket["via_initial"] = False
+        elif via_initial == "ocr_homoglyph" and bucket["via_initial"] is True:
+            bucket["via_initial"] = "ocr_homoglyph"
     if not grouped:
         return None
     name_rows = []
@@ -628,16 +669,7 @@ def _multi_worker_dose_rows(parsed, rows, application, doc, records, holders):
             person_id=pid,
             person_name=expected_name,
         )
-        if entry["via_initial"]:
-            row.update(
-                status="REVIEW",
-                note="Nama pada dokumen menggunakan singkatan inisial; periksa kesesuaiannya dengan data formulir.",
-            )
-        elif len({person_key(v) for v in values}) == 1:
-            row.update(
-                status="MATCH",
-                note="Nama pemilik sesuai setelah normalisasi gelar dan tanda baca; bukti sumber terverifikasi.",
-            )
+        _apply_holder_review_status(row, values, entry["via_initial"])
         name_rows.append(row)
     return name_rows + [r for r in rows if r["field"] != "Nama"]
 
@@ -675,6 +707,8 @@ def _multi_worker_assignment_rows(parsed, rows, application, doc, records, holde
         bucket["role_evidence"].extend(role_ev)
         if not via_initial:
             bucket["via_initial"] = False
+        elif via_initial == "ocr_homoglyph" and bucket["via_initial"] is True:
+            bucket["via_initial"] = "ocr_homoglyph"
     if not grouped:
         return None
     out_rows = []
@@ -701,16 +735,7 @@ def _multi_worker_assignment_rows(parsed, rows, application, doc, records, holde
             person_id=pid,
             person_name=expected_name,
         )
-        if entry["via_initial"]:
-            name_row.update(
-                status="REVIEW",
-                note="Nama pada dokumen menggunakan singkatan inisial; periksa kesesuaiannya dengan data formulir.",
-            )
-        elif len({person_key(v) for v in values}) == 1:
-            name_row.update(
-                status="MATCH",
-                note="Nama pemilik sesuai setelah normalisasi gelar dan tanda baca; bukti sumber terverifikasi.",
-            )
+        _apply_holder_review_status(name_row, values, entry["via_initial"])
         out_rows.append(name_row)
 
         role_evidence = entry["role_evidence"]
@@ -998,16 +1023,7 @@ def enrich(parsed, rows, application, doc, *, today=None):
                 note="Nama pemilik terbaca, tetapi belum cocok unik dengan petugas formulir.",
             )
         elif kind == "holder" and person and len({person_key(v) for v in values}) == 1:
-            if via_initial:
-                row.update(
-                    status="REVIEW",
-                    note="Nama pada dokumen menggunakan singkatan inisial; periksa kesesuaiannya dengan data formulir.",
-                )
-            else:
-                row.update(
-                    status="MATCH",
-                    note="Nama pemilik sesuai setelah normalisasi gelar dan tanda baca; bukti sumber terverifikasi.",
-                )
+            _apply_holder_review_status(row, values, via_initial)
         if kind == "expiry" and not evidence:
             det_expiry = next(
                 (
@@ -1041,27 +1057,45 @@ def enrich(parsed, rows, application, doc, *, today=None):
             )
         if kind == "expiry" and evidence:
             dates = {d["date"] for value in values for d in find_all_dates(value)}
-            duration = any(
+            end_date = resolve_expiry_range_end(values, dates)
+            has_duration_phrase = any(
                 re.search(
-                    r"\b\d+\s*(?:tahun|bulan|hari|years?|months?|days?)\b|\b(?:sejak|terhitung|from)\b",
+                    r"\b\d+\s*(?:tahun|bulan|hari|years?|months?|days?)\b",
                     e["quote"][label.start() : label.end() + 250],
                     re.I,
                 )
                 for e in evidence
                 for label in VALIDITY.finditer(e["quote"])
             )
+            has_since_only = (
+                len(dates) < 2
+                and any(
+                    re.search(
+                        r"\b(?:sejak|terhitung|from)\b",
+                        e["quote"][label.start() : label.end() + 250],
+                        re.I,
+                    )
+                    for e in evidence
+                    for label in VALIDITY.finditer(e["quote"])
+                )
+            )
+            duration = has_duration_phrase or has_since_only
             row["score"] = None
-            if len(dates) != 1 or len(values) > 1 or duration:
+            if end_date is None or duration:
                 row.update(
                     status="REVIEW",
                     note="Tanggal akhir belum tunggal atau berupa durasi/rentang; periksa sumber.",
                 )
             else:
-                end = next(iter(dates))
+                observed_expiry = (
+                    end_date.strftime("%d/%m/%Y")
+                    if len(dates) == 1
+                    else f"{min(dates).strftime('%d/%m/%Y')} s/d {end_date.strftime('%d/%m/%Y')}"
+                )
                 row.update(
-                    observed=end.strftime("%d/%m/%Y"),
-                    status="REVIEW" if end < today else "INFO",
-                    note=f"Tanggal akhir {'telah' if end < today else 'belum'} terlewati pada {today.isoformat()}.",
+                    observed=observed_expiry,
+                    status="REVIEW" if end_date < today else "INFO",
+                    note=f"Tanggal akhir ({end_date.strftime('%d/%m/%Y')}) {'telah' if end_date < today else 'belum'} terlewati pada {today.isoformat()}.",
                 )
         result.append(row)
     if person and (

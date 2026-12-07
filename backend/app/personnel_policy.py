@@ -28,6 +28,25 @@ MONTH_RANGE = re.compile(
     r"(?:\s+\d{4})?",
     re.I,
 )
+_EXPIRY_RANGE_CONNECTOR_RE = re.compile(
+    r"\b(?:s\s*/\s*d\.?|s\.?\s*d\.?|sampai(?:\s+dengan)?|hingga|to|until)\b|\s[-–—]\s",
+    re.I,
+)
+
+
+def resolve_expiry_range_end(values, dates):
+    """When a single validity string is an explicit start-to-end date range (e.g. '1 Agustus 2026 s/d 27 November 2028'), return max(dates)."""
+    if len(dates) == 1:
+        return next(iter(dates))
+    if len(dates) == 2 and len(values) == 1:
+        raw = str(values[0] or "")
+        if (
+            "\n" not in raw.strip()
+            and _EXPIRY_RANGE_CONNECTOR_RE.search(raw)
+            and len(re.findall(r"\b(?:berlaku|valid|expir\w*)\b", raw, re.I)) <= 1
+        ):
+            return max(dates)
+    return None
 
 
 def person_role(person):
@@ -340,27 +359,32 @@ def conditional_rows(parsed, original, application, doc, *, today=None):
             )
     elif evidence or dtype in PERMIT_TYPES:
         result = add("Masa Berlaku", "", value, evidence)
-        if len(dates) == 1:
-            result["observed"] = next(iter(dates)).strftime("%d/%m/%Y")
+        end_date = resolve_expiry_range_end([value] if value else [], dates)
+        if end_date is not None:
+            result["observed"] = (
+                end_date.strftime("%d/%m/%Y")
+                if len(dates) == 1
+                else f"{min(dates).strftime('%d/%m/%Y')} s/d {end_date.strftime('%d/%m/%Y')}"
+            )
         if not evidence:
             result.update(
                 status="REVIEW",
                 observed="Belum ditemukan dalam teks terbaca",
                 note="Masa berlaku wajib diperiksa pada dokumen izin.",
             )
-        elif len(dates) != 1:
+        elif end_date is None:
             result.update(
                 status="REVIEW",
                 note="Masa berlaku terbaca tetapi tanggal akhirnya belum pasti; periksa sumber.",
             )
-        elif next(iter(dates)) < today:
+        elif end_date < today:
             result.update(
                 status="REVIEW",
-                note=f"Tanggal akhir masa berlaku telah lewat pada tanggal pemeriksaan {today.isoformat()}.",
+                note=f"Tanggal akhir masa berlaku ({end_date.strftime('%d/%m/%Y')}) telah lewat pada tanggal pemeriksaan {today.isoformat()}.",
             )
         else:
             result["note"] = (
-                f"Tanggal akhir masa berlaku belum terlewati pada tanggal pemeriksaan {today.isoformat()}."
+                f"Tanggal akhir masa berlaku ({end_date.strftime('%d/%m/%Y')}) belum terlewati pada tanggal pemeriksaan {today.isoformat()}."
             )
 
     if parsed.get("document_type") == "SIP":

@@ -209,7 +209,7 @@ def _is_ocr_page(p: dict) -> bool:
         return True
     if p.get("ocr") and not str(p.get("native_text") or "").strip():
         return True
-    return len((p.get("text") or "").strip()) < 80
+    return len((p.get("text") or p.get("native_text") or "").strip()) < 80
 
 
 def _rapidocr_rescue_personnel_pages(path: str, pages: list[dict]) -> list[dict]:
@@ -285,6 +285,21 @@ def _needs_personnel_ocr_rescue(
     return False
 
 
+def _prefer_rapidocr_first(pages: list[dict], doc_kind: str) -> bool:
+    if not any(_is_ocr_page(p) for p in pages):
+        return False
+    return doc_kind == "DOSE" or (doc_kind == "ASSIGNMENT" and len(pages) >= 2)
+
+
+def _score_res(res_list: list[dict]) -> tuple[int, int, int]:
+    matches_n = sum(1 for r in res_list if r.get("status") == "MATCH")
+    missing_n = sum(
+        1 for r in res_list if str(r.get("observed") or "").startswith("Belum ditemukan")
+    )
+    reviews_n = sum(1 for r in res_list if r.get("status") == "REVIEW")
+    return (matches_n, -missing_n, -reviews_n)
+
+
 def _personnel(doc, app, ref):
     """Extract and validate personnel documents by subtype."""
     from src.extraction.personnel_document import (
@@ -349,22 +364,26 @@ def _personnel(doc, app, ref):
             out.extend(enrich(source, rows, app, doc))
         return out
 
-    results = _run_pipeline(pages)
-    if _needs_personnel_ocr_rescue(results, pages, app, kinds.get(subtype, "")):
-        rapid_pages = _rapidocr_rescue_personnel_pages(file_path, pages)
-        if rapid_pages:
-            rapid_results = _run_pipeline(rapid_pages)
-            def _score_res(res_list: list[dict]) -> tuple[int, int, int]:
-                matches_n = sum(1 for r in res_list if r.get("status") == "MATCH")
-                missing_n = sum(
-                    1
-                    for r in res_list
-                    if str(r.get("observed") or "").startswith("Belum ditemukan")
-                )
-                reviews_n = sum(1 for r in res_list if r.get("status") == "REVIEW")
-                return (matches_n, -missing_n, -reviews_n)
-            if rapid_results and _score_res(rapid_results) > _score_res(results):
-                results = rapid_results
+    doc_kind = kinds.get(subtype, "")
+    rapid_pages = (
+        _rapidocr_rescue_personnel_pages(file_path, pages)
+        if _prefer_rapidocr_first(pages, doc_kind)
+        else []
+    )
+    if rapid_pages:
+        results = _run_pipeline(rapid_pages)
+        if _needs_personnel_ocr_rescue(results, pages, app, doc_kind):
+            fallback_results = _run_pipeline(pages)
+            if fallback_results and _score_res(fallback_results) > _score_res(results):
+                results = fallback_results
+    else:
+        results = _run_pipeline(pages)
+        if _needs_personnel_ocr_rescue(results, pages, app, doc_kind):
+            rapid_pages = _rapidocr_rescue_personnel_pages(file_path, pages)
+            if rapid_pages:
+                rapid_results = _run_pipeline(rapid_pages)
+                if rapid_results and _score_res(rapid_results) > _score_res(results):
+                    results = rapid_results
     return results or [
         _row(
             "Nama",

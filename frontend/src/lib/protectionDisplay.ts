@@ -220,7 +220,7 @@ export function buildSectionTopicTabs(
             : `${foundCount}/${groupRows.length} ditemukan`,
           status: hasReview ? 'REVIEW' : 'MATCH',
           group: 'content',
-          badgeLabel: foundCount < target.length ? 'Belum Lengkap' : hasReview ? 'Perlu Cek' : undefined,
+          badgeLabel: foundCount < target.length ? 'Belum Lengkap' : hasReview ? 'Review' : undefined,
           rows: groupRows,
         };
       }
@@ -264,7 +264,7 @@ export function buildSectionTopicTabs(
         subtitle,
         status: hasReview ? 'REVIEW' : 'MATCH',
         group: 'content',
-        badgeLabel: hasReview ? 'Perlu Cek' : undefined,
+        badgeLabel: hasReview ? 'Review' : undefined,
         rows: groupRows,
       };
     };
@@ -365,7 +365,7 @@ export function buildSectionTopicTabs(
       subtitle,
       status: hasReview ? 'REVIEW' : 'MATCH',
       group: 'content',
-      badgeLabel: hasReview ? 'Perlu Cek' : undefined,
+      badgeLabel: hasReview ? 'Review' : undefined,
       rows: groupRows,
     });
   }

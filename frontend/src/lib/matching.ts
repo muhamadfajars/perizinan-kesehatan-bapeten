@@ -2,7 +2,9 @@ import type { CategoryId, MatchRow, MatchSection } from '../types/models';
 
 export function isPersonnelInformation(row: MatchRow): boolean {
   if (row.field === 'Nama') return false;
-  if (row.field === 'Profesi / Keahlian') return row.status === 'INFO';
+  if (row.field === 'Profesi / Keahlian') {
+    return row.status === 'INFO' && !row.detail?.review_required;
+  }
   return (
     ['Masa Berlaku', 'Alamat Praktik', 'Pengesahan', 'Jenis Dokumen', 'Informasi Pelatihan'].includes(
       row.field,

@@ -1,4 +1,4 @@
-import { Fragment, useState } from 'react';
+import { useState } from 'react';
 import { AlertCircle, CheckCircle2, FileText, Users } from 'lucide-react';
 import type { MatchRow, MatchSection, MatchStatus } from '../types/models';
 import { isPersonnelInformation } from '../lib/matching';
@@ -250,20 +250,17 @@ export function PersonnelDocuments({
                   </tr>
                 </thead>
                 <tbody>
-                  {comparisonRows.map((row, idx) => (
-                    <Fragment key={row.id}>
-                      {showPersonGroups && personGroupLabelByIdx.has(idx) && (
-                        <tr className="matching-group-row">
-                          <th colSpan={5} scope="rowgroup">
-                            <span className="matching-group-pill">{personGroupLabelByIdx.get(idx)}</span>
-                          </th>
-                        </tr>
-                      )}
+                  {comparisonRows.map((row, idx) => {
+                    const groupLabel = showPersonGroups ? personGroupLabelByIdx.get(idx) : undefined;
+                    const groupStartClass = groupLabel && idx > 0 ? ' matching-row-group-start' : '';
+                    return (
                       <tr
-                        className={`matching-row-${(row.status || 'review').toLowerCase()}`}
+                        key={row.id}
+                        className={`matching-row-${(row.status || 'review').toLowerCase()}${groupStartClass}`}
                         onClick={() => onRowClick(row, section)}
                       >
                         <td className="field-column">
+                          {groupLabel && <span className="field-person-label">{groupLabel}</span>}
                           <button
                             type="button"
                             className="field-detail-button"
@@ -289,8 +286,8 @@ export function PersonnelDocuments({
                           </span>
                         </td>
                       </tr>
-                    </Fragment>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
