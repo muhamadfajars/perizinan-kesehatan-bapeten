@@ -43,11 +43,6 @@
       "subtype": "Surat Penugasan / Keterangan Kerja"
     },
     {
-      "pattern": "sertifikat.*(?:pelatihan|training)|sertifikat[\\s_-]*pekerja(?:\\.|[\\s_-]|$)",
-      "category": "personel",
-      "subtype": "Sertifikat Pelatihan"
-    },
-    {
       "pattern": "sertifikat.*(?:kompetensi|lulus)",
       "category": "personel",
       "subtype": "Sertifikat Kompetensi PPR"

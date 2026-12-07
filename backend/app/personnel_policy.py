@@ -15,8 +15,7 @@ EXPIRY_LABEL = re.compile(
     r"valid\s+(?:until|through)|expiry|expires?\s+on|berakhir",
     re.I,
 )
-PERMIT_TYPES = {"SIB"}
-APPROVAL_TYPES = {"ASSIGNMENT", "SPRINT", "WORK_LETTER"}
+PERMIT_TYPES = {"SIB", "SIP"}
 USAGE_PERIOD_LABEL = re.compile(
     r"periode\s+(?:pemakaian|penggunaan|pemantauan|pengukuran|evaluasi)|"
     r"masa\s+(?:pemakaian|penggunaan|pemantauan)",
@@ -102,6 +101,70 @@ def source_evidence(pages, value):
     ]
 
 
+_PRACTICE_ADDR_LABEL_RE = re.compile(
+    r"^(?:alamat\s*(?:tempat\s*)?prak(?:tik|tek)|"
+    r"tempat\s*prak(?:tik|tek)|lokasi\s*praktik|tempat\s*kerja)(?:\s*ke\s*[-:]?\s*\d+)?\b",
+    re.I,
+)
+_PRACTICE_ADDR_STOP_RE = re.compile(
+    r"^(?:nomor|no\.?\s*str|no\.?\s*rekomendasi|masa\s+berlaku|berlaku|sip\s*berlaku|"
+    r"untuk\b|surat\s+izin|demikian|tembusan|yang\s+bertandatangan|ditetapkan|dikeluarkan)\b",
+    re.I,
+)
+_PRACTICE_PROSE_RE = re.compile(
+    r"(?:menjalankan\s+pekerjaan(?:\s+sebagai\s+[^,.\n]+?)?|berpraktik|praktik)\s+di\s+"
+    r"(.{5,220}?\b(?:jl\.?|jln\.?|ji\.?|jalan)\b.{5,200}?)(?=\n\s*(?:surat|masa|berlaku|nomor|tembusan)|$)",
+    re.I | re.S,
+)
+
+
+def _extract_practice_address(pages, expected_addr=""):
+    """Extract best-matching practice address from SIP / SIPR / SIKR pages without capturing home address."""
+    from .protection.matching import compare_address
+    from .personnel_semantic import _semantic_page_text
+
+    candidates = []
+    for page in pages:
+        text = _semantic_page_text(page)
+        lines = [compact(ln) for ln in text.splitlines() if compact(ln)]
+        for i, line in enumerate(lines):
+            if _PRACTICE_ADDR_LABEL_RE.match(line):
+                parts = []
+                tail = compact(_PRACTICE_ADDR_LABEL_RE.sub("", line, count=1).lstrip(":").strip())
+                if tail:
+                    parts.append(tail)
+                for nxt in lines[i + 1 : i + 6]:
+                    nxt_clean = compact(nxt.lstrip(":").strip())
+                    if not nxt_clean:
+                        continue
+                    if _PRACTICE_ADDR_STOP_RE.match(nxt_clean) or _PRACTICE_ADDR_LABEL_RE.match(nxt_clean):
+                        break
+                    if re.match(r"^[A-Za-z][^:\n]{1,35}\s*:", nxt_clean) and not re.match(
+                        r"^(?:rt|rw|desa|kel|kec|kab|kota)\b", nxt_clean, re.I
+                    ):
+                        break
+                    parts.append(nxt_clean)
+                addr = compact(" ".join(parts).lstrip(":").strip())
+                if addr and len(addr) >= 5:
+                    candidates.append((addr, [{"page": page["page"], "quote": addr}]))
+        m = _PRACTICE_PROSE_RE.search(text)
+        if m:
+            addr = compact(m.group(1))
+            if addr and len(addr) >= 8:
+                candidates.append((addr, [{"page": page["page"], "quote": addr}]))
+    if not candidates:
+        return "", []
+    if len(candidates) == 1 or not expected_addr:
+        return candidates[0]
+
+    def _rank(cand):
+        st, sc, _ = compare_address(expected_addr, cand[0])
+        prio = 2 if st == "MATCH" else 1 if st == "REVIEW" else 0
+        return (prio, sc or 0.0)
+
+    return max(candidates, key=_rank)
+
+
 def conditional_rows(parsed, original, application, doc, *, today=None):
     """Adapt extracted personnel fields without inferring missing expiry or profession."""
     from src.extraction.personnel_document import get_page_text, find_all_dates
@@ -137,6 +200,7 @@ def conditional_rows(parsed, original, application, doc, *, today=None):
             observed if evidence else "",
             evidence,
             required=True,
+            kind="person_name",
         )
         if not expected or expected in EMPTY or not evidence:
             result.update(
@@ -144,7 +208,7 @@ def conditional_rows(parsed, original, application, doc, *, today=None):
                 score=None,
                 note="Nama pemilik dokumen belum dapat dihubungkan ke petugas formulir; periksa sumber.",
             )
-        elif name.get("status") != "MATCH":
+        elif result["status"] != "MATCH" and name.get("status") != "MATCH":
             result.update(
                 status="REVIEW",
                 score=name.get("score"),
@@ -182,30 +246,38 @@ def conditional_rows(parsed, original, application, doc, *, today=None):
     role = next(
         (r.get("observed") for r in role_rows if source_evidence(pages, r.get("observed"))), ""
     )
-    if not role and owner_candidates:
+    if owner_candidates:
         from src.matching.personnel_comparison import personnel_role_quote
 
-        for cand in owner_candidates:
-            cand_role = person_role(cand)
-            if cand_role:
-                quoted, _ = personnel_role_quote(parsed.get("text") or "", cand_role)
-                if quoted:
-                    role = quoted
-                    break
+        ppr_candidate = next(
+            (c for c in owner_candidates if re.search(r"\bppr\b|proteksi\s+radiasi", person_role(c), re.I)),
+            None,
+        )
+        if not role:
+            for cand in owner_candidates:
+                cand_role = person_role(cand)
+                if cand_role:
+                    quoted, _ = personnel_role_quote(parsed.get("text") or "", cand_role)
+                    if quoted:
+                        role = quoted
+                        break
+        elif (
+            parsed.get("document_type") == "ASSIGNMENT"
+            and ppr_candidate
+            and not re.search(r"\bppr\b|proteksi\s+radiasi", role, re.I)
+        ):
+            quoted, _ = personnel_role_quote(parsed.get("text") or "", person_role(ppr_candidate))
+            if quoted and re.search(r"\bppr\b|proteksi\s+radiasi", quoted, re.I):
+                role = quoted
     person = select_person_for_role(owner_candidates, role, parsed.get("text") or "")
     expected_role = person_role(person)
     evidence = source_evidence(pages, role)
     if parsed.get("document_type") != "DOSE" and (
         evidence or parsed.get("document_type") in PERMIT_TYPES
     ):
-        is_training = (
-            parsed.get("document_type") == "TRAINING"
-            or doc.get("subtype") == "Sertifikat Pelatihan"
-        )
-        role_field = "Informasi Pelatihan" if is_training else "Profesi / Keahlian"
         result = add(
-            role_field,
-            "" if (is_training and evidence) else expected_role,
+            "Profesi / Keahlian",
+            expected_role,
             role,
             evidence,
             kind="role",
@@ -222,12 +294,6 @@ def conditional_rows(parsed, original, application, doc, *, today=None):
                 status="INFO",
                 score=None,
                 note="Profesi terbaca; keterkaitannya dengan petugas perlu diperiksa.",
-            )
-        elif is_training:
-            result.update(
-                status="INFO",
-                score=None,
-                note="Informasi pelatihan pada Sertifikat Pelatihan ditampilkan sebagai informasi dokumen.",
             )
 
     # Only a labelled validity statement is eligible. Issue dates and monitoring
@@ -297,27 +363,67 @@ def conditional_rows(parsed, original, application, doc, *, today=None):
                 f"Tanggal akhir masa berlaku belum terlewati pada tanggal pemeriksaan {today.isoformat()}."
             )
 
-    if parsed.get("document_type") in APPROVAL_TYPES:
-        evidence = []
-        for p in pages:
-            text = get_page_text(p)
-            for line in text.splitlines():
-                if re.search(
-                    r"ditandatangani|tanda\s+tangan|mengetahui|disahkan|direktur|pimpinan",
-                    line,
-                    re.I,
-                ):
-                    evidence.append({"page": p["page"], "quote": compact(line)})
-                    break
-        if evidence:
-            add(
-                "Pengesahan",
+    if parsed.get("document_type") == "SIP":
+        general = application.get("general") or {}
+        expected_addr = compact(
+            general.get("alamat_proyek") or application.get("address") or ""
+        )
+        practice_addr, practice_ev = _extract_practice_address(pages, expected_addr)
+        if practice_addr or expected_addr:
+            addr_row = add(
+                "Alamat Praktik",
                 "",
-                "Halaman kandidat pengesahan ditemukan",
-                evidence,
-                "Periksa keberadaan tanda tangan pada dokumen sumber.",
-                images=True,
+                practice_addr,
+                practice_ev,
             )
+            if practice_addr:
+                addr_row.update(
+                    status="INFO",
+                    score=None,
+                    note="Pastikan alamat praktik sesuai dengan lokasi fasilitas pada permohonan.",
+                )
+            else:
+                addr_row.update(
+                    status="REVIEW",
+                    score=None,
+                    observed="Belum ditemukan dalam teks terbaca",
+                    note="Alamat praktik belum terbaca; periksa dokumen SIP / SIPR / SIKR.",
+                )
+
+    if parsed.get("document_type") == "COMPETENCE":
+        comp_evidence = []
+        comp_lines = []
+        for p in pages:
+            ptext = _semantic_page_text(p)
+            if re.search(r"lulus\s*/\s*has\s+passed|\blulus\b", ptext, re.I) and re.search(
+                r"ujian\s+sertifikasi\s+kompetensi|competency\s+certification\s+exam",
+                ptext,
+                re.I,
+            ):
+                matched_lines = [
+                    compact(ln)
+                    for ln in ptext.splitlines()
+                    if re.search(
+                        r"lulus\s*/\s*has\s+passed|ujian\s+sertifikasi\s+kompetensi\s+petugas\s+proteksi\s+radiasi|radiation\s+protection\s+officer\s+competency\s+certification\s+exam",
+                        ln,
+                        re.I,
+                    )
+                ]
+                quote = compact(" — ".join(dict.fromkeys(ln for ln in matched_lines if ln)))
+                if quote:
+                    comp_evidence.append({"page": p["page"], "quote": quote})
+                    comp_lines.append(quote)
+        if comp_evidence:
+            comp_row = add(
+                "Status Kelulusan",
+                "",
+                comp_lines[0],
+                comp_evidence,
+            )
+            comp_row["status"] = "INFO"
+            comp_row["score"] = None
+            comp_row["note"] = ""
+
     if owner:
         for row in rows:
             row["detail"].update(

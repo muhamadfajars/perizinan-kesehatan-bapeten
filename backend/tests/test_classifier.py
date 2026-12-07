@@ -116,7 +116,6 @@ class TestClassifier(unittest.TestCase):
                 "personel",
                 "Sertifikat Kompetensi PPR",
             ),
-            ("Sertifikat pelatihan PPR.pdf", "personel", "Sertifikat Pelatihan"),
             (
                 "surat keterangan kerja Radiografer isra new.docx",
                 "personel",

@@ -148,7 +148,7 @@ export function MatchingSection({
                   (i === 0 || row.document_id !== comparisonRows[i - 1]?.document_id) && (
                     <tr className="matching-group-row">
                       <th colSpan={5} scope="rowgroup">
-                        {row.detail.source_label}
+                        <span className="matching-group-pill">{row.detail.source_label}</span>
                       </th>
                     </tr>
                   )}
@@ -156,14 +156,14 @@ export function MatchingSection({
                   personLabels.get(row.id) !== personLabels.get(comparisonRows[i - 1]?.id) && (
                     <tr className="matching-group-row">
                       <th colSpan={5} scope="rowgroup">
-                        {personLabels.get(row.id)}
+                        <span className="matching-group-pill">{personLabels.get(row.id)}</span>
                       </th>
                     </tr>
                   )}
                 {!isPerson(row) && i > 0 && isPerson(comparisonRows[i - 1]) && (
                   <tr className="matching-group-row">
                     <th colSpan={5} scope="rowgroup">
-                      {row.detail?.group ?? 'Data acuan'}
+                      <span className="matching-group-pill">{row.detail?.group ?? 'Data acuan'}</span>
                     </th>
                   </tr>
                 )}

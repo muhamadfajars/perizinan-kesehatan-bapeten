@@ -108,18 +108,18 @@ def _identity_postprocess(rows, doc):
     return rows
 
 
-def _personnel_title(doc):
+def _personnel_title(doc, rows=None):
     """Only use trusted uploader subtype, never the uploaded filename."""
     if doc.get("category") != "personel":
         return NAMES.get(doc.get("category"), "Dokumen")
     subtype = _text(doc.get("subtype"))
     titles = {
         "Surat Izin Bekerja (SIB)": "SIB",
+        "SIP / SIPR / SIKR": "SIP / SIPR / SIKR",
         "Surat Penugasan / Keterangan Kerja": "Surat Penugasan / Keterangan Kerja",
         "Surat Perintah": "Surat Penugasan / Keterangan Kerja",
         "Sertifikat Kompetensi": "Sertifikat Kompetensi PPR",
         "Sertifikat Kompetensi PPR": "Sertifikat Kompetensi PPR",
-        "Sertifikat Pelatihan": "Sertifikat Pelatihan",
         "Surat Keterangan Kerja": "Surat Penugasan / Keterangan Kerja",
         "Surat Penunjukan Tugas": "Surat Penugasan / Keterangan Kerja",
         "Evaluasi Dosis": "Evaluasi Dosis",

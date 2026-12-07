@@ -133,7 +133,7 @@ def ranked_identity_pages(pages, missing, *, toc_fn):
 
 
 _LEADING_TITLE_RE = re.compile(
-    r"^(?:(?:prof|drg|drs|dra|dr|ir|hj|h|ns|apt|bd)\.?\s+)+",
+    r"^(?:(?:prof|drg|drs|dra|dr|ir|hj|h|ns|apt|bd)(?:\.\s*|\s+))+",
     re.I,
 )
 _TRAILING_TITLE_RE = re.compile(

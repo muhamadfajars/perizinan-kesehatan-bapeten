@@ -261,16 +261,5 @@ def _unified_personnel_table(validation, document_type, document_text=""):
                     part.get("score"), observed, part.get("status"), threshold=threshold
                 ),
             )
-        approval = validation.get("approval") or {}
-        detected = (
-            approval.get("status") == "DETECTED" or approval.get("validation_status") == "MATCH"
-        )
-        add(
-            "Pengesahan",
-            "Bukti pengesahan",
-            "Indikasi pengesahan ditemukan" if detected else "Belum ditemukan",
-            100 if detected else None,
-            "MATCH" if detected else "REVIEW",
-        )
 
     return rows

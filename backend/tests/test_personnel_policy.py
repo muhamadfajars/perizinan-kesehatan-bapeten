@@ -235,14 +235,11 @@ class PersonnelPolicyTests(unittest.TestCase):
             rows = self.evaluate("Budi Santoso\n" + role, original=original)
             self.assertEqual(rows[1]["status"], status)
 
-    def test_approval_is_information_and_keeps_actual_page(self):
-        rows = self.evaluate("Budi Santoso\nDisahkan oleh direktur", kind="ASSIGNMENT")
-        approval = next(r for r in rows if r["field"] == "Pengesahan")
-        self.assertEqual(approval["status"], "INFO")
-        self.assertEqual(approval["detail"]["pages"], [3])
-
-        rows_without_approval = self.evaluate("Budi Santoso", kind="ASSIGNMENT")
-        self.assertFalse(any(r["field"] == "Pengesahan" for r in rows_without_approval))
+    def test_personnel_does_not_emit_approval_row(self):
+        for kind in ("SIB", "SIP", "ASSIGNMENT", "SPRINT", "WORK_LETTER", "COMPETENCE", "DOSE"):
+            with self.subTest(kind=kind):
+                rows = self.evaluate("Budi Santoso\nDisahkan oleh direktur", kind=kind)
+                self.assertFalse(any(r["field"] == "Pengesahan" for r in rows))
 
     def test_grouping_keeps_file_ids_and_does_not_link_ambiguous_owner(self):
         rows = self.evaluate("Budi Santoso")
@@ -476,3 +473,31 @@ class PersonnelPolicyTests(unittest.TestCase):
             "Sertifikat Kompetensi PPR",
         )
         self.assertFalse(grouped[0]["rows"][0]["detail"].get("shared_document"))
+
+    def test_name_titles_and_collapsed_prefix_titles_score_98_match(self):
+        from app.protection.matching import compare
+
+        cases = [
+            ("Mufri Yusra", "Mufri Yusra A.Md.Rad"),
+            ("Dikna Ayudia Lantapa", "DIKNA AYUDIALANTAPA Amd.KeS"),
+            ("Dr. dr. Iskandar Zakaria, Sp. Rad", "Dr.dr. ISKANDAR ZAKARIA, Sp.Rad (K)"),
+            ("dr. Harkani, Sp.Rad", "Harkani"),
+            ("dr. Denny Andrea, Sp.Rad", "Denny Andrea"),
+        ]
+        for expected, observed in cases:
+            with self.subTest(expected=expected, observed=observed):
+                status, score, _ = compare(expected, observed, "person_name")
+                self.assertEqual(status, "MATCH")
+                self.assertEqual(score, 98)
+
+    def test_sip_practice_address_is_supporting_information_not_matched(self):
+        rows = self.evaluate(
+            "Budi Santoso\nRadiografer\nBerlaku sampai 19 Juli 2029\n"
+            "Alamat Tempat Praktik : RSUD Contoh Jl. Merdeka No. 10\n",
+            kind="SIP",
+        )
+        addr = next(r for r in rows if r["field"] == "Alamat Praktik")
+        self.assertEqual(addr["status"], "INFO")
+        self.assertEqual(addr["expected"], "—")
+        self.assertIsNone(addr["score"])
+        self.assertIn("RSUD Contoh", addr["observed"])

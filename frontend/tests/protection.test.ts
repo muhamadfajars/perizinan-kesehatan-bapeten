@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildSectionTopicTabs,
+  fieldThresholdLabel,
   isAdditionalLocation,
   isExposureInformation,
   isMaintenanceInformation,
@@ -284,4 +285,18 @@ test('isExposureInformation identifies exposure approval rows for inline display
   assert.equal(isExposureInformation(exposureApproval), true);
   assert.equal(isExposureInformation(exposureComparison), false);
   assert.equal(isExposureInformation(unrelatedExposure), false);
+});
+
+test('fieldThresholdLabel maps compared fields to clean threshold values', () => {
+  assert.equal(fieldThresholdLabel(row('Alat 1: No. seri unit', 'Alat')), '100%');
+  assert.equal(fieldThresholdLabel(row('Tanggal Dokumen', 'Identitas')), '100%');
+  assert.equal(fieldThresholdLabel(row('Nama', 'Petugas')), '≥ 90%');
+  assert.equal(fieldThresholdLabel(row('Merk Tabung', 'Alat')), '≥ 90%');
+  assert.equal(fieldThresholdLabel(row('Nama Instansi', 'Identitas')), '≥ 85%');
+  assert.equal(fieldThresholdLabel(row('Alamat Praktik', 'Identitas')), '≥ 85%');
+  assert.equal(
+    fieldThresholdLabel({ ...row('Custom Field', 'Lainnya'), detail: { type: 'protection', threshold: '≥ 90%' } }),
+    '≥ 90%',
+  );
+  assert.equal(fieldThresholdLabel({ ...row('Masa Berlaku', 'Info'), status: 'INFO' }), null);
 });

@@ -102,7 +102,7 @@ test('worker appointment variants are recognized and removed categories stay unc
 
 test('conflicting categories or personnel subtypes require manual selection', () => {
   for (const name of ['PROGRAM PROTEKSI DAN SPESIFIKASI ALAT.pdf',
-    'Sertifikat Pelatihan dan Surat Keterangan Kerja.pdf']) {
+    'Sertifikat Kompetensi PPR dan Evaluasi Dosis.pdf']) {
     assert.equal(classify(name)?.category, 'unknown', name);
     assert.equal(classify(name)?.confidence, 0, name);
   }

@@ -372,3 +372,31 @@ export function buildSectionTopicTabs(
 
   return tabs;
 }
+
+/** Return the similarity threshold string ('100%', '≥ 90%', '≥ 85%') for a compared field, or null. */
+export function fieldThresholdLabel(row: MatchRow): string | null {
+  if (row.status === 'INFO') return null;
+  if (row.detail?.threshold) return row.detail.threshold;
+  const label = `${row.detail?.field_label ?? ''} ${row.field ?? ''}`.toLowerCase();
+  if (/masa berlaku|periode|pengesahan|kelulusan|dasar hukum|isi program/.test(label)) {
+    return null;
+  }
+  if (
+    /seri|serial|nomor dokumen|no\.?\s*dokumen|nomor surat|no\.?\s*surat|nomor sertifikat|no\.?\s*sertifikat|nomor lhu|no\.?\s*lhu|tanggal/.test(
+      label,
+    )
+  ) {
+    return '100%';
+  }
+  if (
+    /(?:^|\b)(?:nama\s+(?:instansi|fasilitas|perusahaan|pemohon|rumah sakit|klinik)|instansi|pemohon|alamat|lokasi)\b/.test(
+      label,
+    )
+  ) {
+    return '≥ 85%';
+  }
+  if (/(?:nama|petugas|keahlian|profesi|kualifikasi|jabatan|merk|merek|tipe|model)/.test(label)) {
+    return '≥ 90%';
+  }
+  return null;
+}

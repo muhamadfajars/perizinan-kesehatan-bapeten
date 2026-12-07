@@ -25,8 +25,8 @@ interface DocGroup {
 }
 
 function formatOwnerSummary(owners: string[]): string {
-  if (owners.length <= 2) return owners.join(', ');
-  return `${owners[0]}, ${owners[1]} (+${owners.length - 2} lainnya)`;
+  if (owners.length <= 1) return owners[0] ?? '';
+  return `${owners.length} Personel`;
 }
 
 function extractOwners(docRows: MatchRow[]): string[] {
@@ -122,13 +122,23 @@ export function PersonnelDocuments({
 
   const duplicateTabIds = findDuplicatePersonnelTabIds(docGroups);
   const activeGroup = docGroups.find((g) => g.id === activeTabId) ?? docGroups[0];
-  const displayHeaderFilename = activeGroup.shortFilename || activeGroup.filename;
+  const displayHeaderFilename = duplicateTabIds.has(activeGroup.id)
+    ? activeGroup.shortFilename || activeGroup.filename
+    : '';
   const comparisonRows = activeGroup.rows.filter((r) => !isPersonnelInformation(r));
   const informationRows = activeGroup.rows.filter(isPersonnelInformation);
-  const distinctPeople = new Set(
-    comparisonRows.map((r) => r.detail?.person_name).filter((name): name is string => Boolean(name)),
-  );
-  const showPersonGroups = distinctPeople.size > 1;
+  const namaCount = comparisonRows.filter((r) => r.field === 'Nama').length;
+  const showPersonGroups = namaCount > 1;
+  const personGroupLabelByIdx = new Map<number, string>();
+  if (showPersonGroups) {
+    let personNum = 0;
+    comparisonRows.forEach((row, idx) => {
+      if (row.field === 'Nama') {
+        personNum += 1;
+        personGroupLabelByIdx.set(idx, `Petugas ${personNum}`);
+      }
+    });
+  }
 
   return (
     <div className="personnel-documents">
@@ -223,7 +233,6 @@ export function PersonnelDocuments({
         {/* Tabel Terpadu Dokumen Personel (Field yang dicocokkan dengan formulir permohonan) */}
         {comparisonRows.length > 0 && (
           <>
-            <p className="matching-table-hint">Klik baris untuk melihat detail dan bukti sumber.</p>
             <div
               className="table-scroll matching-table-scroll"
               tabIndex={0}
@@ -243,15 +252,13 @@ export function PersonnelDocuments({
                 <tbody>
                   {comparisonRows.map((row, idx) => (
                     <Fragment key={row.id}>
-                      {showPersonGroups &&
-                        row.detail?.person_name &&
-                        row.detail.person_name !== comparisonRows[idx - 1]?.detail?.person_name && (
-                          <tr className="matching-group-row">
-                            <th colSpan={5} scope="rowgroup">
-                              {row.detail.person_name}
-                            </th>
-                          </tr>
-                        )}
+                      {showPersonGroups && personGroupLabelByIdx.has(idx) && (
+                        <tr className="matching-group-row">
+                          <th colSpan={5} scope="rowgroup">
+                            <span className="matching-group-pill">{personGroupLabelByIdx.get(idx)}</span>
+                          </th>
+                        </tr>
+                      )}
                       <tr
                         className={`matching-row-${(row.status || 'review').toLowerCase()}`}
                         onClick={() => onRowClick(row, section)}
@@ -295,7 +302,6 @@ export function PersonnelDocuments({
           <div className="law-group law-group-personnel" aria-label="Informasi Pendukung Dokumen">
             <div className="law-group-header">
               <h4 className="law-group-title">Informasi Pendukung Dokumen</h4>
-              <span className="law-group-count">{informationRows.length} item</span>
             </div>
             <ul className="law-list">
               {informationRows.map((row) => (
@@ -362,7 +368,9 @@ function PersonnelEvidenceCard({
     ? 'Periksa keberadaan tanda tangan pada dokumen sumber.'
     : isMasaBerlaku
       ? 'Pastikan masa berlaku dokumen masih aktif saat permohonan diajukan.'
-      : undefined;
+      : isPeriodePemakaian && found
+        ? 'Pastikan periode pemantauan dosis sesuai dengan waktu pengajuan permohonan.'
+        : undefined;
 
   const targetDocId = row.document_id || documentId;
   const hasPerPeriodActions =
@@ -387,30 +395,11 @@ function PersonnelEvidenceCard({
         </div>
 
         {!isPengesahan &&
-          (periodItems.length > 0 ? (
-            <ul className="personnel-period-list">
-              {periodItems.map((item, idx) => (
-                <li key={`${item.page ?? 'p'}-${idx}`} className="personnel-period-item">
-                  {targetDocId && item.page != null ? (
-                    <button
-                      type="button"
-                      className="law-source-link law-source-link-compact"
-                      onClick={() => openSource(targetDocId, item.page)}
-                    >
-                      <FileText size={13} aria-hidden="true" />
-                      <span>{confirmed ? `Lihat · Hal. ${item.page}` : `Periksa · Hal. ${item.page}`}</span>
-                    </button>
-                  ) : (
-                    item.page != null && <span className="personnel-period-page">Hal. {item.page}</span>
-                  )}
-                  <span className="personnel-period-value">{item.value}</span>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            row.observed &&
-            row.observed !== '—' && <p className="law-item-value">{row.observed}</p>
-          ))}
+          (periodItems.length === 1 ? (
+            <p className="law-item-value">{periodItems[0].value}</p>
+          ) : periodItems.length === 0 && row.observed && row.observed !== '—' ? (
+            <p className="law-item-value">{row.observed}</p>
+          ) : null)}
 
         {row.detail?.review_required && row.detail.review_reason && (
           <p className="law-item-reason">{row.detail.review_reason}</p>
@@ -418,7 +407,8 @@ function PersonnelEvidenceCard({
 
         {isPengesahan ? (
           <p className="law-item-subject">{defaultNote}</p>
-        ) : !hideGenericPeriodNote &&
+        ) : row.field !== 'Status Kelulusan' &&
+          !hideGenericPeriodNote &&
           row.note &&
           row.note !== row.observed &&
           row.note !== row.detail?.review_reason ? (
@@ -427,7 +417,29 @@ function PersonnelEvidenceCard({
           <p className="law-item-subject">{defaultNote}</p>
         ) : null}
 
-        {!hasPerPeriodActions && (pages.length > 0 || targetDocId) && (
+        {!isPengesahan && periodItems.length > 1 && (
+          <ul className="personnel-period-list">
+            {periodItems.map((item, idx) => (
+              <li key={`${item.page ?? 'p'}-${idx}`} className="personnel-period-item">
+                <span className="personnel-period-value">{item.value}</span>
+                {targetDocId && item.page != null ? (
+                  <button
+                    type="button"
+                    className="law-source-link law-source-link-compact"
+                    onClick={() => openSource(targetDocId, item.page)}
+                  >
+                    <FileText size={13} aria-hidden="true" />
+                    <span>{confirmed ? `Lihat sumber · Halaman ${item.page}` : `Periksa · Halaman ${item.page}`}</span>
+                  </button>
+                ) : (
+                  item.page != null && <span className="personnel-period-page">Hal. {item.page}</span>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+
+        {(!hasPerPeriodActions || periodItems.length === 1) && (pages.length > 0 || targetDocId) && (
           <div className="law-item-actions">
             {pages.length > 1 ? (
               pages.map((pageNum) => (

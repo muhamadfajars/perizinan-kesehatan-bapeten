@@ -3,7 +3,7 @@ import { matchingSectionTitle } from '../lib/matchingDisplay';
 import type { MatchRow, MatchSection } from '../types/models';
 import { FieldSourceEvidence } from './FieldSourceEvidence';
 import { DataPair, ScoreBadge } from './Common';
-import { protectionFieldLabel, fieldExplanation } from '../lib/protectionDisplay';
+import { protectionFieldLabel, fieldExplanation, fieldThresholdLabel } from '../lib/protectionDisplay';
 import { isPersonnelInformation } from '../lib/matching';
 
 export function DetailPanel({
@@ -20,6 +20,7 @@ export function DetailPanel({
   if (!selected) return null;
   const { row, section } = selected;
   const personnelInformation = row.detail?.type === 'personnel' && isPersonnelInformation(row);
+  const thresholdLabel = fieldThresholdLabel(row);
   const personName =
     row.detail?.person_name ??
     (section.name.startsWith('Dokumen Personel — ')
@@ -57,6 +58,9 @@ export function DetailPanel({
               label="Kemiripan karakter / skor field"
               value={row.score == null ? 'Tidak tersedia' : `${row.score}%`}
             />
+            {thresholdLabel && (
+              <DataPair label="Ambang batas (threshold)" value={thresholdLabel} />
+            )}
           </>
         )}
         <div className="detail-note" aria-label="Alasan hasil">

@@ -83,6 +83,7 @@ export type MatchRow = {
     evidence?: { page: number; quote: string; value?: string; method?: string; has_visual?: boolean }[];
     pages?: number[];
     heading?: string;
+    threshold?: string;
     frequencies?: string[];
     parameters?: string[];
     shared_document?: boolean;
@@ -127,7 +128,6 @@ export const PERSONNEL_TYPES = [
   'Surat Izin Bekerja (SIB)',
   'SIP / SIPR / SIKR',
   'Sertifikat Kompetensi PPR',
-  'Sertifikat Pelatihan',
   'Surat Penugasan / Keterangan Kerja',
   'Evaluasi Dosis / Zero Check',
 ] as const;

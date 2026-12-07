@@ -120,6 +120,8 @@ def _format_personnel_rows(parsed, validation, app, doc):
             except (ValueError, TypeError):
                 score = None
             label = x["Field"]
+            if label == "Pengesahan":
+                continue
             row = _row(
                 label,
                 x.get("Formulir"),
@@ -128,18 +130,6 @@ def _format_personnel_rows(parsed, validation, app, doc):
                 score,
                 document_id=doc["id"],
             )
-            if label == "Pengesahan":
-                approval_pages = [
-                    p.get("page")
-                    for p in (parsed.get("pages") or [])
-                    if isinstance(p, dict) and isinstance(p.get("page"), int) and p.get("page") > 0
-                ]
-                row["detail"] = {
-                    "type": "approval",
-                    "pages": approval_pages[:1] or [1],
-                    "heading": "Pengesahan " + dtype,
-                }
-                row["note"] = "Periksa tanda tangan atau stempel pada PDF asli"
             rows.append(row)
         return rows
     if isinstance(validation.get("fields"), list):
@@ -210,6 +200,62 @@ def _scope_personnel_pages(pages: list[dict], target_subtype: str) -> list[dict]
     return scoped or pages
 
 
+def _is_ocr_page(p: dict) -> bool:
+    if not isinstance(p, dict):
+        return False
+    if p.get("method") == "OCR" or p.get("source") == "ocr":
+        return True
+    if p.get("ocr") and not str(p.get("native_text") or "").strip():
+        return True
+    return len((p.get("text") or "").strip()) < 80
+
+
+def _rapidocr_rescue_personnel_pages(path: str, pages: list[dict]) -> list[dict]:
+    """Re-read OCR/low-text PDF pages with local CPU RapidOCR when initial parse is incomplete."""
+    if not path.lower().endswith(".pdf"):
+        return []
+    ocr_pages = [p for p in pages if _is_ocr_page(p)]
+    if not ocr_pages:
+        return []
+    import fitz
+    from ..ocr_fallback import run_rapidocr_png
+
+    updated = [dict(p) for p in pages]
+    changed = False
+    try:
+        with fitz.open(path) as doc:
+            for p in ocr_pages[:4]:
+                pno = int(p.get("page") or 0)
+                if pno < 1 or pno > len(doc):
+                    continue
+                png = doc[pno - 1].get_pixmap(dpi=200, alpha=False).tobytes("png")
+                txt = (run_rapidocr_png(png) or "").strip()
+                if txt:
+                    for item in updated:
+                        if int(item.get("page") or 0) == pno:
+                            item["text"] = txt
+                            item["native_text"] = txt
+                            item["lines"] = txt.splitlines()
+                            item["ocr"] = []
+                            item["method"] = "RAPIDOCR"
+                            changed = True
+                            break
+    except Exception:
+        return []
+    return updated if changed else []
+
+
+def _needs_personnel_ocr_rescue(rows: list[dict], pages: list[dict]) -> bool:
+    if not any(_is_ocr_page(p) for p in pages):
+        return False
+    for r in rows:
+        if r.get("field") == "Nama" and r.get("status") != "MATCH":
+            return True
+        if r.get("field") in ("Masa Berlaku", "Alamat Praktik") and r.get("status") == "REVIEW":
+            return True
+    return False
+
+
 def _personnel(doc, app, ref):
     """Extract and validate personnel documents by subtype."""
     from src.extraction.personnel_document import (
@@ -218,10 +264,11 @@ def _personnel(doc, app, ref):
     )
     from src.matching.personnel_document_matcher import validate_personnel_documents
 
+    file_path = str(storage.file_path(doc))
     pages = ocr_personnel_documents(
         [
             {
-                "path": str(storage.file_path(doc)),
+                "path": file_path,
                 "name": doc["filename"],
                 "source_id": doc["id"],
             }
@@ -243,31 +290,52 @@ def _personnel(doc, app, ref):
     )
     if is_multi_personnel and subtype and len(pages) > 1:
         pages = _scope_personnel_pages(pages, subtype)
-    parsed = parse_personnel_documents(pages)
+
     kinds = {
         "Surat Izin Bekerja (SIB)": "SIB",
+        "SIP / SIPR / SIKR": "SIP",
         "Surat Penugasan / Keterangan Kerja": "ASSIGNMENT",
         "Surat Perintah": "ASSIGNMENT",
         "Sertifikat Kompetensi": "COMPETENCE",
         "Sertifikat Kompetensi PPR": "COMPETENCE",
-        "Sertifikat Pelatihan": "TRAINING",
         "Surat Keterangan Kerja": "ASSIGNMENT",
         "Surat Penunjukan Tugas": "ASSIGNMENT",
         "Evaluasi Dosis": "DOSE",
         "Evaluasi Dosis / Zero Check": "DOSE",
     }
-    for source in parsed:
-        if subtype in kinds:
-            source["document_type"] = kinds[subtype]
-    matches = validate_personnel_documents(parsed, app)
-    results = []
-    from ..personnel_policy import conditional_rows
-    from ..personnel_semantic import enrich
 
-    for source, match in zip(parsed, matches):
-        original = _format_personnel_rows(source, match.get("validation") or {}, app, doc)
-        rows = conditional_rows(source, original, app, doc)
-        results.extend(enrich(source, rows, app, doc))
+    def _run_pipeline(cur_pages: list[dict]) -> list[dict]:
+        parsed = parse_personnel_documents(cur_pages)
+        for source in parsed:
+            if subtype in kinds:
+                source["document_type"] = kinds[subtype]
+        matches = validate_personnel_documents(parsed, app)
+        out = []
+        from ..personnel_policy import conditional_rows
+        from ..personnel_semantic import enrich
+
+        for source, match in zip(parsed, matches):
+            original = _format_personnel_rows(source, match.get("validation") or {}, app, doc)
+            rows = conditional_rows(source, original, app, doc)
+            out.extend(enrich(source, rows, app, doc))
+        return out
+
+    results = _run_pipeline(pages)
+    if _needs_personnel_ocr_rescue(results, pages):
+        rapid_pages = _rapidocr_rescue_personnel_pages(file_path, pages)
+        if rapid_pages:
+            rapid_results = _run_pipeline(rapid_pages)
+            def _score_res(res_list: list[dict]) -> tuple[int, int, int]:
+                matches_n = sum(1 for r in res_list if r.get("status") == "MATCH")
+                missing_n = sum(
+                    1
+                    for r in res_list
+                    if str(r.get("observed") or "").startswith("Belum ditemukan")
+                )
+                reviews_n = sum(1 for r in res_list if r.get("status") == "REVIEW")
+                return (matches_n, -missing_n, -reviews_n)
+            if rapid_results and _score_res(rapid_results) > _score_res(results):
+                results = rapid_results
     return results or [
         _row(
             "Nama",

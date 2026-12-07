@@ -24,7 +24,7 @@ export function matchingSectionTitle(section: MatchSection): string {
   // Backend supplies a controlled subtype label, never the uploaded filename.
   if (
     section.category === 'personel' &&
-    /^Dokumen Personel - (SIB|Sertifikat Kompetensi PPR|Sertifikat Pelatihan|Surat Penugasan \/ Keterangan Kerja|Evaluasi Dosis|Evaluasi Dosis \/ Zero Check)$/.test(
+    /^Dokumen Personel - (SIB|SIP \/ SIPR \/ SIKR|Sertifikat Kompetensi PPR|Surat Penugasan \/ Keterangan Kerja|Evaluasi Dosis|Evaluasi Dosis \/ Zero Check)$/.test(
       section.name,
     )
   ) {

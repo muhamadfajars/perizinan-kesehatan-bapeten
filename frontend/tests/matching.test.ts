@@ -185,12 +185,21 @@ test('isPersonnelInformation separates comparison fields from supporting informa
     score: null,
     status: 'REVIEW',
   };
+  const practiceAddressRow: MatchRow = {
+    id: '6',
+    field: 'Alamat Praktik',
+    expected: '—',
+    observed: 'RSUD Contoh Jl. Merdeka No. 10',
+    score: null,
+    status: 'INFO',
+  };
 
   assert.equal(isPersonnelInformation(nameRow), false);
   assert.equal(isPersonnelInformation(roleRow), false);
   assert.equal(isPersonnelInformation(expiryRow), true);
   assert.equal(isPersonnelInformation(approvalRow), true);
   assert.equal(isPersonnelInformation(trainingRow), true);
+  assert.equal(isPersonnelInformation(practiceAddressRow), true);
 });
 
 test('matchingSectionTitle returns proper personnel title with and without person name', () => {

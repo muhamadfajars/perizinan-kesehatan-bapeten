@@ -628,14 +628,14 @@ class PersonnelSemanticTests(unittest.TestCase):
         }
         train_doc = {
             "id": "doc_train",
-            "filename": "sertifikat_pelatihan.pdf",
+            "filename": "sertifikat_kompetensi.pdf",
             "category": "personel",
-            "subtype": "Sertifikat Pelatihan",
+            "subtype": "Sertifikat Kompetensi PPR",
         }
         record = {
             "page": 1,
             "person": "Juviandy",
-            "role": "Telah mengikuti Pelatihan Calon PPR Analisis Menggunakan Sumber Radiasi Pengion",
+            "role": "Calon PPR Analisis Menggunakan Sumber Radiasi Pengion",
             "expiry": "",
             "start_line": 2,
             "end_line": 4,
@@ -643,11 +643,10 @@ class PersonnelSemanticTests(unittest.TestCase):
         with patch("app.personnel_semantic.llm.request_records", return_value=[record]):
             by_field = {r["field"]: r for r in enrich(train_parsed, [], app, train_doc)}
         self.assertEqual(by_field["Nama"]["status"], "MATCH")
-        self.assertEqual(by_field["Informasi Pelatihan"]["status"], "INFO")
-        self.assertIsNone(by_field["Informasi Pelatihan"]["score"])
-        self.assertEqual(by_field["Informasi Pelatihan"]["expected"], "—")
+        self.assertEqual(by_field["Profesi / Keahlian"]["status"], "REVIEW")
 
-        # Also check deterministic conditional_rows directly for TRAINING.
+        # Also check deterministic conditional_rows directly for COMPETENCE.
+        train_parsed["document_type"] = "COMPETENCE"
         policy_rows = {
             r["field"]: r
             for r in conditional_rows(
@@ -656,16 +655,14 @@ class PersonnelSemanticTests(unittest.TestCase):
                     {"field": "Nama Petugas", "expected": "Juviandy", "observed": "Juviandy", "status": "MATCH"},
                     {
                         "field": "Keahlian",
-                        "observed": "Telah mengikuti Pelatihan Calon PPR Analisis Menggunakan Sumber Radiasi Pengion",
+                        "observed": "Calon PPR Analisis Menggunakan Sumber Radiasi Pengion",
                     },
                 ],
                 app,
                 train_doc,
             )
         }
-        self.assertEqual(policy_rows["Informasi Pelatihan"]["status"], "INFO")
-        self.assertEqual(policy_rows["Informasi Pelatihan"]["expected"], "—")
-        self.assertIsNone(policy_rows["Informasi Pelatihan"]["score"])
+        self.assertEqual(policy_rows["Profesi / Keahlian"]["status"], "REVIEW")
 
         # Non-training documents (e.g. ASSIGNMENT) still mark "Calon PPR" as REVIEW.
         assign_text = "SURAT PENUGASAN\nDengan ini menugaskan kepada:\nNama: Juviandy\nSebagai Calon PPR Analisis"

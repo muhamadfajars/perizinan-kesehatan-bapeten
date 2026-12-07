@@ -43,6 +43,28 @@ def _expand_institution_abbr(value: str) -> str:
     return t
 
 
+THRESHOLD_POLICY = {
+    # Tingkat I: 100% (identik setelah normalisasi)
+    "serial": {"tier": 1, "match": 100, "mismatch_below": 100, "label": "100%"},
+    "date": {"tier": 1, "match": 100, "mismatch_below": 100, "label": "100%"},
+    "number": {"tier": 1, "match": 100, "mismatch_below": 100, "label": "100%"},
+    # Tingkat II: >= 90%, MISMATCH < 65%
+    "person_name": {"tier": 2, "match": 90, "mismatch_below": 65, "label": "≥ 90%"},
+    "role": {"tier": 2, "match": 90, "mismatch_below": 65, "label": "≥ 90%"},
+    "brand": {"tier": 2, "match": 90, "mismatch_below": 65, "label": "≥ 90%"},
+    "model": {"tier": 2, "match": 90, "mismatch_below": 65, "label": "≥ 90%"},
+    # Tingkat III: >= 85%, MISMATCH < 60%
+    "institution": {"tier": 3, "match": 85, "mismatch_below": 60, "label": "≥ 85%"},
+    "address": {"tier": 3, "match": 85, "mismatch_below": 60, "label": "≥ 85%"},
+}
+
+
+def threshold_label_for_kind(kind: str):
+    """Return display threshold string ('100%', '≥ 90%', '≥ 85%') for a field kind."""
+    policy = THRESHOLD_POLICY.get(kind)
+    return policy["label"] if policy else None
+
+
 def compare(expected, observed, kind="text"):
     if not expected:
         return "INFO", None, "Tidak ada acuan pada formulir; hanya ditampilkan."
@@ -73,11 +95,31 @@ def compare(expected, observed, kind="text"):
         def role(value):
             if re.search(r"\bPPR\b|petugas\s*proteksi\s*radiasi", value, re.I):
                 return "ppr"
+            if re.search(
+                r"\bradiografer\b(?:\s*(?:level\s*\d+|terampil|mahir|penyelia|ahli(?:\s+(?:pertama|muda|madya))?))?\b",
+                value,
+                re.I,
+            ):
+                return "radiografer"
             if re.search(r"\boperator\b", value, re.I):
                 return "operator"
             return norm(value)
 
         a, b = role(expected), role(observed)
+        if a == b == "radiografer" and norm(expected) != norm(observed):
+            return (
+                "MATCH",
+                95,
+                "Profesi Radiografer sesuai; dokumen mencantumkan jenjang kompetensi.",
+            )
+        if a == "ppr" and re.search(
+            r"radiologi\s+diagnostik\s+dan\s+atau\s+intervensional", observed, re.I
+        ):
+            return (
+                "MATCH",
+                95,
+                "Lingkup keahlian PPR sesuai dengan formulir.",
+            )
         if a == b == "ppr" and norm(expected) != norm(observed):
             scopes = {"analisis", "radiografi", "medik", "industri"}
             left = set(re.findall(r"\w+", expected.lower())) & scopes
@@ -99,9 +141,16 @@ def compare(expected, observed, kind="text"):
             if norm(expected) == norm(observed):
                 return "MATCH", 100, "Nilai sesuai setelah normalisasi format."
             return "MATCH", 98, "Nama petugas sesuai; variasi gelar akademik/profesi diabaikan."
+        sim = round(person_similarity(expected, observed) * 100, 1)
+        if sim < THRESHOLD_POLICY["person_name"]["mismatch_below"]:
+            return (
+                "MISMATCH",
+                sim,
+                "Nama inti petugas pada dokumen berbeda jauh dari formulir.",
+            )
         return (
             "REVIEW",
-            round(person_similarity(expected, observed) * 100, 1),
+            sim,
             "Ada perbedaan nilai nama inti petugas; periksa bukti sumber.",
         )
     if a == b:
@@ -123,7 +172,13 @@ def compare(expected, observed, kind="text"):
         status, eq_score, note = evaluate_exposure_field(field_key, expected, observed)
         return status, eq_score, note or "Ada perbedaan nilai; periksa bukti sumber."
     score = similarity(a, b)
-    if kind == "institution" and score >= 90:
+    if kind == "role":
+        if score >= THRESHOLD_POLICY["role"]["match"]:
+            return "MATCH", score, "Keahlian/kualifikasi sesuai dengan formulir."
+        if score < THRESHOLD_POLICY["role"]["mismatch_below"]:
+            return "MISMATCH", score, "Keahlian/kualifikasi pada dokumen berbeda dari formulir."
+        return "REVIEW", score, "Ada perbedaan rincian keahlian/kualifikasi; periksa bukti sumber."
+    if kind == "institution" and score >= THRESHOLD_POLICY["institution"]["match"]:
         return (
             "MATCH",
             score,
@@ -250,7 +305,9 @@ def compare_institution(expected, observed, score):
         if (core_list_a and core_list_b)
         else 0.0
     )
-    if words_a and words_b and not fuzzy_shared and not acronym_match and core_sim < 55.0:
+    if (words_a and words_b and not fuzzy_shared and not acronym_match and core_sim < 55.0) or (
+        score < THRESHOLD_POLICY["institution"]["mismatch_below"] and not acronym_match
+    ):
         return ("MISMATCH", score, "Nama instansi pada dokumen berbeda dari formulir.")
     return ("REVIEW", score, "Ada perbedaan penulisan nama instansi; periksa bukti sumber.")
 
@@ -343,10 +400,14 @@ def _same_street_with_initials(raw_a: str, raw_b: str) -> bool:
     mid_a, mid_b = ta[1:-2], tb[1:-2]
     if not mid_a or not mid_b:
         return False
-    honorifics = {"h", "hj"}
+    honorifics = {"h", "hj", "dr", "prof", "ir", "drs"}
     filt_a = [t for t in mid_a if t not in honorifics]
     filt_b = [t for t in mid_b if t not in honorifics]
-    if not filt_a or not filt_b or len(filt_a) != len(filt_b):
+    if not filt_a or not filt_b:
+        return False
+    if filt_a == filt_b:
+        return True
+    if len(filt_a) != len(filt_b):
         return False
     return all(
         wa == wb or (min(len(wa), len(wb)) == 1 and wa[0] == wb[0])
@@ -373,11 +434,12 @@ def compare_address(expected, observed):
         cleaned = re.sub(r"\([^)]*\)", " ", value) if strip_parens else value
         # Preserve decimal commas inside KM markers (e.g. "KM 5,2") before comma-splitting street names.
         cleaned = re.sub(r"(\d),(\d)", r"\1.\2", cleaned)
+        cleaned = re.sub(r"([a-z])no[,.:]?(\d)", r"\1 No. \2", cleaned, flags=re.I)
         normalized = re.sub(r"\bkomp(?:lek[s]?)?\b\.?", "komplek", cleaned, flags=re.I)
         normalized = re.sub(r"\b(?:gdg|gd)\b\.?", "gedung", normalized, flags=re.I)
         stop_tail = r"(?=,|\bno(?:mor)?\.?\s*(?::\s*)?\d|\b(?:rt|rw|kel(?:urahan)?|kec(?:amatan)?|kab(?:upaten)?|kota|prov(?:insi)?)\b|$)"
         hit = re.search(
-            r"\b(?:jln?(?:\.\s*|\s+)|jalan\s+)(.+?)" + stop_tail, normalized, re.I
+            r"\b(?:jln?(?:\.\s*|\s+)|ji\.\s*|jalan\s+)(.+?)" + stop_tail, normalized, re.I
         )
         if hit:
             return ("street", norm(hit.group(1)), hit.group(1))
@@ -447,6 +509,19 @@ def compare_address(expected, observed):
                 "MATCH",
                 effective_score,
                 "Komponen utama alamat sesuai; dokumen mencantumkan rincian wilayah (desa/kecamatan) yang lebih lengkap.",
+            )
+        # Practice addresses on SIP often state "<Clinic Name> Jl. <Street>" without repeating city/province.
+        street_toks_a = address_tokens(a_raw) - _ADDRESS_GENERIC_TOKENS if a_raw else set()
+        if (
+            len(street_toks_a) >= 2
+            and not admin_b
+            and not addr_nums_a
+            and street_toks_a <= right
+        ):
+            return (
+                "MATCH",
+                max(score, 85.0),
+                "Nama jalan sesuai dengan Alamat Proyek pada formulir; kota/provinsi tidak tercantum lengkap pada dokumen.",
             )
 
     loc_a = left - _ADDRESS_GENERIC_TOKENS

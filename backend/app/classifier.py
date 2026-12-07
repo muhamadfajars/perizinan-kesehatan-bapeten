@@ -84,11 +84,6 @@ CONTENT_PATTERNS: list[tuple[str, str, Optional[str]]] = [
         "Surat Penugasan / Keterangan Kerja",
     ),
     (
-        r"(?i)SERTIFIKAT\s+PELATIHAN|TRAINING\s+CERTIFICATE|SAFETY\s+RADIATION\s+TRAINING",
-        "personel",
-        "Sertifikat Pelatihan",
-    ),
-    (
         r"(?i)SERTIFIKAT\s+KOMPETENSI|SERTIFIKAT\s+LULUS\s+UJI\s+KOMPETENSI|COMPETENCY\s+CERTIFICATE",
         "personel",
         "Sertifikat Kompetensi PPR",
@@ -267,8 +262,8 @@ def classify_by_content(
             )
         return (
             "personel",
-            "Sertifikat Pelatihan",
-            "Judul sertifikat dan keterangan pelatihan personel ditemukan",
+            "Sertifikat Kompetensi PPR",
+            "Judul sertifikat dan keterangan kompetensi personel ditemukan",
         )
     if (
         re.search(r"(?im)^\s*(?:LAPORAN\s+(?:HASIL\s+)?)?.*UJI\s+PAPARAN\s+RADIASI\b", text[:1200])

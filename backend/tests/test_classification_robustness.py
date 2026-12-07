@@ -23,14 +23,14 @@ class ClassificationRobustnessTests(unittest.TestCase):
         self.assertEqual(result2["subtype"], "Surat Penugasan / Keterangan Kerja")
 
     def test_training_certificate_is_not_its_management_course(self):
-        text = "SERTIFIKAT PELATIHAN\nTelah mengikuti pelatihan PPR\fDAFTAR UNIT KOMPETENSI\nSISTEM MANAJEMEN"
-        self.assertEqual(classify_by_content(text)[:2], ("personel", "Sertifikat Pelatihan"))
+        text = "SERTIFIKAT KOMPETENSI\nTelah lulus uji kompetensi PPR\fDAFTAR UNIT KOMPETENSI\nSISTEM MANAJEMEN"
+        self.assertEqual(classify_by_content(text)[:2], ("personel", "Sertifikat Kompetensi PPR"))
         self.assertIsNone(classify_by_content(text.split("\f")[1])[0])
 
     def test_same_page_training_and_work_permit_is_ambiguous(self):
         self.assertIsNone(
             classify_by_content(
-                "SERTIFIKAT PELATIHAN\nTelah mengikuti pelatihan PPR\nIzin Bekerja Petugas Fasilitas Radiasi"
+                "SERTIFIKAT KOMPETENSI\nTelah mengikuti uji kompetensi PPR\nIzin Bekerja Petugas Fasilitas Radiasi"
             )[0]
         )
 

@@ -9,7 +9,7 @@ from ..analysis.constants import FIELDS
 from .reader import read_document, rescue_kop_address
 from .extraction import extract_records, metadata, norm, _serial_core
 from .evidence import information
-from .matching import compare, choose, date_key
+from .matching import compare, threshold_label_for_kind, choose, date_key
 
 
 def _has_institution_conflict(expected, best, found):
@@ -56,6 +56,18 @@ def make_row(
             "REVIEW",
             "Beberapa nilai berbeda ditemukan untuk data yang sama; perlu pemeriksaan.",
         )
+    threshold_label = threshold_label_for_kind(kind) if status != "INFO" else None
+    detail = {
+        "type": "protection",
+        "group": group,
+        "required": required,
+        "images": images,
+        "heading": field,
+        "evidence": evidence,
+        "pages": list(dict.fromkeys(e["page"] for e in evidence)),
+    }
+    if threshold_label:
+        detail["threshold"] = threshold_label
     return {
         "id": uuid.uuid4().hex,
         "field": field,
@@ -67,15 +79,7 @@ def make_row(
         "page": evidence[0]["page"] if evidence else None,
         "quote": evidence[0].get("quote", "") if evidence else "",
         "note": " ".join(filter(None, [note, reason])),
-        "detail": {
-            "type": "protection",
-            "group": group,
-            "required": required,
-            "images": images,
-            "heading": field,
-            "evidence": evidence,
-            "pages": list(dict.fromkeys(e["page"] for e in evidence)),
-        },
+        "detail": detail,
     }
 
 

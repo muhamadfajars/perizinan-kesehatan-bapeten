@@ -266,23 +266,41 @@
 }
 
 .matching-status {
-  font-weight: 600;
-  font-size: 13px;
-  letter-spacing: normal;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 78px;
+  padding: 3px 9px;
+  border-radius: 6px;
+  font-weight: 700;
+  font-size: 11.5px;
+  letter-spacing: 0.03em;
   white-space: nowrap;
 }
 
 .status-text-match {
-  color: #148b5a;
+  color: #065f46;
+  background: #e6f8ec;
+  border: 1px solid #ccefd9;
 }
 
 .status-text-review,
 .status-text-missing {
-  color: #bd7c00;
+  color: #92400e;
+  background: #fef3c7;
+  border: 1px solid #f5dfa0;
 }
 
 .status-text-mismatch {
-  color: #c8404d;
+  color: #9f1239;
+  background: #ffe4e6;
+  border: 1px solid #f8c8ce;
+}
+
+.status-text-info {
+  color: #475569;
+  background: #f1f5f9;
+  border: 1px solid #dce3ec;
 }
 
 .matching-extras {

@@ -485,7 +485,7 @@ def _multi_worker_dose_rows(parsed, rows, application, doc, records, holders):
             expected_name,
             " / ".join(values),
             evidence,
-            kind="text",
+            kind="person_name",
             required=True,
             conflict=len(values) > 1,
         )
@@ -560,6 +560,18 @@ def enrich(parsed, rows, application, doc, *, today=None):
     if warnings:
         doc["_uncacheable"] = True
     if len(holders) != 1 or warnings:
+        # Collective DOSE tables: if conditional_rows already matched 2+ distinct form workers
+        # and LLM found no prose holder, keep those matched table rows without downgrading to REVIEW.
+        matched_dose_names = [
+            r
+            for r in rows
+            if r.get("field") == "Nama"
+            and r.get("status") == "MATCH"
+            and (r.get("detail") or {}).get("person_id")
+        ]
+        if dtype == "DOSE" and len(holders) == 0 and len(matched_dose_names) >= 2:
+            return rows
+
         linked_person = None
         if len(holders) == 1:
             candidate_name = next(iter(holders.values()))
@@ -639,8 +651,7 @@ def enrich(parsed, rows, application, doc, *, today=None):
     ]
     today = today or datetime.now(ZoneInfo("Asia/Jakarta")).date()
     dtype = parsed.get("document_type")
-    is_training = dtype == "TRAINING" or doc.get("subtype") == "Sertifikat Pelatihan"
-    role_field = "Informasi Pelatihan" if is_training else "Profesi / Keahlian"
+    role_field = "Profesi / Keahlian"
     for field, kind, expected in (
         ("Nama", "holder", expected_name),
         (role_field, "role", expected_role),
@@ -656,14 +667,14 @@ def enrich(parsed, rows, application, doc, *, today=None):
             continue
         if kind == "expiry" and not evidence and dtype not in PERMIT_TYPES:
             continue
-        row_expected = "" if (kind == "role" and is_training) else expected
+        row_expected = expected
         row = make_row(
             doc["id"],
             field,
             row_expected,
             " / ".join(values),
             evidence,
-            kind="role" if kind == "role" else "text",
+            kind="person_name" if kind == "holder" else ("role" if kind == "role" else "text"),
             required=kind == "holder",
             conflict=len(values) > 1,
         )
@@ -691,6 +702,26 @@ def enrich(parsed, rows, application, doc, *, today=None):
                     status="MATCH",
                     note="Nama pemilik sesuai setelah normalisasi gelar dan tanda baca; bukti sumber terverifikasi.",
                 )
+        if kind == "expiry" and not evidence:
+            det_expiry = next(
+                (
+                    r
+                    for r in rows
+                    if r.get("field") == "Masa Berlaku"
+                    and r.get("observed")
+                    and not str(r.get("observed")).startswith("Belum")
+                    and (r.get("detail") or {}).get("pages")
+                ),
+                None,
+            )
+            if det_expiry:
+                preserved = dict(det_expiry)
+                preserved.setdefault("detail", {}).update(
+                    person_id=person_key(expected_name) if via_initial else owner_key,
+                    person_name=expected_name,
+                )
+                result.append(preserved)
+                continue
         if kind != "holder" and not evidence:
             row.update(
                 status="REVIEW" if dtype in PERMIT_TYPES else "INFO",
@@ -701,12 +732,6 @@ def enrich(parsed, rows, application, doc, *, today=None):
                     if dtype in PERMIT_TYPES
                     else "Informasi kondisional belum memiliki bukti yang terhubung dengan pemilik."
                 ),
-            )
-        elif kind == "role" and is_training:
-            row.update(
-                status="INFO",
-                score=None,
-                note="Informasi pelatihan pada Sertifikat Pelatihan ditampilkan sebagai informasi dokumen.",
             )
         if kind == "expiry" and evidence:
             dates = {d["date"] for value in values for d in find_all_dates(value)}

@@ -178,12 +178,14 @@ def evaluate_exposure_field(field_key: str, expected: str, observed: str, *, bra
     if field_key.startswith("merk"):
         if exp_norm == obs_norm or _same_brand(exp, obs):
             return ("MATCH", 100.0, "")
+        if seq_score >= 90.0:
+            return ("MATCH", seq_score, "Merek sesuai setelah toleransi ejaan.")
         exp_set, obs_set = set(_tokens(exp)), set(_tokens(obs))
         common = exp_set & obs_set
         token_set_score = fuzz.token_set_ratio(exp.casefold(), obs.casefold())
         if (
             common
-            and (obs_set <= exp_set or exp_set <= obs_set or token_set_score >= 80 or seq_score >= 70)
+            and (obs_set <= exp_set or exp_set <= obs_set or token_set_score >= 80 or seq_score >= 65)
         ):
             return (
                 "REVIEW",
