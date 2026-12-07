@@ -501,3 +501,29 @@ class PersonnelPolicyTests(unittest.TestCase):
         self.assertEqual(addr["expected"], "—")
         self.assertIsNone(addr["score"])
         self.assertIn("RSUD Contoh", addr["observed"])
+
+    def test_rapidocr_rescue_updates_nested_document_pages_without_mutation(self):
+        from unittest.mock import MagicMock, patch
+        from app.analysis.personnel import _is_ocr_page, _rapidocr_rescue_personnel_pages
+
+        nested = [{"name": "sk.pdf", "pages": [{"page": 1, "method": "OCR", "text": "garbled"}]}]
+        self.assertTrue(_is_ocr_page(nested[0]))
+
+        fake_page = MagicMock()
+        fake_page.get_pixmap.return_value.tobytes.return_value = b"png"
+        fake_doc = MagicMock()
+        fake_doc.__enter__.return_value = [fake_page]
+        fake_doc.__len__.return_value = 1
+
+        with patch("fitz.open", return_value=fake_doc), patch(
+            "app.ocr_fallback.run_rapidocr_png", return_value="Clean RapidOCR Line\nSecond Line"
+        ):
+            rescued = _rapidocr_rescue_personnel_pages("/tmp/sk.pdf", nested)
+
+        self.assertTrue(rescued)
+        self.assertEqual(rescued[0]["pages"][0]["method"], "RAPIDOCR")
+        self.assertEqual(rescued[0]["pages"][0]["text"], "Clean RapidOCR Line\nSecond Line")
+        self.assertEqual(rescued[0]["pages"][0]["native_text"], "Clean RapidOCR Line\nSecond Line")
+        self.assertEqual(rescued[0]["pages"][0]["lines"], ["Clean RapidOCR Line", "Second Line"])
+        self.assertEqual(nested[0]["pages"][0]["method"], "OCR")
+        self.assertEqual(nested[0]["pages"][0]["text"], "garbled")

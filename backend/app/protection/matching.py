@@ -93,7 +93,7 @@ def compare(expected, observed, kind="text"):
             )
 
         def role(value):
-            if re.search(r"\bPPR\b|petugas\s*proteksi\s*radiasi", value, re.I):
+            if re.search(r"\bPPR\b|petugas(?:\s+[^\s]{1,2})?\s*proteksi\s*radiasi", value, re.I):
                 return "ppr"
             if re.search(
                 r"\bradiografer\b(?:\s*(?:level\s*\d+|terampil|mahir|penyelia|ahli(?:\s+(?:pertama|muda|madya))?))?\b",

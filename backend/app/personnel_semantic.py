@@ -19,12 +19,12 @@ Isi per record:
 - role: profesi/keahlian/klasifikasi/jabatan pemilik yang tertulis di rentang bukti (kosongkan string jika tidak ada). Jangan ambil jabatan penandatangan atau daftar materi pelatihan.
 - Pada dokumen izin, profesi/klasifikasi dapat ditulis sebagai satu baris tepat di bawah nomor izin tanpa label 'profesi'; ambil jika tata letaknya menghubungkannya dengan pemilik dan sertakan seluruh konteks itu dalam rentang bukti.
 - expiry: salin teks mentah tanggal akhir masa berlaku sertifikat/izin milik pemilik (kosongkan string jika tidak ada, jika hanya tanggal terbit/lahir/ujian/pelatihan, jika hanya durasi seperti '5 tahun sejak ...', atau jika hanya periode pemantauan dosis TLD/zero check). Bila ada rentang tanggal berlaku, salin rentang lengkap.
-- start_line dan end_line (inklusif): rentang nomor baris sumber yang HARUS menyertakan baris label konteks pemilik (mis. 'Nama / Name', 'Nama Pekerja Radiasi', 'Dengan ini menugaskan kepada', 'memberikan sertifikat kepada', 'herewith CERTIFY that', 'Dengan ini menyatakan bahwa', 'Awarded/Presented to', atau bila tanpa label, sertakan baris keterangan penerima seperti 'Telah mengikuti' / 'has participated') SAMPAI baris nama pemilik (serta baris role dan expiry bila diisi). Untuk tabel pemantauan dosis, mulailah start_line dari baris header kolom 'Nama Pekerja Radiasi' sampai baris nama pekerjanya. Nomor baris hanya penanda, bukan isi dokumen.
+- start_line dan end_line (inklusif): rentang nomor baris sumber yang HARUS menyertakan baris label konteks pemilik (mis. 'Nama / Name', 'Nama Pekerja Radiasi', 'Dengan ini menugaskan kepada', 'memberikan sertifikat kepada', 'herewith CERTIFY that', 'Dengan ini menyatakan bahwa', 'Awarded/Presented to', atau bila tanpa label, sertakan baris keterangan penerima seperti 'Telah mengikuti' / 'has participated') SAMPAI baris nama pemilik (serta baris role dan expiry bila diisi). Untuk tabel pemantauan dosis atau tabel lampiran SK penunjukan (mis. kolom 'NAMA/NIK' dan 'JABATAN'), mulailah start_line dari baris header kolom tabel sampai baris nama & jabatan masing-masing petugas; ambil jabatan setiap petugas dari barisnya sendiri, bukan dari judul SK. Nomor baris hanya penanda, bukan isi dokumen.
 Jika ada beberapa pemilik berbeda pada halaman yang sama, keluarkan semua pemiliknya. Jika benar-benar tidak ada pemilik yang terbaca, kembalikan records kosong."""
 
 VALIDITY = re.compile(r"berlaku|berakhir|valid\s*(?:until|through|to)|expir\w*|hingga|sampai", re.I)
 HOLDER_ANCHOR = re.compile(
-    r"(?<!atas\s)\bnama\b|\bname\b|kepada|certif(?:y|ies|ied)|menyatakan|menerangkan|"
+    r"(?<!atas\s)\bnama\b|\bnama\s*[/|i1l]?\s*nik\b|\bname\b|kepada|certif(?:y|ies|ied)|menyatakan|menerangkan|"
     r"menunjuk|mengangkat|menugaskan|menetapkan|pemegang|penerima|pekerja|karyawan|"
     r"\bpeserta\b|\bholder\b|\brecipient\b|"
     r"(?:awarded|presented|granted|issued)\s+to\b|conferred\s+(?:upon|to)\b",
@@ -55,7 +55,8 @@ SIGNER_TITLE_NEAR_NAME = re.compile(
     re.I,
 )
 TABLE_HOLDER_HEADER = re.compile(
-    r"\bnama\s+(?:pekerja(?:\s+radiasi)?|personel|petugas|pemakai|peserta|karyawan)\b",
+    r"\bnama\s+(?:pekerja(?:\s+radiasi)?|personel|petugas|pemakai|peserta|karyawan)\b|"
+    r"\bnama\s*[/|i1l]?\s*nik\b|\bnama\b.{0,20}\bjabatan\b",
     re.I,
 )
 TABLE_SECTION_BARRIER = re.compile(
@@ -268,8 +269,33 @@ def _extend_holder_lines(lines, start, end, person):
     """Include immediate intro/predicate lines when the model clipped right around the name."""
     base = "\n".join(lines[start - 1 : end])
     target = compact(person)
-    if not target or target.casefold() not in compact(base).casefold():
+    if not target:
         return base
+    if target.casefold() not in compact(base).casefold():
+        if 1 <= start <= len(lines) and TABLE_HOLDER_HEADER.search(compact(lines[start - 1])):
+            for row_idx in range(start, min(len(lines), start + 18)):
+                row_line = compact(lines[row_idx])
+                if not row_line:
+                    continue
+                if TABLE_SECTION_BARRIER.search(row_line):
+                    break
+                if target.casefold() in row_line.casefold():
+                    candidate = "\n".join(lines[start - 1 : row_idx + 1])
+                    if len(compact(candidate)) <= 2500:
+                        return candidate
+                    break
+        snapped = None
+        for delta in (1, -1, 2, -2):
+            cand_idx = (start - 1) + delta
+            if 0 <= cand_idx < len(lines) and target.casefold() in compact(lines[cand_idx]).casefold():
+                snapped = (cand_idx, delta)
+                break
+        if snapped is None:
+            return base
+        cand_idx, delta = snapped
+        start = cand_idx + 1
+        end = max(start, min(len(lines), end + delta))
+        base = "\n".join(lines[start - 1 : end])
     # Step up at most 3 contiguous non-empty lines only when no explicit label/intro
     # already sits inside start..end, stopping at any signer/date/predicate barrier.
     if not HOLDER_ANCHOR.search(compact(base)):
@@ -421,7 +447,7 @@ def recover(pages):
                 "Pemilik dan informasi dokumen personel",
                 numbered,
                 INSTRUCTION,
-                output_limit=450,
+                output_limit=600,
             )
         except Exception as exc:
             warnings.append(f"Pembacaan LLM personel belum selesai ({type(exc).__name__}).")
@@ -616,6 +642,140 @@ def _multi_worker_dose_rows(parsed, rows, application, doc, records, holders):
     return name_rows + [r for r in rows if r["field"] != "Nama"]
 
 
+def _multi_worker_assignment_rows(parsed, rows, application, doc, records, holders):
+    """Validate every Form worker listed in a collective ASSIGNMENT/SK document with per-person roles."""
+    dtype = parsed.get("document_type")
+    personnel = application.get("personnel", [])
+    grouped = {}
+    for holder_key, holder_name in holders.items():
+        matched_person, via_initial = _unique_candidate_person(holder_name, personnel)
+        if not matched_person:
+            continue
+        expected_name = matched_person.get("nama") or matched_person.get("name") or ""
+        if not expected_name:
+            continue
+        pid = person_key(expected_name)
+        evidence = [
+            r for r in records if r["kind"] == "holder" and person_key(r["person"]) == holder_key
+        ]
+        role_ev = [
+            r for r in records if r["kind"] == "role" and person_key(r["person"]) == holder_key
+        ]
+        bucket = grouped.setdefault(
+            pid,
+            {
+                "expected_name": expected_name,
+                "person": matched_person,
+                "evidence": [],
+                "role_evidence": [],
+                "via_initial": True,
+            },
+        )
+        bucket["evidence"].extend(evidence)
+        bucket["role_evidence"].extend(role_ev)
+        if not via_initial:
+            bucket["via_initial"] = False
+    if not grouped:
+        return None
+    out_rows = []
+    for pid, entry in grouped.items():
+        expected_name = entry["expected_name"]
+        evidence = entry["evidence"]
+        values = list(dict.fromkeys(r["value"] for r in evidence))
+        name_row = make_row(
+            doc["id"],
+            "Nama",
+            expected_name,
+            " / ".join(values),
+            evidence,
+            kind="person_name",
+            required=True,
+            conflict=len(values) > 1,
+        )
+        name_row["detail"].update(
+            type="personnel",
+            source_label=doc.get("subtype") or dtype,
+            source_filename=doc["filename"],
+            method="llm",
+            ownership_verified=True,
+            person_id=pid,
+            person_name=expected_name,
+        )
+        if entry["via_initial"]:
+            name_row.update(
+                status="REVIEW",
+                note="Nama pada dokumen menggunakan singkatan inisial; periksa kesesuaiannya dengan data formulir.",
+            )
+        elif len({person_key(v) for v in values}) == 1:
+            name_row.update(
+                status="MATCH",
+                note="Nama pemilik sesuai setelah normalisasi gelar dan tanda baca; bukti sumber terverifikasi.",
+            )
+        out_rows.append(name_row)
+
+        role_evidence = entry["role_evidence"]
+        if role_evidence:
+            role_values = list(dict.fromkeys(r["value"] for r in role_evidence))
+            same_person_entries = [
+                p
+                for p in personnel
+                if person_key(p.get("nama") or p.get("name")) == pid
+            ]
+            selected = select_person_for_role(same_person_entries, role_values) or entry["person"]
+            expected_role = person_role(selected)
+            role_row = make_row(
+                doc["id"],
+                "Profesi / Keahlian",
+                expected_role,
+                " / ".join(role_values),
+                role_evidence,
+                kind="role",
+                required=False,
+                conflict=len(role_values) > 1,
+            )
+            role_row["detail"].update(
+                type="personnel",
+                source_label=doc.get("subtype") or dtype,
+                source_filename=doc["filename"],
+                method="llm",
+                ownership_verified=True,
+                person_id=pid,
+                person_name=expected_name,
+            )
+            out_rows.append(role_row)
+    return out_rows + [r for r in rows if r["field"] not in ("Nama", "Profesi / Keahlian")]
+
+
+def _select_candidate_pages(pages, application):
+    """For multi-page (>= 3) personnel docs, prioritize pages with tables, annexes, name labels, or form names."""
+    if len(pages) < 3:
+        return pages
+    form_keys = [
+        person_key(p.get("nama") or p.get("name"))
+        for p in (application.get("personnel") or [])
+        if isinstance(p, dict) and len(person_key(p.get("nama") or p.get("name"))) >= 4
+    ]
+    selected = []
+    for page in pages:
+        text = page.get("text") or ""
+        compact_key = re.sub(r"[^a-z0-9]", "", text.casefold())
+        has_signal = (
+            bool(TABLE_HOLDER_HEADER.search(text))
+            or bool(re.search(r"\blampiran\b", text, re.I))
+            or bool(
+                re.search(
+                    r"^\s*(?:nama(?:\s+(?:lengkap|pegawai|petugas|pekerja))?|name)\s*[:/]",
+                    text,
+                    re.I | re.M,
+                )
+            )
+            or any(fk in compact_key for fk in form_keys)
+        )
+        if has_signal:
+            selected.append(page)
+    return selected if 0 < len(selected) < len(pages) else pages
+
+
 def enrich(parsed, rows, application, doc, *, today=None):
     """Rules provide candidates; LLM verifies semantic ownership before automatic matching.
 
@@ -634,7 +794,15 @@ def enrich(parsed, rows, application, doc, *, today=None):
         for p in parsed.get("pages", [])
     ]
     pages = [p for p in pages if p["text"].strip()]
-    records, warnings = recover(pages)
+    candidate_pages = _select_candidate_pages(pages, application)
+    records, warnings = recover(candidate_pages)
+    llm_failed_candidate = any("Pembacaan LLM personel belum selesai" in w for w in warnings)
+    if (
+        len(candidate_pages) < len(pages)
+        and not llm_failed_candidate
+        and not any(r["kind"] == "holder" for r in records)
+    ):
+        records, warnings = recover(pages)
     if any(p.get('recipient_unreadable') for p in parsed.get('pages', [])):
         warnings.append(
             'Nama penerima pada gambar (mis. huruf sambung/dekoratif atau kualitas pindai rendah) belum dapat dipastikan otomatis; periksa dokumen sumber.'
@@ -672,12 +840,12 @@ def enrich(parsed, rows, application, doc, *, today=None):
                     for w in warnings
                     if "belum disertai keterangan pemilik" not in w
                 ]
-    # Multiple owners/documents require splitting; DOSE tables legitimately list multiple workers.
+    # Multiple owners/documents require splitting; DOSE tables & collective ASSIGNMENT SKs legitimately list multiple workers.
     if len(holders) == 0:
         warnings.append(
             "Nama pemilik dokumen belum dapat dipastikan secara otomatis; silakan periksa dokumen sumber."
         )
-    elif len(holders) > 1 and dtype != "DOSE":
+    elif len(holders) > 1 and dtype not in ("DOSE", "ASSIGNMENT"):
         warnings.append(
             "Terdeteksi lebih dari satu nama pemilik pada dokumen; silakan periksa atau pisahkan bila merupakan dokumen gabungan."
         )
@@ -687,6 +855,13 @@ def enrich(parsed, rows, application, doc, *, today=None):
             return multi_rows
         warnings.append(
             "Nama pekerja pada dokumen evaluasi dosis belum cocok dengan petugas pada formulir."
+        )
+    if dtype == "ASSIGNMENT" and len(holders) > 1 and not warnings:
+        multi_rows = _multi_worker_assignment_rows(parsed, rows, application, doc, records, holders)
+        if multi_rows is not None:
+            return multi_rows
+        warnings.append(
+            "Nama pekerja pada surat penugasan belum cocok dengan petugas pada formulir."
         )
     if warnings:
         doc["_uncacheable"] = True

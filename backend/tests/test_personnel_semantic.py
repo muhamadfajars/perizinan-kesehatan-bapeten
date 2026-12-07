@@ -870,3 +870,229 @@ class PersonnelSemanticTests(unittest.TestCase):
             "NIP. 197508051999121001",
         ]
         self.assertTrue(_is_nip_signer_on_page(signer_lines, "Pejabat Penandatangan"))
+
+    def test_collective_assignment_sk_validates_all_form_workers_with_own_roles(self):
+        page_text = "\n".join(
+            [
+                "Lampiran Keputusan Direktur tentang Penunjukan Petugas Proteksi Radiasi",
+                "NO NAMAINIK JABATAN",
+                "dr. H. Harkani, Sp. Rad, M. Kes Dokter Spesialis Radiologi",
+                "Arie Iswanto, A. Md Rad Petugas s Proteksi Radiasi",
+                "Nor Ridha Khallifah, A. Md. Kes Radiografer",
+                "Fitri Febrianty Radiografer",
+            ]
+        )
+        parsed = {
+            "document_type": "ASSIGNMENT",
+            "pages": [{"page": 4, "native_text": "", "ocr": [{"text": page_text}]}],
+        }
+        app = {
+            "personnel": [
+                {"nama": "dr. Harkani, Sp.Rad", "keahlian": "Dokter Spesialis Radiologi"},
+                {"nama": "Arie Iswanto", "keahlian": "Petugas Proteksi Radiasi (PPR)"},
+                {"nama": "Nor Ridha Khallifah", "keahlian": "Radiografer"},
+                {"nama": "Fitri Febrianty", "keahlian": "Radiografer"},
+            ]
+        }
+        doc = {
+            "id": "sk_kolektif",
+            "filename": "sk_penunjukan.pdf",
+            "subtype": "Surat Penugasan / Keterangan Kerja",
+        }
+        llm_records = [
+            {
+                "page": 4,
+                "person": "dr. H. Harkani, Sp. Rad, M. Kes",
+                "role": "Dokter Spesialis Radiologi",
+                "expiry": "",
+                "start_line": 2,
+                "end_line": 3,
+            },
+            {
+                "page": 4,
+                "person": "Arie Iswanto, A. Md Rad",
+                "role": "Petugas s Proteksi Radiasi",
+                "expiry": "",
+                "start_line": 2,
+                "end_line": 4,
+            },
+            {
+                "page": 4,
+                "person": "Nor Ridha Khallifah, A. Md. Kes",
+                "role": "Radiografer",
+                "expiry": "",
+                "start_line": 2,
+                "end_line": 5,
+            },
+            {
+                "page": 4,
+                "person": "Fitri Febrianty",
+                "role": "Radiografer",
+                "expiry": "",
+                "start_line": 2,
+                "end_line": 6,
+            },
+        ]
+        with patch("app.personnel_semantic.llm.request_records", return_value=llm_records):
+            base_rows = conditional_rows(parsed, [], app, doc)
+            result = enrich(parsed, base_rows, app, doc)
+
+        name_rows = [r for r in result if r["field"] == "Nama"]
+        role_rows = [r for r in result if r["field"] == "Profesi / Keahlian"]
+        self.assertEqual(len(name_rows), 4)
+        self.assertEqual(len(role_rows), 4)
+        self.assertTrue(all(r["status"] == "MATCH" for r in name_rows))
+        self.assertTrue(all(r["status"] == "MATCH" for r in role_rows))
+        nor_role = next(r for r in role_rows if r["detail"].get("person_name") == "Nor Ridha Khallifah")
+        self.assertEqual(nor_role["observed"], "Radiografer")
+
+    def test_extend_holder_lines_snaps_off_by_one_table_indices_within_two_lines(self):
+        from app.personnel_semantic import _extend_holder_lines
+
+        page_text = "\n".join(
+            [
+                "NO NAMAI NIK JABATAN",
+                "dr. H. Harkani , Sp. Rad, M. Kes Dokter Spesialis Radiologi",
+                "NIK : 6307060311710002",
+                "Arie Iswanto, A. Md Rad Petugas s Proteksi Radiasi",
+                "NIK:6203071408900001",
+                "Nor Ridha Khallifah, A. Md. Kes Radiografer",
+                "NIK :6307065109040003",
+                "Fitri Febrianty Radiografer",
+                "NIK:6203025602040001",
+            ]
+        )
+        parsed = {
+            "document_type": "ASSIGNMENT",
+            "pages": [{"page": 4, "native_text": "", "ocr": [{"text": page_text}]}],
+        }
+        app = {
+            "personnel": [
+                {"nama": "dr. Harkani, Sp.Rad", "keahlian": "Dokter Spesialis Radiologi"},
+                {"nama": "Arie Iswanto", "keahlian": "Petugas Proteksi Radiasi (PPR)"},
+                {"nama": "Nor Ridha Khallifah", "keahlian": "Radiografer"},
+                {"nama": "Fitri Febrianty", "keahlian": "Radiografer"},
+            ]
+        }
+        doc = {
+            "id": "sk_snap",
+            "filename": "sk_penunjukan.pdf",
+            "subtype": "Surat Penugasan / Keterangan Kerja",
+        }
+        # Simulate LLM returning off-by-1 line indices (1, 3, 5, 7 instead of 2, 4, 6, 8)
+        llm_records = [
+            {"page": 4, "person": "dr. H. Harkani", "role": "Dokter Spesialis Radiologi", "expiry": "", "start_line": 1, "end_line": 1},
+            {"page": 4, "person": "Arie Iswanto", "role": "Petugas s Proteksi Radiasi", "expiry": "", "start_line": 3, "end_line": 3},
+            {"page": 4, "person": "Nor Ridha Khallifah", "role": "Radiografer", "expiry": "", "start_line": 5, "end_line": 5},
+            {"page": 4, "person": "Fitri Febrianty", "role": "Radiografer", "expiry": "", "start_line": 7, "end_line": 7},
+        ]
+        with patch("app.personnel_semantic.llm.request_records", return_value=llm_records):
+            base_rows = conditional_rows(parsed, [], app, doc)
+            result = enrich(parsed, base_rows, app, doc)
+
+        name_rows = [r for r in result if r["field"] == "Nama"]
+        role_rows = [r for r in result if r["field"] == "Profesi / Keahlian"]
+        self.assertEqual(len(name_rows), 4)
+        self.assertEqual(len(role_rows), 4)
+        self.assertTrue(all(r["status"] == "MATCH" for r in name_rows))
+        self.assertTrue(all(r["status"] == "MATCH" for r in role_rows))
+
+        # Still reject a name that does not exist within ±2 lines
+        lines = page_text.splitlines()
+        self.assertEqual(_extend_holder_lines(lines, 1, 1, "Nama Tidak Ada"), "NO NAMAI NIK JABATAN")
+
+        # Also recover all 4 workers when LLM anchors every record on the table header line (1..1)
+        header_anchored = [
+            {"page": 4, "person": "dr. H. Harkani", "role": "Dokter Spesialis Radiologi", "expiry": "", "start_line": 1, "end_line": 1},
+            {"page": 4, "person": "Arie Iswanto", "role": "Petugas s Proteksi Radiasi", "expiry": "", "start_line": 1, "end_line": 1},
+            {"page": 4, "person": "Nor Ridha Khallifah", "role": "Radiografer", "expiry": "", "start_line": 1, "end_line": 1},
+            {"page": 4, "person": "Fitri Febrianty", "role": "Radiografer", "expiry": "", "start_line": 1, "end_line": 1},
+        ]
+        with patch("app.personnel_semantic.llm.request_records", return_value=header_anchored):
+            base_rows2 = conditional_rows(parsed, [], app, doc)
+            result2 = enrich(parsed, base_rows2, app, doc)
+        self.assertEqual(len([r for r in result2 if r["field"] == "Nama" and r["status"] == "MATCH"]), 4)
+        self.assertEqual(len([r for r in result2 if r["field"] == "Profesi / Keahlian" and r["status"] == "MATCH"]), 4)
+
+    def test_multipage_sk_prioritizes_candidate_annex_page_and_skips_boilerplate(self):
+        pages_text = [
+            "SURAT KEPUTUSAN DIREKTUR\nMenimbang: keselamatan radiasi.\nMengingat: UU 17/2023.",
+            "MEMUTUSKAN\nKESATU: menunjuk petugas.\nKEDUA: tugas PPR.",
+            "KETIGA: tanggung jawab.\nDitetapkan di Barabai\nDirektur RS\ndr. Annanda\nNIP. 01042023485",
+            "\n".join(
+                [
+                    "Lampiran Keputusan Direktur",
+                    "NO NAMAI NIK JABATAN",
+                    "Arie Iswanto Petugas Proteksi Radiasi",
+                    "Fitri Febrianty Radiografer",
+                ]
+            ),
+        ]
+        parsed = {
+            "document_type": "ASSIGNMENT",
+            "pages": [
+                {"page": idx + 1, "native_text": "", "ocr": [{"text": txt}]}
+                for idx, txt in enumerate(pages_text)
+            ],
+        }
+        app = {
+            "personnel": [
+                {"nama": "Arie Iswanto", "keahlian": "Petugas Proteksi Radiasi (PPR)"},
+                {"nama": "Fitri Febrianty", "keahlian": "Radiografer"},
+            ]
+        }
+        doc = {
+            "id": "sk_cand",
+            "filename": "sk_4pages.pdf",
+            "subtype": "Surat Penugasan / Keterangan Kerja",
+        }
+        llm_records = [
+            {"page": 4, "person": "Arie Iswanto", "role": "Petugas Proteksi Radiasi", "expiry": "", "start_line": 2, "end_line": 3},
+            {"page": 4, "person": "Fitri Febrianty", "role": "Radiografer", "expiry": "", "start_line": 2, "end_line": 4},
+        ]
+        with patch("app.personnel_semantic.llm.request_records", return_value=llm_records) as mock_req:
+            base_rows = conditional_rows(parsed, [], app, doc)
+            result = enrich(parsed, base_rows, app, doc)
+
+        self.assertEqual(mock_req.call_count, 1)
+        sent_pages = [p["page"] for p in mock_req.call_args[0][2]]
+        self.assertEqual(sent_pages, [4])
+        self.assertTrue(all(r["status"] == "MATCH" for r in result if r["field"] in ("Nama", "Profesi / Keahlian")))
+
+    def test_multipage_candidate_selection_falls_back_to_all_pages_when_no_holder_found(self):
+        pages_text = [
+            "SURAT TUGAS\nMenimbang ketentuan perizinan.",
+            "Dengan ini menugaskan kepada:\nAndi Pratama\nRadiografer",
+            "Lampiran jadwal piket tanpa nama petugas.",
+        ]
+        parsed = {
+            "document_type": "ASSIGNMENT",
+            "pages": [
+                {"page": idx + 1, "native_text": "", "ocr": [{"text": txt}]}
+                for idx, txt in enumerate(pages_text)
+            ],
+        }
+        app = {"personnel": [{"nama": "Budi Santoso", "keahlian": "Radiografer"}]}
+        doc = {
+            "id": "sk_fallback",
+            "filename": "sk_3pages.pdf",
+            "subtype": "Surat Penugasan / Keterangan Kerja",
+        }
+        calls = []
+
+        def fake_req(schema, task, numbered_pages, instruction, **kwargs):
+            sent = [p["page"] for p in numbered_pages]
+            calls.append(sent)
+            if sent == [3]:
+                return []
+            return [
+                {"page": 2, "person": "Andi Pratama", "role": "Radiografer", "expiry": "", "start_line": 1, "end_line": 3}
+            ]
+
+        with patch("app.personnel_semantic.llm.request_records", side_effect=fake_req):
+            base_rows = conditional_rows(parsed, [], app, doc)
+            result = enrich(parsed, base_rows, app, doc)
+
+        self.assertEqual(calls, [[3], [1, 2, 3]])
+        by_field = {r["field"]: r for r in result}
+        self.assertEqual(by_field["Nama"]["observed"], "Andi Pratama")

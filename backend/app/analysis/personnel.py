@@ -203,6 +203,8 @@ def _scope_personnel_pages(pages: list[dict], target_subtype: str) -> list[dict]
 def _is_ocr_page(p: dict) -> bool:
     if not isinstance(p, dict):
         return False
+    if isinstance(p.get("pages"), list):
+        return any(_is_ocr_page(sub) for sub in p["pages"])
     if p.get("method") == "OCR" or p.get("source") == "ocr":
         return True
     if p.get("ocr") and not str(p.get("native_text") or "").strip():
@@ -214,44 +216,71 @@ def _rapidocr_rescue_personnel_pages(path: str, pages: list[dict]) -> list[dict]
     """Re-read OCR/low-text PDF pages with local CPU RapidOCR when initial parse is incomplete."""
     if not path.lower().endswith(".pdf"):
         return []
-    ocr_pages = [p for p in pages if _is_ocr_page(p)]
-    if not ocr_pages:
-        return []
+    import copy
     import fitz
     from ..ocr_fallback import run_rapidocr_png
 
-    updated = [dict(p) for p in pages]
+    updated = copy.deepcopy(pages)
+    target_pages: list[dict] = []
+    for entry in updated:
+        if isinstance(entry, dict) and isinstance(entry.get("pages"), list):
+            for sub in entry["pages"]:
+                if _is_ocr_page(sub):
+                    target_pages.append(sub)
+        elif _is_ocr_page(entry):
+            target_pages.append(entry)
+    if not target_pages:
+        return []
+
     changed = False
     try:
         with fitz.open(path) as doc:
-            for p in ocr_pages[:4]:
-                pno = int(p.get("page") or 0)
+            for item in target_pages[:6]:
+                pno = int(item.get("page") or 0)
                 if pno < 1 or pno > len(doc):
                     continue
                 png = doc[pno - 1].get_pixmap(dpi=200, alpha=False).tobytes("png")
                 txt = (run_rapidocr_png(png) or "").strip()
                 if txt:
-                    for item in updated:
-                        if int(item.get("page") or 0) == pno:
-                            item["text"] = txt
-                            item["native_text"] = txt
-                            item["lines"] = txt.splitlines()
-                            item["ocr"] = []
-                            item["method"] = "RAPIDOCR"
-                            changed = True
-                            break
+                    item["text"] = txt
+                    item["native_text"] = txt
+                    item["lines"] = txt.splitlines()
+                    item["ocr"] = []
+                    item["method"] = "RAPIDOCR"
+                    changed = True
     except Exception:
         return []
     return updated if changed else []
 
 
-def _needs_personnel_ocr_rescue(rows: list[dict], pages: list[dict]) -> bool:
+def _needs_personnel_ocr_rescue(
+    rows: list[dict], pages: list[dict], app: dict | None = None, doc_kind: str = ""
+) -> bool:
     if not any(_is_ocr_page(p) for p in pages):
         return False
     for r in rows:
         if r.get("field") == "Nama" and r.get("status") != "MATCH":
             return True
+        if r.get("field") == "Profesi / Keahlian" and r.get("status") in ("REVIEW", "MISMATCH"):
+            return True
         if r.get("field") in ("Masa Berlaku", "Alamat Praktik") and r.get("status") == "REVIEW":
+            return True
+    if doc_kind in ("ASSIGNMENT", "DOSE") and isinstance(app, dict):
+        from ..protection.identity import person_key
+
+        form_keys = {
+            person_key(p.get("nama") or p.get("name"))
+            for p in (app.get("personnel") or [])
+            if isinstance(p, dict) and person_key(p.get("nama") or p.get("name"))
+        }
+        matched_keys = {
+            (r.get("detail") or {}).get("person_id")
+            for r in rows
+            if r.get("field") == "Nama"
+            and r.get("status") == "MATCH"
+            and (r.get("detail") or {}).get("person_id")
+        }
+        if len(matched_keys) >= 2 and len(matched_keys) < len(form_keys):
             return True
     return False
 
@@ -321,7 +350,7 @@ def _personnel(doc, app, ref):
         return out
 
     results = _run_pipeline(pages)
-    if _needs_personnel_ocr_rescue(results, pages):
+    if _needs_personnel_ocr_rescue(results, pages, app, kinds.get(subtype, "")):
         rapid_pages = _rapidocr_rescue_personnel_pages(file_path, pages)
         if rapid_pages:
             rapid_results = _run_pipeline(rapid_pages)
