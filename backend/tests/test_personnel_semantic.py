@@ -801,3 +801,72 @@ class PersonnelSemanticTests(unittest.TestCase):
         self.assertFalse(period.get("detail", {}).get("review_required"))
         for r in result:
             self.assertNotIn("dokumen gabungan", (r.get("note") or "").lower())
+
+    def test_two_column_sib_rejects_nip_signer_and_recovers_labelled_holder(self):
+        page_text = "\n".join(
+            [
+                "No. SIB / Working Permit Number",
+                "408111.223.20.260626",
+                "PPR Radiologi Diagnostik dan atau Intervensional",
+                "Nama / Name Direktur Perizinan Fasilitas Radiasi",
+                "a.n. KEPALA BAPETEN / p.p. Chairman of BAPETEN",
+                "Mufri Yusra",
+                "Berlaku s.d / Valid Until",
+                "25 Juni 2031",
+                "Asep Sae!",
+                "S.Si., M.T.",
+                "NIP. 197508051999121001",
+            ]
+        )
+        parsed = {
+            "document_type": "SIB",
+            "pages": [{"page": 1, "native_text": "", "ocr": [{"text": page_text}]}],
+        }
+        app = {
+            "personnel": [
+                {"nama": "Mufri Yusra", "keahlian": "Petugas Proteksi Radiasi (PPR)"},
+            ]
+        }
+        doc = {"id": "sib_2col", "filename": "sib_mufri.pdf", "subtype": "Surat Izin Bekerja (SIB)"}
+        # Simulate LLM mistakenly picking the NIP-followed signer at the bottom.
+        llm_records = [
+            {
+                "page": 1,
+                "person": "Asep Sae!",
+                "role": "PPR Radiologi Diagnostik dan atau Intervensional",
+                "expiry": "25 Juni 2031",
+                "start_line": 3,
+                "end_line": 9,
+            }
+        ]
+        with patch("app.personnel_semantic.llm.request_records", return_value=llm_records):
+            base_rows = conditional_rows(parsed, [], app, doc)
+            result = enrich(parsed, base_rows, app, doc)
+
+        by_field = {r["field"]: r for r in result}
+        self.assertEqual(by_field["Nama"]["status"], "MATCH")
+        self.assertEqual(by_field["Nama"]["expected"], "Mufri Yusra")
+        self.assertEqual(by_field["Nama"]["observed"], "Mufri Yusra")
+        self.assertEqual(by_field["Profesi / Keahlian"]["status"], "MATCH")
+        self.assertEqual(by_field["Masa Berlaku"]["observed"], "25/06/2031")
+        self.assertEqual(by_field["Masa Berlaku"]["status"], "INFO")
+
+    def test_pns_recipient_with_nip_biodata_is_not_rejected_as_signer(self):
+        from app.personnel_semantic import _is_nip_signer_on_page
+
+        pns_lines = [
+            "Dengan ini menugaskan kepada:",
+            "Nama : Budi Santoso",
+            "NIP : 198501012010011001",
+            "Jabatan : Radiografer",
+        ]
+        self.assertFalse(_is_nip_signer_on_page(pns_lines, "Budi Santoso"))
+
+        signer_lines = [
+            "Jakarta, 26 Juni 2026",
+            "a.n. KEPALA BAPETEN",
+            "Pejabat Penandatangan",
+            "S.Si., M.T.",
+            "NIP. 197508051999121001",
+        ]
+        self.assertTrue(_is_nip_signer_on_page(signer_lines, "Pejabat Penandatangan"))

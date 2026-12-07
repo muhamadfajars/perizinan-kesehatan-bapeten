@@ -13,7 +13,7 @@ from .protection.service import make_row
 INSTRUCTION = """Baca dokumen personel yang diberi nomor baris L1, L2, dst.
 Identifikasi HANYA PEMILIK/PENERIMA sertifikat, pemegang izin bekerja (SIB), orang yang ditunjuk/diangkat, atau pekerja radiasi yang dipantau dosisnya.
 JANGAN keluarkan penandatangan, direktur/pimpinan perusahaan di bagian 'Yang bertanda tangan di bawah ini' atau tanda tangan bawah, pejabat penerbit BAPETEN ('a.n. Kepala BAPETEN', 'Direktur Perizinan', atau nama ber-NIP), kepala lab, instruktur/penguji, atau 'Director' penandatangan di bagian bawah tanggal/kota penerbitan.
-Pada SIB/Sertifikat BAPETEN dua kolom, baris jabatan penandatangan sering terselip di antara 'Nama / Name' dan nama pemilik tepat di bawahnya; pemilik adalah nama tepat di bawah 'Nama / Name', bukan pejabat ber-NIP di bagian bawah.
+Pada SIB/Sertifikat BAPETEN dua kolom, baris jabatan penandatangan sering terselip di antara 'Nama / Name' dan nama pemilik tepat di bawahnya; pemilik adalah nama tepat di bawah 'Nama / Name', bukan pejabat ber-NIP di bagian bawah. JANGAN pernah memilih nama yang diikuti 'NIP.' (atau 'N1P.') di 1-2 baris bawahnya sebagai pemilik pada SIB/SIP/Sertifikat karena itu adalah pejabat penandatangan.
 Isi per record:
 - person: salin nama mentah pemilik saja (tanpa jabatan atau kalimat).
 - role: profesi/keahlian/klasifikasi/jabatan pemilik yang tertulis di rentang bukti (kosongkan string jika tidak ada). Jangan ambil jabatan penandatangan atau daftar materi pelatihan.
@@ -66,10 +66,92 @@ TABLE_SECTION_BARRIER = re.compile(
     re.I,
 )
 PERMIT_NUMBER_LABEL = re.compile(
-    r"(?:no\.?|nomor)\s*(?:sib|sip|izin)|working\s+permit\s+number|licen[cs]e\s+number",
+    r"(?:no\.?|nomor)\s*(?:s[i1l]b|s[i1l]p|izin)|working\s+permit\W+number|licen[cs]e\W+number",
     re.I,
 )
-NAME_LABEL = re.compile(r"\bnama\s*(?:/\s*name)?\b|\bname\b", re.I)
+NAME_LABEL = re.compile(r"(?<!atas\s)\bnama\s*(?:/\s*name)?\b|\bname\b", re.I)
+NIP_LINE_RE = re.compile(r"\bN[I1l]P\.?\s*[:.]?\s*\d{6,}", re.I)
+RECIPIENT_NAME_LINE_RE = re.compile(
+    r"^\s*(?:nama(?:\s+(?:lengkap|pegawai|petugas|pekerja))?|name)\s*[:/]",
+    re.I,
+)
+RECIPIENT_FOLLOWUP_RE = re.compile(
+    r"\b(?:jabatan|pangkat|golongan|unit\s+kerja|tempat(?:/|\s*,?\s*)t(?:gl|anggal)\s+lahir|alamat)\b",
+    re.I,
+)
+
+
+def _is_nip_signer_on_page(lines, person):
+    """Return True when every occurrence of person on the page sits in a signature block followed by NIP."""
+    target = compact(person).casefold()
+    if not target or not lines:
+        return False
+    nonempty = [compact(line) for line in lines if compact(line)]
+    hits = [idx for idx, line in enumerate(nonempty) if target in line.casefold()]
+    if not hits:
+        return False
+    for idx in hits:
+        line = nonempty[idx]
+        prev_line = nonempty[idx - 1] if idx > 0 else ""
+        # Recipient biodata blocks (e.g. SK Penunjukan PNS: 'Nama : ... \n NIP : ... \n Jabatan : ...')
+        # start with an explicit 'Nama :' label and are followed by biodata fields.
+        if RECIPIENT_NAME_LINE_RE.search(line) or (
+            RECIPIENT_NAME_LINE_RE.search(prev_line)
+            and not SIGNER_TITLE_NEAR_NAME.search(prev_line)
+        ):
+            return False
+        next_two = nonempty[idx + 1 : idx + 3]
+        nip_offset = next((off for off, nxt in enumerate(next_two) if NIP_LINE_RE.search(nxt)), None)
+        if nip_offset is None:
+            return False
+        after_nip = nonempty[idx + 1 + nip_offset + 1 : idx + 1 + nip_offset + 3]
+        if any(RECIPIENT_FOLLOWUP_RE.search(nxt) for nxt in after_nip):
+            return False
+    return True
+
+
+def _recover_labelled_form_holder(pages, people):
+    """Recover a unique form worker anchored right under 'Nama / Name' when 2-column OCR confused the LLM."""
+    if not pages or not people:
+        return None
+    matches = {}
+    for page in pages:
+        lines = [compact(line) for line in page["text"].splitlines() if compact(line)]
+        for name_idx, line in enumerate(lines):
+            if not NAME_LABEL.search(line):
+                continue
+            window_end = min(len(lines), name_idx + 5)
+            for cand_idx in range(name_idx, window_end):
+                cand_line = lines[cand_idx]
+                if not cand_line or NIP_LINE_RE.search(cand_line):
+                    continue
+                cand_key = person_key(cand_line)
+                if not cand_key:
+                    continue
+                for person in people:
+                    expected = compact(person.get("nama") or person.get("name"))
+                    exp_key = person_key(expected)
+                    if not exp_key or len(exp_key) < 4:
+                        continue
+                    if exp_key == cand_key or (
+                        exp_key in cand_key and len(exp_key) / len(cand_key) >= 0.45
+                    ):
+                        if _is_nip_signer_on_page(lines, expected):
+                            continue
+                        matches.setdefault(
+                            exp_key,
+                            {
+                                "kind": "holder",
+                                "page": page["page"],
+                                "person": cand_line if cand_key == exp_key else expected,
+                                "value": cand_line if cand_key == exp_key else expected,
+                                "quote": compact(" ".join(lines[name_idx : cand_idx + 1])),
+                                "method": "layout",
+                            },
+                        )
+    if len(matches) == 1:
+        return next(iter(matches.values()))
+    return None
 
 
 def _clean_nonempty_lines(text):
@@ -131,7 +213,7 @@ def permit_role_evidence(pages, owner_name):
             permit_index = next(
                 (
                     i
-                    for i in range(name_index - 1, max(-1, name_index - 9), -1)
+                    for i in range(name_index - 1, max(-1, name_index - 15), -1)
                     if PERMIT_NUMBER_LABEL.search(lines[i])
                 ),
                 None,
@@ -142,9 +224,11 @@ def permit_role_evidence(pages, owner_name):
             candidates = [
                 value
                 for value in between
-                if re.search(r"[A-Za-z]", value)
-                and not re.fullmatch(r"[\d./\-–—\s]+", value)
+                if re.search(r"[A-Za-z]{3,}", value)
+                and not re.fullmatch(r"[\d./\-–—\s,:;]+", value)
                 and not PERMIT_NUMBER_LABEL.search(value)
+                and not HOLDER_CONTEXT_BARRIER.search(value)
+                and len(re.sub(r"[^A-Za-z]", "", value)) >= 4
             ]
             if not candidates:
                 continue
@@ -209,6 +293,21 @@ def _extend_holder_lines(lines, start, end, person):
             candidate = "\n".join(lines[best_start - 1 : end])
             if len(compact(candidate)) <= 2500:
                 return candidate
+        # 2-column permit/certificate OCR can interleave 1-3 right-column authority lines
+        # (e.g. 'a.n. KEPALA BAPETEN' / 'Direktur Perizinan') between 'Nama / Name' and the holder.
+        if not _is_nip_signer_on_page(lines, person):
+            for back in range(1, 5):
+                idx = start - 1 - back
+                if idx < 0:
+                    break
+                line = compact(lines[idx])
+                if not line:
+                    continue
+                if re.search(r"\bnama\s*/\s*name\b", line, re.I):
+                    candidate = "\n".join(lines[idx:end])
+                    if len(compact(candidate)) <= 2500:
+                        return candidate
+                    break
     if _has_holder_evidence(base, person):
         return base
     # If unlabelled above, peek up to 2 contiguous lines below for a recipient predicate.
@@ -366,11 +465,16 @@ def recover(pages):
                 and value.casefold() in quote.casefold()
             )
             if kind == "holder":
+                page_lines = page_lookup.get(page, []) if type(page) is int else []
+                is_nip_signer = _is_nip_signer_on_page(page_lines, person)
                 valid = (
                     valid
                     and person_key(person) == person_key(value)
                     and _has_holder_evidence(quote, person)
+                    and not is_nip_signer
                 )
+                if is_nip_signer:
+                    candidate_warnings.append("NIP_SIGNER_REJECTED")
             if kind == "expiry":
                 labels = list(VALIDITY.finditer(quote))
                 valid = valid and any(
@@ -541,6 +645,33 @@ def enrich(parsed, rows, application, doc, *, today=None):
             records.extend(fallback)
             warnings.append('Nama penerima terbaca pada blok penugasan; perlu pemeriksaan ulang.')
     holders = {person_key(r["person"]): r["person"] for r in records if r["kind"] == "holder"}
+    nip_signer_rejected = "NIP_SIGNER_REJECTED" in warnings
+    if nip_signer_rejected:
+        warnings = [w for w in warnings if w != "NIP_SIGNER_REJECTED"]
+    llm_failed = any("Pembacaan LLM personel belum selesai" in w for w in warnings)
+    if not llm_failed and dtype in ("SIB", "SIP", "COMPETENCE"):
+        unmatched_single = (
+            len(holders) == 1
+            and _unique_candidate_person(next(iter(holders.values())), application.get("personnel", []))[0]
+            is None
+        )
+        if (len(holders) == 0 and nip_signer_rejected) or unmatched_single:
+            recovered = _recover_labelled_form_holder(pages, application.get("personnel", []))
+            if recovered:
+                rec_person = recovered["person"]
+                reattributed = [
+                    {**r, "person": rec_person}
+                    for r in records
+                    if r["kind"] == "expiry"
+                    or (r["kind"] == "role" and not SIGNER_TITLE_NEAR_NAME.search(r.get("value", "")))
+                ]
+                records = [recovered] + reattributed
+                holders = {person_key(rec_person): rec_person}
+                warnings = [
+                    w
+                    for w in warnings
+                    if "belum disertai keterangan pemilik" not in w
+                ]
     # Multiple owners/documents require splitting; DOSE tables legitimately list multiple workers.
     if len(holders) == 0:
         warnings.append(
