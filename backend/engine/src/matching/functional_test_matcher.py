@@ -9,8 +9,10 @@ from rapidfuzz import fuzz
 KEYS = (
     "nama_rs",
     "alamat",
+    "merk_unit",
     "tipe_unit",
     "nomor_seri_unit",
+    "merk_tabung",
     "tipe_tabung",
     "nomor_seri_tabung",
 )
@@ -27,10 +29,15 @@ def compact(value):
 
 
 def norm_name(value):
-    value = norm(value)
+    raw = unicodedata.normalize("NFKC", str(value or ""))
+    # Restore space boundaries lost by OCR between camelCased words/acronyms.
+    raw = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", raw)
+    raw = re.sub(r"(?<=[A-Z])(?=[A-Z][a-z])", " ", raw)
+    value = norm(raw)
     substitutions = {
         r"\brumkit\b": "rumah sakit",
         r"\brsud\b": "rumah sakit umum daerah",
+        r"\brsu\b": "rumah sakit umum",
         r"\brs\b": "rumah sakit",
         r"\btk\b": "tingkat",
     }
@@ -60,8 +67,20 @@ def _facility_status(expected, actual):
         return 0.0, "MISSING"
     if a == b:
         return 100.0, "MATCH"
-    score = round(fuzz.token_sort_ratio(a, b), 2)
-    return score, ("MATCH" if score >= 90 else "REVIEW" if score >= 70 else "MISMATCH")
+    # Also tolerate OCR space loss across institution words (e.g. RSUSyifaMedikaBarabai).
+    ca, cb = compact(a), compact(b)
+    ca_raw, cb_raw = compact(expected), compact(actual)
+    if (ca and ca == cb) or (ca_raw and ca_raw == cb_raw):
+        return 100.0, "MATCH"
+    score = round(
+        max(
+            fuzz.token_sort_ratio(a, b),
+            fuzz.ratio(ca, cb) if ca and cb else 0.0,
+            fuzz.ratio(ca_raw, cb_raw) if ca_raw and cb_raw else 0.0,
+        ),
+        2,
+    )
+    return score, ("MATCH" if score >= 85 else "REVIEW" if score >= 60 else "MISMATCH")
 
 
 def _street_location(value):
@@ -86,9 +105,9 @@ def _address_status(expected, actual):
     if _address_conflict(expected, actual):
         return score, "REVIEW"
     # A MATCH requires shared street information, not merely same city.
-    if a.startswith("jalan") and b.startswith("jalan") and score >= 90:
+    if a.startswith("jalan") and b.startswith("jalan") and score >= 85:
         return score, "MATCH"
-    return score, ("REVIEW" if score >= 70 else "MISMATCH")
+    return score, ("REVIEW" if score >= 60 else "MISMATCH")
 
 
 def _address_conflict(expected, actual):
@@ -109,6 +128,13 @@ def _comparator(field, expected, actual):
         return 0.0, "MISSING"
     if a == b:
         return 100.0, "MATCH"
+    if field.startswith("merk_"):
+        t_exp = [t for t in norm(expected).split() if len(t) >= 2]
+        t_obs = [t for t in norm(actual).split() if len(t) >= 2]
+        if t_exp and t_obs and (set(t_exp) <= set(t_obs) or set(t_obs) <= set(t_exp)) and max(len(t) for t in (set(t_exp) & set(t_obs))) >= 3:
+            return 100.0, "MATCH"
+        score = round(fuzz.token_sort_ratio(norm(expected), norm(actual)), 2)
+        return score, ("MATCH" if score >= 90 else "REVIEW" if score >= 65 else "MISMATCH")
     score = round(fuzz.ratio(a, b), 2)
     if "nomor_seri" in field:
         # OCR O/0, I/1 ambiguity can only be REVIEW, not exact match.
@@ -344,8 +370,10 @@ def match_functional_test(application, report):
     for index, equip in enumerate(equipments):
         fields = {}
         for field in (
+            "merk_unit",
             "tipe_unit",
             "nomor_seri_unit",
+            "merk_tabung",
             "tipe_tabung",
             "nomor_seri_tabung",
         ):
@@ -408,6 +436,13 @@ def match_functional_test(application, report):
             selected = options[0]
             selection_status = "REVIEW"
             reason = "Satu kandidat berdasarkan tipe unit saja; perlu konfirmasi identitas."
+        elif len(options) == 1 and any(
+            options[0]["fields"][f]["status"] in ("MATCH", "REVIEW")
+            for f in ("nomor_seri_unit", "nomor_seri_tabung", "tipe_unit", "tipe_tabung", "merk_unit")
+        ):
+            selected = options[0]
+            selection_status = "REVIEW"
+            reason = "Identitas peralatan dari dokumen dikaitkan dengan satu-satunya alat di Formulir; perlu konfirmasi."
     if selected:
         visible = {
             k: v

@@ -48,11 +48,11 @@ THRESHOLD_POLICY = {
     "serial": {"tier": 1, "match": 100, "mismatch_below": 100, "label": "100%"},
     "date": {"tier": 1, "match": 100, "mismatch_below": 100, "label": "100%"},
     "number": {"tier": 1, "match": 100, "mismatch_below": 100, "label": "100%"},
+    "model": {"tier": 1, "match": 100, "mismatch_below": 100, "label": "100%"},
     # Tingkat II: >= 90%, MISMATCH < 65%
     "person_name": {"tier": 2, "match": 90, "mismatch_below": 65, "label": "≥ 90%"},
     "role": {"tier": 2, "match": 90, "mismatch_below": 65, "label": "≥ 90%"},
     "brand": {"tier": 2, "match": 90, "mismatch_below": 65, "label": "≥ 90%"},
-    "model": {"tier": 2, "match": 90, "mismatch_below": 65, "label": "≥ 90%"},
     # Tingkat III: >= 85%, MISMATCH < 60%
     "institution": {"tier": 3, "match": 85, "mismatch_below": 60, "label": "≥ 85%"},
     "address": {"tier": 3, "match": 85, "mismatch_below": 60, "label": "≥ 85%"},

@@ -16,8 +16,10 @@ import cv2
 FIELDS = (
     "nama_rs",
     "alamat",
+    "merk_unit",
     "tipe_unit",
     "nomor_seri_unit",
+    "merk_tabung",
     "tipe_tabung",
     "nomor_seri_tabung",
     "nomor_seri_housing",
@@ -30,15 +32,22 @@ LABELS = {
         r"nama\s*instansi",
         r"nama\s*pelanggan",
         r"pelanggan",
-        r"hospital(?!\s+power)",
+        r"customer\b(?!\s+(?:contract|service|representative))",
+        r"hospital(?!\s+(?:power|information))",
         r"ship\s*to",
-        r"customer\s*name",
     ],
     "alamat": [
         r"customer\s*address",
         r"alamat\s*(?:instansi|pelanggan|rumah\s*sakit)?",
         r"address",
         r"location\s*address",
+    ],
+    "merk_unit": [
+        r"pabrik\s*pembuat",
+        r"merk\s*(?:unit|pesawat|alat|generator)",
+        r"merek\s*(?:unit|pesawat|alat|generator)",
+        r"manufacturer",
+        r"brand(?:\s*(?:unit|name))?",
     ],
     "tipe_unit": [
         r"unit\s*type",
@@ -47,7 +56,9 @@ LABELS = {
         r"equipment\s*model",
         r"product\s*name",
         r"device\s*model",
+        r"nama\s*pesawat\s*/?\s*model",
         r"nama\s*alat",
+        r"model\s*/?\s*type",
         r"tipe\s*/?\s*model",
         r"model\s*(?:unit|no\.?|number)",
         r"model\s*pesawat",
@@ -56,11 +67,19 @@ LABELS = {
         r"serial\s*number\s*generator",
         r"nomor\s*seri\s*alat",
         r"nomor\s*seri\s*unit",
-        r"device\s*serial\s*no",
+        r"no\.?\s*seri\s*(?:generator|unit|alat|pesawat)",
+        r"device\s*serial\s*no\.?",
         r"serial\s*(?:number|no\.?|n[o0]\.?)",
         r"ser\.?\s*no\.?",
         r"system\s*s/?n",
         r"no\.?\s*seri\s*alat",
+        r"no\.?\s*seri",
+    ],
+    "merk_tabung": [
+        r"merk\s*(?:kepala\s*)?tabung",
+        r"merek\s*(?:kepala\s*)?tabung",
+        r"pabrikan\s*tabung",
+        r"tube\s*manufacturer",
     ],
     "tipe_tabung": [
         r"tube\s*(?:insert\s*)?(?:model|type)",
@@ -104,12 +123,79 @@ def clean(s):
     return re.sub(r"\s+", " ", s).strip(" \t:|;")
 
 
+def _restore_ocr_spacing(s):
+    """Restore word spaces dropped by OCR after punctuation or between camelCased tokens."""
+    s = unicodedata.normalize("NFKC", str(s or ""))
+    s = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", s)
+    s = re.sub(r"(?<=[A-Z])(?=[A-Z][a-z])", " ", s)
+    s = re.sub(r"(?<=,)(?=\S)", " ", s)
+    s = re.sub(r"(?<=[A-Za-z]\.)(?=[A-Za-z0-9])", " ", s)
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def _box_xy(box):
+    if not box:
+        return None
+    if isinstance(box, (list, tuple)) and len(box) == 4 and all(
+        isinstance(v, (int, float)) for v in box
+    ):
+        x1, y1, x2, y2 = (float(v) for v in box)
+        return min(x1, x2), min(y1, y2), max(x1, x2), max(y1, y2)
+    if isinstance(box, (list, tuple)) and all(
+        isinstance(pt, (list, tuple)) and len(pt) >= 2 for pt in box
+    ):
+        xs = [float(pt[0]) for pt in box]
+        ys = [float(pt[1]) for pt in box]
+        if xs and ys:
+            return min(xs), min(ys), max(xs), max(ys)
+    return None
+
+
 def _boxes_to_lines(items):
-    # PaddleOCR output already in rough reading order; keep individual lines.
-    return [clean(x.get("text")) for x in items if clean(x.get("text"))]
+    """Group OCR boxes into visual horizontal rows sorted left-to-right."""
+    positioned = []
+    fallback = []
+    for x in items:
+        txt = clean(x.get("text"))
+        if not txt:
+            continue
+        bounds = _box_xy(x.get("box"))
+        if bounds is None:
+            fallback.append(txt)
+        else:
+            x1, y1, x2, y2 = bounds
+            positioned.append(((y1 + y2) * 0.5, max(y2 - y1, 8.0), x1, txt))
+    if not positioned:
+        return fallback
+    positioned.sort(key=lambda it: (it[0], it[2]))
+    rows = []
+    cur_y, cur_h, cur_items = positioned[0][0], positioned[0][1], [(positioned[0][2], positioned[0][3])]
+    for ym, h, x1, txt in positioned[1:]:
+        tol = max(10.0, (cur_h + h) * 0.28)
+        if abs(ym - cur_y) <= tol:
+            cur_items.append((x1, txt))
+            n = len(cur_items)
+            cur_y = ((cur_y * (n - 1)) + ym) / n
+            cur_h = ((cur_h * (n - 1)) + h) / n
+        else:
+            rows.append(" ".join(t for _, t in sorted(cur_items, key=lambda c: c[0])))
+            cur_y, cur_h, cur_items = ym, h, [(x1, txt)]
+    rows.append(" ".join(t for _, t in sorted(cur_items, key=lambda c: c[0])))
+    return rows + fallback
 
 
 def _ocr_image(img):
+    try:
+        from app.ocr_fallback import run_rapidocr_png
+
+        ok, buf = cv2.imencode(".png", img)
+        if ok:
+            rapid_txt = run_rapidocr_png(buf.tobytes()) or ""
+            lines = [clean(x) for x in rapid_txt.splitlines() if clean(x)]
+            if lines:
+                return lines
+    except Exception:
+        pass
     try:
         from src.extraction.label_ocr import extract_ocr
 
@@ -143,9 +229,13 @@ def read_document(path, dpi=170, force_ocr=False):
     pages = []
     if ext == ".pdf":
         with fitz.open(path) as pdf:
+            total_pages = len(pdf)
             for i, page in enumerate(pdf):
                 raw = page.get_text("text", sort=True)
                 use_ocr = force_ocr or len(raw.strip()) < 90 or _is_garbled(raw)
+                # For long scanned reports (>6 pages), OCR only opening identity pages and final page.
+                if use_ocr and total_pages > 6 and i >= 5 and i != total_pages - 1:
+                    continue
                 if use_ocr:
                     pix = page.get_pixmap(dpi=dpi, alpha=False, colorspace=fitz.csRGB)
                     img = np.frombuffer(pix.samples, dtype=np.uint8).reshape(
@@ -195,17 +285,26 @@ def _candidate(field, value, page, evidence, pattern, component=None):
         value = value.split()[0].strip(" \t,;:()")
         if not SERIAL_RE.fullmatch(value) or not any(c.isdigit() for c in value):
             return None
-    elif field.startswith("tipe_"):
-        if len(value) < 3 or re.match(
+    elif field.startswith("tipe_") or field.startswith("merk_"):
+        if len(value) < 2 or re.match(
             r"^(?:data|status|result|inspection|serial\s*(?:number|no)|model\s*no|type\s*/\s*no)\b",
             value,
             re.I,
         ):
             return None
+        if field.startswith("tipe_") and len(value) < 3:
+            return None
     else:
-        if len(value) < 4 or re.search(
-            r"(?i)^(?:acceptance form|ref\.? no|contract|purchase|order|quotation|room|installation|equipment|service|hospital information|company|no\.? kontrak|if applicable|nama pelanggan)\b",
-            value,
+        value = _restore_ocr_spacing(value)
+        if (
+            len(value) < 4
+            or "[" in value
+            or "|" in value
+            or re.fullmatch(r"(?i)(?:information|remarks?|status|details?|bagian)", value)
+            or re.search(
+                r"(?i)^(?:acceptance form|ref\.? no|contract|purchase|order|quotation|room|installation|equipment|service|hospital information|company|no\.? kontrak|if applicable|nama pelanggan)\b",
+                value,
+            )
         ):
             return None
     return {
@@ -221,9 +320,28 @@ def extract_candidates(pages):
     found = defaultdict(list)
     for pg in pages:
         lines = pg["lines"]
+        section_scope = None
         for idx, line in enumerate(lines):
+            if re.search(r"(?i)^\s*(?:\d+\.?\s*)?(?:data\s+alat\s+ukur|surve[iy]\s*meter|dosimeter|kalibrator)\b", line):
+                section_scope = "detector"
+            elif len(line) < 48 and re.search(r"(?i)^\s*(?:\d+\.?\s*)?(?:pembatas\s+sinar[- ]?x|kolimator|collimator)\b", line):
+                section_scope = "collimator"
+            elif len(line) < 55 and re.search(r"(?i)^\s*(?:\d+\.?\s*)?(?:tabung\s+sinar[- ]?x|data\s+tabung|x[- ]?ray\s+tube)\b", line):
+                section_scope = "tube"
+            elif re.search(r"(?i)^\s*(?:\d+\.?\s*)?(?:data\s+(?:pesawat|unit|generator|instansi)|unit\s+information|basic\s+information|hospital\s+information)\b", line):
+                section_scope = "unit"
+
+            if section_scope == "tube":
+                tm = re.match(r"(?i)^\s*(?:model|tipe)\s*[:=]\s*(.+)$", line)
+                if tm:
+                    t_obj = _candidate("tipe_tabung", tm.group(1), pg["page"], line, "TUBE_SECTION_MODEL")
+                    if t_obj:
+                        found["tipe_tabung"].append(t_obj)
+
             # multi-line name/address and label-value in a neighboring table cell
             for field, regexes in P.items():
+                if section_scope in ("detector", "collimator") and field not in ("nama_rs", "alamat"):
+                    continue
                 for pat in regexes:
                     match = pat.search(line)
                     if not match:
@@ -253,47 +371,57 @@ def extract_candidates(pages):
                         )
                     ):
                         continue
+                    target_field = field
+                    if (
+                        field == "nomor_seri_unit"
+                        and section_scope == "tube"
+                        and not re.search(r"(?i)\b(?:unit|generator|alat|pesawat|system)\b", match.group(0))
+                    ):
+                        target_field = "nomor_seri_tabung"
                     tail = clean(line[match.end() :])
                     tail = re.sub(r"^[\s:=\-*/\\\"‘’“”²¹]+", "", tail)
-                    if field.startswith("tipe_") or field in ("nama_rs", "alamat"):
+                    if target_field.startswith(("tipe_", "merk_")) or target_field in ("nama_rs", "alamat"):
                         tail = re.split(
-                            r"(?i)\s+(?=(?:Serial\s+(?:Number|No\.?)|Product Number|UDI|Work Order|Device Status|Customer Contract|No\.? Kontrak)\s*[:=])",
+                            r"(?i)(?:\s+|(?<=\d))(?=(?:Report\s+No\.?|Device\s+serial\s+No\.?|Serial\s+(?:Number|No\.?)|Model\s+No\.?|Product\s+Number|UDI|Work\s+Order|Device\s+Status|Customer\s+Contract|No\.?\s*Kontrak|Tanggal\b|Telp\b|Phone\b|Tube\s+tilt|Collimator\s*Rotation|InSpec|Mechanical\s+Test|Safety\s+Check))",
                             tail,
-                            1,
+                            maxsplit=1,
                         )[0]
                     if tail and TRIM_NEXT.match(tail):
                         tail = ""
                     if not tail and idx + 1 < len(lines):
+                        # Multi-column table headers (e.g. 'NO. KATALOG ... SERIAL NUMBER') end with the column name;
+                        # never treat cell column 0 of the next row as this column's value.
+                        if match.start() > 15 and len(lines[idx + 1].split()) >= 3:
+                            continue
                         tail = clean(lines[idx + 1])
                         ev = line + " | " + tail
                     else:
                         ev = line
-                    if field == "alamat" and tail and idx + 2 < len(lines):
-                        # continuation on next line only when it resembles street/city content
+                    if target_field == "alamat" and tail and idx + 1 < len(lines):
+                        # continuation on next line only when it resembles street/region content
                         nxt = clean(lines[idx + 1])
                         if (
                             not TRIM_NEXT.match(nxt)
                             and norm_line(nxt) != norm_line(tail)
                             and len(tail) < 75
                             and re.search(
-                                r"\b(?:jl\.?|jalan|street|kota|kabupaten|kec\.?|kel\.?|indonesia|no\.?\d)",
+                                r"(?i)\b(?:jl\.?|jalan|street|kota|kabupaten|kec\.?|kel\.?|indonesia|kalimantan|sulawesi|sumatra|jawa|south|north|east|west|no\.?\d)",
                                 nxt,
-                                re.I,
                             )
                         ):
                             tail += " " + nxt
                     component = None
-                    if field == "nomor_seri_tabung":
+                    if target_field == "nomor_seri_tabung":
                         c = match.group(0).lower()
                         component = (
                             "HOUSING"
                             if "housing" in c or "tube head" in c
                             else ("INSERT" if "insert" in c or "insersi" in c else "UNSPECIFIED")
                         )
-                    obj = _candidate(field, tail, pg["page"], ev, pat.pattern, component)
+                    obj = _candidate(target_field, tail, pg["page"], ev, pat.pattern, component)
                     if obj:
-                        found[field].append(obj)
-                        if field == "nomor_seri_tabung" and component in (
+                        found[target_field].append(obj)
+                        if target_field == "nomor_seri_tabung" and component in (
                             "HOUSING",
                             "INSERT",
                         ):
@@ -309,7 +437,7 @@ def extract_candidates(pages):
             ):
                 section = " ".join(lines[max(0, idx - 3) : idx + 4])
                 ai21 = re.search(r"\(21\)\s*([A-Z0-9]{3,35})", section, re.I)
-                if ai21 and re.search(r"\bUDI\b", section, re.I):
+                if ai21 and re.search(r"\bUDI\b|\(01\)\s*\d{12,14}", section, re.I):
                     obj = _candidate(
                         "nomor_seri_unit",
                         ai21.group(1),
@@ -319,41 +447,69 @@ def extract_candidates(pages):
                     )
                     if obj:
                         found["nomor_seri_unit"].append(obj)
-            # specialized context: GLOMEDA Subsystem | Model No | Serial No
-            if re.search(
-                r"\b(?:main\s*unit|collimator|generator|tube)\b", line, re.I
-            ) and idx + 2 < len(lines):
-                joined = " ".join(lines[idx : idx + 3])
-                matches = re.findall(r"\b[A-Z0-9]{6,}\b", joined)
-                if (
-                    matches
-                    and re.search(r"\b(tube|main\s*unit)\b", joined, re.I)
-                    and re.match(r"^(?:Main\s*Unit|Tube)\b", line, re.I)
-                ):
-                    component = "UNSPECIFIED" if "tube" in line.lower() else None
-                    field = "nomor_seri_tabung" if component else "nomor_seri_unit"
-                    obj = _candidate(
-                        field,
-                        matches[-1],
-                        pg["page"],
-                        joined,
-                        "SUBSYSTEM_TABLE",
-                        component,
-                    )
-                    if obj:
-                        found[field].append(obj)
-                    if component:
-                        m = re.search(r"(?i)\bTube\s+([A-Z][A-Z0-9-]{2,})\s+[A-Z0-9]{4,}", joined)
-                        if m:
-                            tube = _candidate(
-                                "tipe_tabung",
-                                m.group(1),
-                                pg["page"],
-                                joined,
-                                "SUBSYSTEM_TABLE",
+            # specialized context: Subsystem | Model No | Serial No (Main Unit / Generator / Tube)
+            sub_m = re.match(r"^(Main\s*Unit|Generator|Tube)\b\s*(.*)$", line, re.I)
+            if sub_m:
+                label_kind = sub_m.group(1).lower()
+                rest = clean(sub_m.group(2))
+                scope = rest if re.search(r"[A-Z0-9-]{5,}", rest, re.I) else " ".join(
+                    ln
+                    for ln in lines[idx : idx + 3]
+                    if ln is line or not re.match(r"^(?:Main\s*Unit|Collimator|Generator|Tube)\b", ln, re.I)
+                )
+                code_tokens = [
+                    tok
+                    for tok in re.findall(r"\b[A-Z0-9][A-Z0-9-]{3,}\b", scope, re.I)
+                    if any(ch.isdigit() for ch in tok)
+                ]
+                if code_tokens:
+                    if "tube" in label_kind:
+                        if len(code_tokens) >= 2:
+                            t_obj = _candidate(
+                                "tipe_tabung", code_tokens[0], pg["page"], scope, "SUBSYSTEM_TABLE"
                             )
-                            if tube:
-                                found["tipe_tabung"].append(tube)
+                            if t_obj:
+                                found["tipe_tabung"].append(t_obj)
+                        sn_obj = _candidate(
+                            "nomor_seri_tabung",
+                            code_tokens[-1],
+                            pg["page"],
+                            scope,
+                            "SUBSYSTEM_TABLE",
+                            "UNSPECIFIED",
+                        )
+                        if sn_obj:
+                            found["nomor_seri_tabung"].append(sn_obj)
+                    else:
+                        if len(code_tokens[-1]) >= 6:
+                            u_obj = _candidate(
+                                "nomor_seri_unit", code_tokens[-1], pg["page"], scope, "SUBSYSTEM_TABLE"
+                            )
+                            if u_obj:
+                                found["nomor_seri_unit"].append(u_obj)
+            # Itemized acceptance table with explicit SERIAL NUMBER column header.
+            if re.search(
+                r"(?i)\b(?:no\.?\s*katalog|[in]ama\s*(?:barang|alat|unit)|item|description)\b", line
+            ) and re.search(r"(?i)\bserial\s*number|no\.?\s*seri\b", line):
+                for row_ln in lines[idx + 1 : idx + 6]:
+                    if re.match(r"(?i)^(?:pihak|menyatakan|notes?|total|catatan)\b", row_ln):
+                        break
+                    if re.search(r"(?i)\b(?:surve[iy]meter|dosimeter|detector)\b", row_ln):
+                        continue
+                    sn_tail = re.search(r"\b([A-Z0-9][A-Z0-9-]{5,30})\s*$", row_ln)
+                    if sn_tail and any(c.isalpha() for c in sn_tail.group(1)) and any(c.isdigit() for c in sn_tail.group(1)):
+                        u_obj = _candidate(
+                            "nomor_seri_unit", sn_tail.group(1), pg["page"], row_ln, "ITEM_TABLE_SERIAL"
+                        )
+                        if u_obj:
+                            found["nomor_seri_unit"].append(u_obj)
+                        mid = row_ln[: sn_tail.start()].strip()
+                        mid = re.sub(r"^\d{4,}\s+", "", mid)
+                        mid = re.split(r"(?i)(?:\s+(?:ea|pcs|unit|set)\b|\d+P\d+V)", mid, maxsplit=1)[0]
+                        m_obj = _candidate("tipe_unit", mid, pg["page"], row_ln, "ITEM_TABLE_MODEL")
+                        if m_obj:
+                            found["tipe_unit"].append(m_obj)
+                        break
     # de-dupe without losing page/candidate evidence
     result = {}
     for field in FIELDS:
@@ -401,7 +557,7 @@ def _choose_identity(field, items):
                 else 0
             )
             score += (
-                35 if re.search(r"(?i)\b(?:rs|rumkit|rumah sakit|hospital|klinik)\b", value) else 0
+                35 if re.search(r"(?i)\b(?:rsud|rsu|rsj|rsia|rs|rumkit|rumah\s*sakit|hospital|klinik)", value) else 0
             )
             score -= (
                 25

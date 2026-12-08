@@ -36,10 +36,14 @@ _GENERIC = {
 
 
 def _tokens(value):
-    s = unicodedata.normalize("NFKC", str(value or "")).casefold()
+    s = unicodedata.normalize("NFKC", str(value or ""))
+    s = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", s)
+    s = re.sub(r"(?<=[A-Z])(?=[A-Z][a-z])", " ", s)
+    s = s.casefold()
     s = re.sub(r"\b(?:rsj)\s*\.?\s*", " rumah sakit jiwa ", s)
     s = re.sub(r"\b(?:rsud)\s*\.?\s*", " rumah sakit umum daerah ", s)
     s = re.sub(r"\b(?:rsu)\s*\.?\s*", " rumah sakit umum ", s)
+    s = re.sub(r"\brumkit\b", " rumah sakit ", s)
     s = re.sub(r"\brs\s*\.\s*", " rumah sakit ", s)
     s = re.sub(r"\brs\b", " rumah sakit ", s)
     return tuple(re.findall(r"[a-z0-9]+", s))

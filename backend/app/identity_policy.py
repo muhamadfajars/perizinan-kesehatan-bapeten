@@ -36,7 +36,7 @@ CONTACT = re.compile(
     r"(?i)(?:\s*[,;|]\s*|\s{2,})(?:(?:no\.?\s*)?(?:telp|telepon|tel|phone|fax|faks|email|website))\s*[:.]?\s*(?=\S)"
 )
 FACSTART = re.compile(
-    r"(?i)\b(?:rsud|rsu|rsj|rumah\s+sakit(?:\s+umum\s+daerah)?|rumkit|rs\.?\s+(?=\w)|klinik|puskesmas|balai\s+(?:kesehatan|pengobatan|besar|riset|pengujian)|hospital|pt\.?\s+(?=\w)|cv\.?\s+(?=\w)|ud\.?\s+(?=\w)|koperasi\s+(?=\w)|yayasan\s+(?=\w)|universitas\s+(?=\w)|institut\s+(?=\w)|politeknik\s+(?=\w))\b"
+    r"(?i)\b(?:rsud|rsu|rsj|rsia|rumah\s+sakit(?:\s+umum\s+daerah)?|rumkit|rs\.?|klinik|puskesmas)(?:\b|(?=[A-Z.]))|\b(?:balai\s+(?:kesehatan|pengobatan|besar|riset|pengujian)|hospital|pt\.?\s+(?=\w)|cv\.?\s+(?=\w)|ud\.?\s+(?=\w)|koperasi\s+(?=\w)|yayasan\s+(?=\w)|universitas\s+(?=\w)|institut\s+(?=\w)|politeknik\s+(?=\w))\b"
 )
 ROAD = re.compile(r"(?i)\b(?:jalan|jl|jln|j1|ji|gang|gg|komplek?s?|kawasan)[.:-]?\s*(?=[\w])")
 CONT = re.compile(
@@ -110,7 +110,7 @@ def clean_evidence(value, kind):
         value = value[road.start() :]
     # Address must be place-specific, not a person's name or document ID.
     if not ROAD.search(value) and not re.search(
-        r"(?i)\b(?:rt\s*\d|rw\s*\d|kecamatan|kelurahan|desa|kota|kabupaten)\b", value
+        r"(?i)\b(?:rt\s*\d|rw\s*\d|kecamatan|kelurahan|desa|kota|kabupaten|regency)\b", value
     ):
         return ""
     return re.sub(r"\s+", " ", value).strip(" ,;:-")[:380]

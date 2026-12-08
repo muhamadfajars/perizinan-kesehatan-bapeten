@@ -54,12 +54,67 @@ def _functional(doc, app, ref):
     rows, llm_warn = enrich_functional_rows(doc, app, path, rows)
     if llm_warn:
         doc["_uncacheable"] = True
-    rows = [
-        r
-        for r in rows
-        if r.get("field") not in ("Nama Fasilitas", "Alamat Fasilitas")
-        or r.get("status") == "MATCH"
+    from ..protection.matching import threshold_label_for_kind
+    from .reference import _to_form
+
+    form_ref = _to_form(app)
+    fac_rows = [r for r in rows if r.get("field") == "Nama Fasilitas"]
+    addr_rows = [r for r in rows if r.get("field") == "Alamat Fasilitas"]
+    other_rows = [
+        r for r in rows if r.get("field") not in ("Nama Fasilitas", "Alamat Fasilitas")
     ]
+    if not fac_rows:
+        fac_rows.append(
+            _row(
+                "Nama Fasilitas",
+                form_ref.get("facility") or "",
+                "Belum terbaca",
+                "REVIEW",
+                None,
+                None,
+                "Nama fasilitas belum terbaca otomatis pada dokumen; periksa sumber.",
+                doc["id"],
+            )
+        )
+    if not addr_rows:
+        addr_rows.append(
+            _row(
+                "Alamat Fasilitas",
+                form_ref.get("address") or "",
+                "Belum terbaca",
+                "REVIEW",
+                None,
+                None,
+                "Alamat fasilitas belum terbaca otomatis pada dokumen; periksa sumber.",
+                doc["id"],
+            )
+        )
+    rows = fac_rows + addr_rows + other_rows
+
+    for r in rows:
+        if r.get("status") == "INFO":
+            continue
+        low_f = _text(r.get("field")).lower()
+        kind = (
+            "institution"
+            if "nama fasilitas" in low_f
+            else "address"
+            if "alamat fasilitas" in low_f
+            else "serial"
+            if "seri" in low_f
+            else "brand"
+            if "merek" in low_f
+            else "model"
+            if "tipe" in low_f
+            else ""
+        )
+        th = threshold_label_for_kind(kind)
+        if th:
+            det = r.get("detail")
+            if not isinstance(det, dict):
+                det = {}
+                r["detail"] = det
+            det.setdefault("threshold", th)
     if not rows:
         rows.append(
             _row(

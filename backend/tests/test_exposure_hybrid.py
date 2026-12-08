@@ -708,9 +708,98 @@ class ExposureHybridTests(unittest.TestCase):
             ):
                 f_rows = equipment._functional({"id": "doc-f", "category": "fungsi", "filename": pdf_path.name}, app, {})
             f_fields = {r["field"] for r in f_rows}
-            self.assertNotIn("Nama Fasilitas", f_fields)
+            by_f = {r["field"]: r for r in f_rows}
+            self.assertIn("Nama Fasilitas", f_fields)
+            self.assertEqual(by_f["Nama Fasilitas"]["status"], "MISMATCH")
+            self.assertEqual(by_f["Nama Fasilitas"]["detail"]["threshold"], "≥ 85%")
             self.assertIn("Alamat Fasilitas", f_fields)
+            self.assertEqual(by_f["Alamat Fasilitas"]["detail"]["threshold"], "≥ 85%")
             self.assertIn("Alat 1: Merek Unit", f_fields)
+            self.assertEqual(by_f["Alat 1: Merek Unit"]["detail"]["threshold"], "≥ 90%")
+
+    def test_functional_row_grouped_ocr_tables_noise_guards_and_3tier_thresholds(self):
+        from app.analysis import equipment
+        from src.extraction.functional_test import _boxes_to_lines, extract_candidates
+        from src.matching.functional_test_matcher import _facility_status, match_functional_test
+
+        ocr_boxes = [
+            {"text": "Hospital name", "box": [[40, 100], [160, 100], [160, 118], [40, 118]]},
+            {"text": "RS Contoh Medika", "box": [[200, 102], [350, 102], [350, 119], [200, 119]]},
+            {"text": "Report No. REP-01", "box": [[420, 101], [560, 101], [560, 118], [420, 118]]},
+            {"text": "Device model", "box": [[40, 140], [150, 140], [150, 158], [40, 158]]},
+            {"text": "XYZ-100", "box": [[200, 141], [270, 141], [270, 158], [200, 158]]},
+            {"text": "Device serial No.", "box": [[320, 140], [450, 140], [450, 158], [320, 158]]},
+            {"text": "294248", "box": [[470, 141], [530, 141], [530, 158], [470, 158]]},
+            {"text": "HospitalInformation", "box": [[40, 180], [200, 180], [200, 198], [40, 198]]},
+            {"text": "Address: [Port | Remar", "box": [[40, 210], [220, 210], [220, 228], [40, 228]]},
+            {"text": "Main Unit", "box": [[40, 250], [120, 250], [120, 266], [40, 266]]},
+            {"text": "5555000-4", "box": [[200, 250], [280, 250], [280, 266], [200, 266]]},
+            {"text": "SB2002000027WK", "box": [[320, 250], [460, 250], [460, 266], [320, 266]]},
+            {"text": "Tube", "box": [[40, 280], [90, 280], [90, 296], [40, 296]]},
+            {"text": "E7894", "box": [[200, 280], [260, 280], [260, 296], [200, 296]]},
+            {"text": "20G225", "box": [[320, 280], [390, 280], [390, 296], [320, 296]]},
+        ]
+        lines = _boxes_to_lines(ocr_boxes)
+        self.assertIn("Hospital name RS Contoh Medika Report No. REP-01", lines)
+        self.assertIn("Device model XYZ-100 Device serial No. 294248", lines)
+
+        cands = extract_candidates([{"page": 1, "lines": lines}])
+        self.assertEqual([x["value"] for x in cands["nama_rs"]], ["RS Contoh Medika"])
+        self.assertEqual(cands["alamat"], [])
+        self.assertIn("XYZ-100", [x["value"] for x in cands["tipe_unit"]])
+        self.assertEqual(
+            set(x["value"] for x in cands["nomor_seri_unit"]),
+            {"294248", "SB2002000027WK"},
+        )
+        self.assertEqual([x["value"] for x in cands["tipe_tabung"]], ["E7894"])
+        self.assertEqual([x["value"] for x in cands["nomor_seri_tabung"]], ["20G225"])
+
+        # Item table SERIAL NUMBER extraction (Berita Acara format).
+        ba_lines = [
+            "Customer :RSUContohSejahtera",
+            "NO. KATALOG NAMA BARANG JUMLAH SATUAN SERIALNUMBER",
+            "8626566 Horizon Advanced 3P380V EA XV5252PJ1616",
+        ]
+        ba_cands = extract_candidates([{"page": 1, "lines": ba_lines}])
+        self.assertEqual([x["value"] for x in ba_cands["nomor_seri_unit"]], ["XV5252PJ1616"])
+        self.assertIn("Horizon Advanced", [x["value"] for x in ba_cands["tipe_unit"]])
+
+        # 85% tier for facility names + concatenated OCR words.
+        score_short, st_short = _facility_status("Klinik Utama Central Rontgen", "Klinik Central Rontgen")
+        self.assertEqual(st_short, "MATCH")
+        self.assertGreaterEqual(score_short, 85.0)
+        _, st_concat = _facility_status("RSU Contoh Sejahtera", "RSUContohSejahtera")
+        self.assertEqual(st_concat, "MATCH")
+
+        # Matcher links single form device and _functional attaches missing facility & thresholds.
+        matched = match_functional_test(
+            {
+                "general": {"instansi": "RS Contoh Medika", "alamat_proyek": "Jl. Anggrek No. 5"},
+                "equipment": [{"tipe_unit": "XYZ-100", "nomor_seri_unit": "294248"}],
+            },
+            {"candidates": cands, "test_status": {"status": "REVIEW"}},
+        )
+        self.assertEqual(matched["selected_equipment_index"], 0)
+        with tempfile.TemporaryDirectory() as tmp:
+            pdf_path = Path(tmp) / "fn_rows.pdf"
+            _make_pdf(pdf_path, ["Laporan Uji Fungsi"])
+            app = {
+                "general": {"instansi": "RS Contoh Medika", "alamat_proyek": "Jl. Anggrek No. 5"},
+                "equipment": [{"tipe_unit": "XYZ-100", "nomor_seri_unit": "294248"}],
+            }
+            with (
+                patch("app.storage.file_path", return_value=pdf_path),
+                patch("src.extraction.functional_test.parse_functional_test", return_value={"candidates": cands, "test_status": {"status": "REVIEW"}}),
+                patch("src.matching.functional_test_matcher.match_functional_test", return_value=matched),
+                patch("app.exposure_hybrid.enrich_functional_rows", side_effect=lambda d, a, p, rows: (rows, False)),
+            ):
+                fn_rows = equipment._functional({"id": "doc-fn-t", "category": "fungsi", "filename": pdf_path.name}, app, {})
+            by_fn = {r["field"]: r for r in fn_rows}
+            self.assertEqual(by_fn["Nama Fasilitas"]["status"], "MATCH")
+            self.assertEqual(by_fn["Nama Fasilitas"]["detail"]["threshold"], "≥ 85%")
+            self.assertEqual(by_fn["Alamat Fasilitas"]["status"], "REVIEW")
+            self.assertEqual(by_fn["Alamat Fasilitas"]["detail"]["threshold"], "≥ 85%")
+            self.assertEqual(by_fn["Alat 1: Nomor Seri Unit"]["detail"]["threshold"], "100%")
 
     def test_model_ocr_homoglyph_is_review_while_different_suffix_is_mismatch(self):
         from app.analysis import programs
