@@ -507,6 +507,19 @@ def evaluate(doc: dict, app: dict, ref: dict) -> list[dict]:
                     note = "Sesuai dengan data pada dokumen Uji Kesesuaian."
                 elif _absent(obs_val):
                     note = "Field tidak tercantum pada dokumen Uji Kesesuaian; periksa visual."
+            th_kind = (
+                "brand"
+                if ek.startswith("merk")
+                else "model"
+                if ek.startswith("tipe")
+                else "serial"
+            )
+            from .protection.matching import threshold_label_for_kind
+
+            th_label = threshold_label_for_kind(th_kind)
+            detail = {"type": "conformity", "group": "Pesawat Sinar-X"}
+            if th_label:
+                detail["threshold"] = th_label
             rows.append(
                 _row(
                     f"Alat {eq_idx}: {DISPLAY_FIELDS[ek]}",
@@ -518,7 +531,7 @@ def evaluate(doc: dict, app: dict, ref: dict) -> list[dict]:
                     note,
                     doc["id"],
                     info.get("quote") or obs_val or None,
-                    {"type": "conformity", "group": "Pesawat Sinar-X"},
+                    detail,
                 )
             )
     elif not equipments:

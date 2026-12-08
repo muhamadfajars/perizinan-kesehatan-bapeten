@@ -103,6 +103,27 @@ def _expiry_expected(person, parsed_expiry):
     return "Masa berlaku izin"
 
 
+def _personnel_threshold_for_field(label: str, status: str) -> str | None:
+    if str(status or "").upper() == "INFO":
+        return None
+    from ..protection.matching import threshold_label_for_kind
+
+    low = _text(label).lower()
+    if any(k in low for k in ("masa berlaku", "periode", "kelulusan", "jenis dokumen")):
+        return None
+    if any(k in low for k in ("alamat", "lokasi", "tempat praktik")):
+        return threshold_label_for_kind("address")
+    if any(k in low for k in ("nama instansi", "nama fasilitas", "instansi", "fasilitas")):
+        return threshold_label_for_kind("institution")
+    if any(k in low for k in ("nomor", "no.", "no ", "seri", "sertifikat", "sib", "str", "sip", "registrasi")):
+        return threshold_label_for_kind("number")
+    if any(k in low for k in ("tanggal", "tgl")):
+        return threshold_label_for_kind("date")
+    if any(k in low for k in ("nama", "petugas", "profesi", "kualifikasi", "keahlian", "jabatan", "peran")):
+        return threshold_label_for_kind("person_name")
+    return None
+
+
 def _format_personnel_rows(parsed, validation, app, doc):
     """Build personnel result rows from field comparisons."""
     from ..personnel_results import _unified_personnel_table
@@ -122,28 +143,37 @@ def _format_personnel_rows(parsed, validation, app, doc):
             label = x["Field"]
             if label == "Pengesahan":
                 continue
+            status_val = x.get("Status")
+            th = _personnel_threshold_for_field(label, status_val)
             row = _row(
                 label,
                 x.get("Formulir"),
                 x.get("Dokumen"),
-                x.get("Status"),
+                status_val,
                 score,
                 document_id=doc["id"],
+                detail={"threshold": th} if th else None,
             )
             rows.append(row)
         return rows
     if isinstance(validation.get("fields"), list):
-        return [
-            _row(
-                x.get("field"),
-                x.get("expected"),
-                x.get("observed"),
-                x.get("status", "REVIEW"),
-                x.get("score"),
-                document_id=doc["id"],
+        rows = []
+        for x in validation["fields"]:
+            label = x.get("field")
+            status_val = x.get("status", "REVIEW")
+            th = _personnel_threshold_for_field(label, status_val)
+            rows.append(
+                _row(
+                    label,
+                    x.get("expected"),
+                    x.get("observed"),
+                    status_val,
+                    x.get("score"),
+                    document_id=doc["id"],
+                    detail={"threshold": th} if th else None,
+                )
             )
-            for x in validation["fields"]
-        ]
+        return rows
     return [
         _row(
             "Jenis Dokumen",
