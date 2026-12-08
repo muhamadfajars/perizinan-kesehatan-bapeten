@@ -50,8 +50,13 @@ LAW = re.compile(
 )
 
 
+_ZERO_WIDTH_SPACE_RE = re.compile(r"[\u200b-\u200f\u202a-\u202e\ufeff]+")
+
+
 def compact(text):
-    return re.sub(r"\s+", " ", str(text or "")).strip()
+    cleaned = str(text or "").replace("\u00ad", "")
+    cleaned = _ZERO_WIDTH_SPACE_RE.sub(" ", cleaned)
+    return re.sub(r"\s+", " ", cleaned).strip()
 
 
 def law_key(kind, number, year):

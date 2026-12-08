@@ -115,7 +115,7 @@ class TestBapetenApi(unittest.TestCase):
         ]
         self.assertEqual(persisted, corrected)
         self.assertEqual(self.client.get(base + "/results", headers=self.headers).status_code, 404)
-        response = self.client.patch(url, headers=self.headers, json={"category": "kalibrasi"})
+        response = self.client.patch(url, headers=self.headers, json={"category": "perawatan"})
         self.assertEqual(response.status_code, 200)
         self.assertIsNone(response.json()["document"]["subtype"])
 
@@ -138,7 +138,7 @@ class TestBapetenApi(unittest.TestCase):
             ({"category": "teknis"}, 422),
             ({"category": "tld"}, 422),
             ({"category": "kesesuaian"}, 422),
-            ({"category": "kalibrasi"}, 200),
+            ({"category": "perawatan"}, 200),
             ({"category": "label"}, 200),
             ({"category": "personel", "subtype": " "}, 422),
             ({"category": "formulir"}, 415),
@@ -154,7 +154,7 @@ class TestBapetenApi(unittest.TestCase):
             self.client.patch(
                 f"/api/v1/applications/{other}/documents/{did}",
                 headers=self.headers,
-                json={"category": "kalibrasi"},
+                json={"category": "perawatan"},
             ).status_code,
             404,
         )
@@ -164,7 +164,7 @@ class TestBapetenApi(unittest.TestCase):
                 self.storage.update_job(jid, status=status)
                 self.assertEqual(
                     self.client.patch(
-                        url, headers=self.headers, json={"category": "kalibrasi"}
+                        url, headers=self.headers, json={"category": "perawatan"}
                     ).status_code,
                     409,
                 )
@@ -301,8 +301,8 @@ class TestBapetenApi(unittest.TestCase):
         maint_bytes = _make_synthetic_support_pdf()
         res_maint = self.client.post(
             f"/api/v1/applications/{aid}/documents",
-            data={"category": "kalibrasi"},
-            files={"file": ("kalibrasi.pdf", maint_bytes, "application/pdf")},
+            data={"category": "perawatan"},
+            files={"file": ("perawatan.pdf", maint_bytes, "application/pdf")},
             headers=self.headers,
         )
         self.assertEqual(res_maint.status_code, 200)
@@ -373,8 +373,8 @@ class TestBapetenApi(unittest.TestCase):
         maint_bytes = _make_synthetic_support_pdf()
         self.client.post(
             f"/api/v1/applications/{aid}/documents",
-            data={"category": "kalibrasi"},
-            files={"file": ("kalibrasi.pdf", maint_bytes, "application/pdf")},
+            data={"category": "perawatan"},
+            files={"file": ("perawatan.pdf", maint_bytes, "application/pdf")},
             headers=self.headers,
         )
 
@@ -462,7 +462,7 @@ class TestBapetenApi(unittest.TestCase):
             data={
                 "category": "fungsi",
                 "extra_categories": json.dumps(
-                    [{"category": "paparan"}, {"category": "fungsi"}, {"category": "kalibrasi"}]
+                    [{"category": "paparan"}, {"category": "fungsi"}, {"category": "perawatan"}]
                 ),
             },
             files={"file": ("uji_gabungan.pdf", support_bytes, "application/pdf")},
@@ -473,7 +473,7 @@ class TestBapetenApi(unittest.TestCase):
         self.assertEqual(doc["category"], "fungsi")
         self.assertEqual(
             doc["extra_categories"],
-            [{"category": "paparan", "subtype": None}, {"category": "kalibrasi", "subtype": None}],
+            [{"category": "paparan", "subtype": None}, {"category": "perawatan", "subtype": None}],
         )
 
         # Validation: formulir cannot be paired with extra_categories
@@ -494,14 +494,14 @@ class TestBapetenApi(unittest.TestCase):
         # Valid PATCH updates primary & extra_categories to deterministic categories for fast analysis
         res_patch = self.client.patch(
             f"/api/v1/applications/{aid}/documents/{doc['id']}",
-            json={"category": "spesifikasi", "extra_categories": [{"category": "kalibrasi"}]},
+            json={"category": "spesifikasi", "extra_categories": [{"category": "perawatan"}]},
             headers=self.headers,
         )
         self.assertEqual(res_patch.status_code, 200)
         self.assertEqual(res_patch.json()["document"]["category"], "spesifikasi")
         self.assertEqual(
             res_patch.json()["document"]["extra_categories"],
-            [{"category": "kalibrasi", "subtype": None}],
+            [{"category": "perawatan", "subtype": None}],
         )
 
         # Analyze and verify both categories produce sections sharing the uploaded document
@@ -525,7 +525,7 @@ class TestBapetenApi(unittest.TestCase):
             f"/api/v1/applications/{aid}/results", headers=self.headers
         ).json()
         sections = res_data["matching_sections"]
-        self.assertEqual([s["category"] for s in sections], ["spesifikasi", "kalibrasi"])
+        self.assertEqual([s["category"] for s in sections], ["spesifikasi", "perawatan"])
         self.assertNotEqual(sections[0]["id"], sections[1]["id"])
         self.assertEqual(sections[0]["document_id"], doc["id"])
         self.assertEqual(sections[1]["document_id"], doc["id"])

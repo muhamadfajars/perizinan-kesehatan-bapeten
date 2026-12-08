@@ -23,7 +23,7 @@ from .exposure_hybrid import (
     read_exposure_pages,
 )
 from .protection import llm
-from .quality_hybrid import _clean_val, _select_form_index, extract_deterministic
+from .equipment_hybrid_common import _clean_val, _select_form_index, extract_deterministic
 
 _TUBE_MENTION_RE = re.compile(r"(?i)\b(?:tube|tabung|insersi|insert|x-?ray\s*tube)\b")
 

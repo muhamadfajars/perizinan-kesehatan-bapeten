@@ -240,8 +240,6 @@ def cache_key(doc, reference_digest, source_digest):
             "manajemen",
             "perawatan",
             "personel",
-            "mutu",
-            "kalibrasi",
             "spesifikasi",
         )
         else None,

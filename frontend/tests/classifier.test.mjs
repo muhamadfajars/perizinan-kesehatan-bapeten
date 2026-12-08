@@ -53,9 +53,9 @@ test('dose reports remain personnel documents while removed categories stay uncl
     assert.equal(classify(name), null, name);
   }
   assert.equal(classify('DOKUMEN TEKNIS RSH KEPANJEN.pdf')?.category, 'teknis');
-  assert.equal(classify('Sertifikat Kalibrasi Alat.pdf')?.category, 'kalibrasi');
-  assert.equal(classify('Certificate of Manufacture and Calibration XRF.pdf')?.category, 'kalibrasi');
-  assert.equal(classify('Sertifikat Uji Mutu.pdf')?.category, 'mutu');
+  assert.equal(classify('Sertifikat Kalibrasi Alat.pdf'), null);
+  assert.equal(classify('Certificate of Manufacture and Calibration XRF.pdf'), null);
+  assert.equal(classify('Sertifikat Uji Mutu.pdf'), null);
   for (const name of ['LHU DOSIS MARET-MEI 2026.pdf', 'LHU TLD.pdf', 'Pemantauan Dosis Perorangan.pdf']) {
     assert.equal(classify(name)?.category, 'personel', name);
     assert.equal(classify(name)?.subtype, 'Evaluasi Dosis / Zero Check', name);

@@ -3,7 +3,13 @@ from datetime import date
 from unittest.mock import patch
 
 from app.personnel_policy import conditional_rows
-from app.personnel_semantic import enrich, permit_role_evidence, recover, assigned_holder
+from app.personnel_semantic import (
+    assigned_holder,
+    assigned_role_evidence,
+    enrich,
+    permit_role_evidence,
+    recover,
+)
 
 
 class PersonnelSemanticTests(unittest.TestCase):
@@ -1201,3 +1207,159 @@ class PersonnelSemanticTests(unittest.TestCase):
         self.assertEqual(by_field["Masa Berlaku"]["status"], "INFO")
         self.assertEqual(by_field["Masa Berlaku"]["observed"], "01/08/2026 s/d 27/11/2028")
         self.assertIn("27/11/2028", by_field["Masa Berlaku"]["note"])
+
+    def test_assignment_prioritizes_explicit_assigned_role_over_biodata_jabatan(self):
+        page_text = "\n".join(
+            [
+                "SURAT PENUNJUKAN",
+                "Dengan ini menugaskan kepada:",
+                "Nama : Kharis Amin, A.Md. Rad",
+                "Jabatan : Radiografer Terampil",
+                "Untuk melaksanakan tugas sebagai Petugas",
+                "Proteksi Radiasi di Instalasi Radiologi.",
+            ]
+        )
+        parsed = {
+            "document_type": "ASSIGNMENT",
+            "pages": [{"page": 1, "native_text": page_text, "ocr": []}],
+        }
+        app = {
+            "personnel": [
+                {
+                    "nama": "Kharis Amin",
+                    "keahlian": "PPR Radiologi Diagnostik dan atau Intervensional",
+                }
+            ]
+        }
+        doc = {
+            "id": "sk_assign_role",
+            "filename": "sk_assign.pdf",
+            "subtype": "Surat Penugasan / Keterangan Kerja",
+        }
+        llm_records = [
+            {
+                "page": 1,
+                "person": "Kharis Amin, A.Md. Rad",
+                "role": "Radiografer Terampil",
+                "expiry": "",
+                "start_line": 2,
+                "end_line": 4,
+            }
+        ]
+        with patch("app.personnel_semantic.llm.request_records", return_value=llm_records):
+            base_rows = conditional_rows(parsed, [], app, doc)
+            result = enrich(parsed, base_rows, app, doc)
+
+        by_field = {r["field"]: r for r in result}
+        self.assertEqual(by_field["Nama"]["status"], "MATCH")
+        self.assertEqual(by_field["Profesi / Keahlian"]["observed"], "Petugas Proteksi Radiasi")
+        self.assertEqual(by_field["Profesi / Keahlian"]["status"], "MATCH")
+
+    def test_assignment_preserves_more_specific_same_family_llm_role(self):
+        page_text = "\n".join(
+            [
+                "SURAT KEPUTUSAN",
+                "Dengan ini menunjuk kepada:",
+                "Nama : Siti Azizah",
+                "Jabatan : Petugas Proteksi Radiasi Medik Tk. 2",
+                "Diangkat dan ditunjuk sebagai Petugas Proteksi Radiasi.",
+            ]
+        )
+        parsed = {
+            "document_type": "ASSIGNMENT",
+            "pages": [{"page": 1, "native_text": page_text, "ocr": []}],
+        }
+        app = {
+            "personnel": [
+                {"nama": "Siti Azizah", "keahlian": "PPR Medik Tk. 2"},
+            ]
+        }
+        doc = {
+            "id": "sk_specific_role",
+            "filename": "sk_specific.pdf",
+            "subtype": "Surat Penugasan / Keterangan Kerja",
+        }
+        llm_records = [
+            {
+                "page": 1,
+                "person": "Siti Azizah",
+                "role": "Petugas Proteksi Radiasi Medik Tk. 2",
+                "expiry": "",
+                "start_line": 2,
+                "end_line": 5,
+            }
+        ]
+        with patch("app.personnel_semantic.llm.request_records", return_value=llm_records):
+            base_rows = conditional_rows(parsed, [], app, doc)
+            result = enrich(parsed, base_rows, app, doc)
+
+        by_field = {r["field"]: r for r in result}
+        self.assertEqual(
+            by_field["Profesi / Keahlian"]["observed"],
+            "Petugas Proteksi Radiasi Medik Tk. 2",
+        )
+        self.assertEqual(by_field["Profesi / Keahlian"]["status"], "MATCH")
+
+    def test_assigned_role_evidence_returns_none_when_conflicting_clauses_exist(self):
+        page_text = (
+            "Menugaskan kepada A sebagai Radiografer di Instalasi Radiologi.\n"
+            "Menunjuk B sebagai Petugas Proteksi Radiasi."
+        )
+        self.assertIsNone(
+            assigned_role_evidence([{"page": 1, "text": page_text}], "A")
+        )
+
+    def test_collective_assignment_does_not_apply_single_owner_assigned_role(self):
+        page_text = "\n".join(
+            [
+                "SURAT PENUNJUKAN",
+                "Menugaskan personil berikut:",
+                "1. Nama : Andi Wijaya | Jabatan : Radiografer",
+                "2. Nama : Budi Santoso | Jabatan : Dokter Spesialis Radiologi",
+                "Sebagai Petugas Proteksi Radiasi.",
+            ]
+        )
+        parsed = {
+            "document_type": "ASSIGNMENT",
+            "pages": [{"page": 1, "native_text": page_text, "ocr": []}],
+        }
+        app = {
+            "personnel": [
+                {"nama": "Andi Wijaya", "keahlian": "Radiografer"},
+                {"nama": "Budi Santoso", "keahlian": "Dokter Spesialis Radiologi"},
+            ]
+        }
+        doc = {
+            "id": "sk_collective_role",
+            "filename": "sk_collective.pdf",
+            "subtype": "Surat Penugasan / Keterangan Kerja",
+        }
+        llm_records = [
+            {
+                "page": 1,
+                "person": "Andi Wijaya",
+                "role": "Radiografer",
+                "expiry": "",
+                "start_line": 2,
+                "end_line": 3,
+            },
+            {
+                "page": 1,
+                "person": "Budi Santoso",
+                "role": "Dokter Spesialis Radiologi",
+                "expiry": "",
+                "start_line": 2,
+                "end_line": 4,
+            },
+        ]
+        with patch("app.personnel_semantic.llm.request_records", return_value=llm_records):
+            base_rows = conditional_rows(parsed, [], app, doc)
+            result = enrich(parsed, base_rows, app, doc)
+
+        roles = {
+            r["detail"]["person_name"]: r["observed"]
+            for r in result
+            if r["field"] == "Profesi / Keahlian"
+        }
+        self.assertEqual(roles["Andi Wijaya"], "Radiografer")
+        self.assertEqual(roles["Budi Santoso"], "Dokter Spesialis Radiologi")

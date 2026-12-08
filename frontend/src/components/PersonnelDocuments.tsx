@@ -213,17 +213,8 @@ export function PersonnelDocuments({
               <div className="personnel-shared-notice" role="note">
                 <Users size={16} aria-hidden="true" />
                 <span>
-                  <strong>Dokumen Bersama / Kolektif:</strong>{' '}
-                  {activeGroup.owners.length > 1 ? (
-                    <>
-                      Dokumen ini memuat data personel untuk <strong>{activeGroup.owners.join(', ')}</strong>.
-                    </>
-                  ) : (
-                    <>
-                      Dokumen ini juga memuat penetapan untuk{' '}
-                      <strong>{activeGroup.coOwners.join(', ')}</strong>.
-                    </>
-                  )}
+                  <strong>Dokumen Bersama / Kolektif:</strong> Dokumen ini memuat data beberapa
+                  personel sekaligus dalam satu berkas.
                 </span>
               </div>
             )}

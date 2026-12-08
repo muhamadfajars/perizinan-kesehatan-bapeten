@@ -568,3 +568,37 @@ class PersonnelPolicyTests(unittest.TestCase):
                 validity = next(r for r in rows if r["field"] == "Masa Berlaku")
                 self.assertEqual(validity["status"], status)
                 self.assertIsNone(validity["score"])
+
+    def test_compact_cleans_zero_width_unicode_spaces(self):
+        from app.protection.evidence import compact
+
+        self.assertEqual(
+            compact("\u200bSDR/I\u200b \u200bSITI\u200b \u200bAZIZAH\u200b"),
+            "SDR/I SITI AZIZAH",
+        )
+        self.assertEqual(
+            compact("Pengangkatan\u200b\u200bSdr/i\u200b\u200bSiti"),
+            "Pengangkatan Sdr/i Siti",
+        )
+
+    def test_extract_practice_address_survives_colon_subfields_and_column_noise(self):
+        from app.personnel_policy import _extract_practice_address
+
+        sip_text = "\n".join(
+            [
+                "Alamat Tempat Praktik",
+                "PRAKTIK PRIBADI CENTRAL RONTGEN, JI, Tgk. Daud",
+                "Les",
+                "Ketiga",
+                "Beureveh No, 183'E Gp: Bandar Baru Kec. Kuta Alam",
+                "Banda Aceh",
+                "Waktu Praktik",
+                "Senin s/d Sabtu",
+            ]
+        )
+        addr, ev = _extract_practice_address([{"page": 1, "native_text": sip_text, "ocr": []}])
+        self.assertEqual(
+            addr,
+            "PRAKTIK PRIBADI CENTRAL RONTGEN, JI, Tgk. Daud Beureveh No, 183'E Gp: Bandar Baru Kec. Kuta Alam Banda Aceh",
+        )
+        self.assertEqual(ev[0]["page"], 1)

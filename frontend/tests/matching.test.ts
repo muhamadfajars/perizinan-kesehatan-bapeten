@@ -23,8 +23,7 @@ const order: CategoryId[] = [
   'label',
   'impor',
   'fungsi',
-  'mutu',
-  'kalibrasi',
+  'kesesuaian',
   'paparan',
   'kebocoran',
 ];
@@ -110,14 +109,14 @@ test('matching follows the agreed category order regardless of upload order with
 test('multiple sections stay together and filtering preserves category order', () => {
   const personnelA = section('personel');
   const personnelB = { ...section('personel'), id: 'personel-b' };
-  const sorted = sortMatchingSections([section('kalibrasi'), personnelA, section('proteksi'), personnelB]);
+  const sorted = sortMatchingSections([section('kesesuaian'), personnelA, section('proteksi'), personnelB]);
   assert.deepEqual(
     sorted.map((item) => item.id),
-    ['proteksi', 'personel', 'personel-b', 'kalibrasi'],
+    ['proteksi', 'personel', 'personel-b', 'kesesuaian'],
   );
   assert.deepEqual(
     sorted.filter((item) => item.category !== 'personel').map((item) => item.category),
-    ['proteksi', 'kalibrasi'],
+    ['proteksi', 'kesesuaian'],
   );
 });
 

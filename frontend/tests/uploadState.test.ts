@@ -17,7 +17,7 @@ test('pending and unrecognized documents block analysis until a category is chos
   assert.equal(unknown.category, 'unknown');
   assert.equal(unknown.isClassifying, false);
   assert.match(classificationBlocker([unknown])!, /Perlu Pilih Kategori/);
-  assert.equal(classificationBlocker([{ ...unknown, category: 'kalibrasi' }]), null);
+  assert.equal(classificationBlocker([{ ...unknown, category: 'kesesuaian' }]), null);
 });
 
 test('recognized content carries its category and personnel subtype', () => {
@@ -30,14 +30,14 @@ test('recognized content carries its category and personnel subtype', () => {
 
 test('late recognition success or failure cannot overwrite a manual choice', () => {
   const manual: UploadItem = { ...pending, category: 'paparan', isClassifying: false };
-  for (const category of ['kalibrasi', 'unknown'] as const) {
+  for (const category of ['kesesuaian', 'unknown'] as const) {
     assert.equal(applyClassification(manual, { category, layer: 0, confidence: 0, reason: 'Late response' }), manual);
   }
 });
 
 test('analysis requires exactly one reference form and at least one classified supporting document', () => {
   const form: UploadItem = { ...pending, id: 'form', category: 'formulir', isClassifying: false };
-  const support: UploadItem = { ...pending, category: 'kalibrasi', isClassifying: false };
+  const support: UploadItem = { ...pending, category: 'kesesuaian', isClassifying: false };
   assert.match(analysisBlocker([])!, /Unggah/);
   assert.match(analysisBlocker([support])!, /Tambahkan 1 Formulir/);
   assert.match(analysisBlocker([form])!, /dokumen pendukung/);
@@ -128,13 +128,13 @@ test('toggleCategorySelection supports Opsi A multi-select checkbox rules cleanl
   });
 
   // Cannot uncheck the last remaining category.
-  const keptLast = toggleCategorySelection('kalibrasi', undefined, [], 'kalibrasi');
-  assert.deepEqual(keptLast, { category: 'kalibrasi', subtype: undefined, extraCategories: [] });
+  const keptLast = toggleCategorySelection('kesesuaian', undefined, [], 'kesesuaian');
+  assert.deepEqual(keptLast, { category: 'kesesuaian', subtype: undefined, extraCategories: [] });
 
   // Selecting formulir clears extras; selecting supporting replaces formulir.
   const asForm = toggleCategorySelection('fungsi', undefined, [{ category: 'paparan' }], 'formulir');
   assert.deepEqual(asForm, { category: 'formulir', subtype: undefined, extraCategories: [] });
 
-  const fromForm = toggleCategorySelection('formulir', undefined, [], 'mutu');
-  assert.deepEqual(fromForm, { category: 'mutu', subtype: undefined, extraCategories: [] });
+  const fromForm = toggleCategorySelection('formulir', undefined, [], 'perawatan');
+  assert.deepEqual(fromForm, { category: 'perawatan', subtype: undefined, extraCategories: [] });
 });

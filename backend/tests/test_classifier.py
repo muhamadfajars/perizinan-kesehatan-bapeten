@@ -100,9 +100,6 @@ class TestClassifier(unittest.TestCase):
             ("Formulir_Permohonan-116843.26.pdf", "formulir", None),
             ("PROGRAM PROTEKSI RADIASI RSH kepanjen FIX SIP.pdf", "proteksi", None),
             ("Dok Sistem manajemen fasilitas rs hermina.pdf", "manajemen", None),
-            ("Sertifikat Uji Mutu XRF.pdf", "mutu", None),
-            ("Sertifikat Kalibrasi Alat.pdf", "kalibrasi", None),
-            ("Calibration_Certificate_XRF.pdf", "kalibrasi", None),
             ("SIB New zi.pdf", "personel", "Surat Izin Bekerja (SIB)"),
             (
                 "SK Penunjukan dan Pengangkatan Siti Azizah PPR.pdf",

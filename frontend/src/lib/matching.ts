@@ -25,8 +25,6 @@ const MATCHING_CATEGORY_ORDER: readonly CategoryId[] = [
   'label',
   'impor',
   'fungsi',
-  'mutu',
-  'kalibrasi',
   'kesesuaian',
   'paparan',
   'kebocoran',

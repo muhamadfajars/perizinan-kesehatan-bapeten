@@ -127,6 +127,7 @@ _PRACTICE_ADDR_LABEL_RE = re.compile(
 )
 _PRACTICE_ADDR_STOP_RE = re.compile(
     r"^(?:nomor|no\.?\s*str|no\.?\s*rekomendasi|masa\s+berlaku|berlaku|sip\s*berlaku|"
+    r"waktu\s+prak(?:tik|tek)|hari\s+prak(?:tik|tek)|jam\s+prak(?:tik|tek)|pukul|"
     r"untuk\b|surat\s+izin|demikian|tembusan|yang\s+bertandatangan|ditetapkan|dikeluarkan)\b",
     re.I,
 )
@@ -134,6 +135,12 @@ _PRACTICE_PROSE_RE = re.compile(
     r"(?:menjalankan\s+pekerjaan(?:\s+sebagai\s+[^,.\n]+?)?|berpraktik|praktik)\s+di\s+"
     r"(.{5,220}?\b(?:jl\.?|jln\.?|ji\.?|jalan)\b.{5,200}?)(?=\n\s*(?:surat|masa|berlaku|nomor|tembusan)|$)",
     re.I | re.S,
+)
+
+
+_PRACTICE_ORDER_NOISE_RE = re.compile(
+    r"^(?:ke\s*[-–—]?\s*\d+|pertama|kedua|ketiga|keempat)$",
+    re.I,
 )
 
 
@@ -152,16 +159,27 @@ def _extract_practice_address(pages, expected_addr=""):
                 tail = compact(_PRACTICE_ADDR_LABEL_RE.sub("", line, count=1).lstrip(":").strip())
                 if tail:
                     parts.append(tail)
-                for nxt in lines[i + 1 : i + 6]:
+                for nxt in lines[i + 1 : i + 8]:
                     nxt_clean = compact(nxt.lstrip(":").strip())
                     if not nxt_clean:
                         continue
                     if _PRACTICE_ADDR_STOP_RE.match(nxt_clean) or _PRACTICE_ADDR_LABEL_RE.match(nxt_clean):
                         break
-                    if re.match(r"^[A-Za-z][^:\n]{1,35}\s*:", nxt_clean) and not re.match(
-                        r"^(?:rt|rw|desa|kel|kec|kab|kota)\b", nxt_clean, re.I
+                    colon_prefix = re.match(r"^([A-Za-z][^:\n]{1,35})\s*:", nxt_clean)
+                    if colon_prefix and not re.search(
+                        r"\d|\b(?:rt|rw|no|jl|jalan|gg|gang|gp|gampong|desa|kel|kelurahan|kec|kecamatan|kab|kabupaten|kota|blok|komp|komplek|km)\b",
+                        colon_prefix.group(1),
+                        re.I,
                     ):
                         break
+                    if _PRACTICE_ORDER_NOISE_RE.match(nxt_clean):
+                        continue
+                    if (
+                        len(nxt_clean) <= 3
+                        and not re.search(r"\d", nxt_clean)
+                        and not re.match(r"^(?:jl|no|rt|rw|gp|kp|km)\b", nxt_clean, re.I)
+                    ):
+                        continue
                     parts.append(nxt_clean)
                 addr = compact(" ".join(parts).lstrip(":").strip())
                 if addr and len(addr) >= 5:

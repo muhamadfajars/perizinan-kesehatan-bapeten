@@ -11,8 +11,6 @@ export type CategoryId =
   | 'label'
   | 'impor'
   | 'fungsi'
-  | 'mutu'
-  | 'kalibrasi'
   | 'kesesuaian'
   | 'paparan'
   | 'kebocoran';

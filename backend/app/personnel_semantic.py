@@ -13,6 +13,7 @@ from .personnel_policy import (
 from .protection import llm
 from .protection.evidence import compact
 from .protection.identity import is_initial_name_match, person_key, person_similarity
+from .protection.matching import compare
 from .protection.service import make_row
 
 INSTRUCTION = """Baca dokumen personel yang diberi nomor baris L1, L2, dst.
@@ -22,6 +23,7 @@ Pada SIB/Sertifikat BAPETEN dua kolom, baris jabatan penandatangan sering tersel
 Isi per record:
 - person: salin nama mentah pemilik saja (tanpa jabatan atau kalimat).
 - role: profesi/keahlian/klasifikasi/jabatan pemilik yang tertulis di rentang bukti (kosongkan string jika tidak ada). Jangan ambil jabatan penandatangan atau daftar materi pelatihan.
+- Pada surat penugasan / SK pengangkatan, jika terdapat jabatan struktural di biodata (mis. 'Jabatan: Radiografer') dan peran penugasan eksplisit (mis. 'diangkat/ditunjuk/ditugaskan sebagai Petugas Proteksi Radiasi (PPR)'), prioritaskan peran yang ditugaskan dan sertakan kalimat penugasan tersebut dalam start_line..end_line.
 - Pada dokumen izin, profesi/klasifikasi dapat ditulis sebagai satu baris tepat di bawah nomor izin tanpa label 'profesi'; ambil jika tata letaknya menghubungkannya dengan pemilik dan sertakan seluruh konteks itu dalam rentang bukti.
 - expiry: salin teks mentah tanggal akhir masa berlaku sertifikat/izin milik pemilik (kosongkan string jika tidak ada, jika hanya tanggal terbit/lahir/ujian/pelatihan, jika hanya durasi seperti '5 tahun sejak ...', atau jika hanya periode pemantauan dosis TLD/zero check). Bila ada rentang tanggal berlaku, salin rentang lengkap.
 - start_line dan end_line (inklusif): rentang nomor baris sumber yang HARUS menyertakan baris label konteks pemilik (mis. 'Nama / Name', 'Nama Pekerja Radiasi', 'Dengan ini menugaskan kepada', 'memberikan sertifikat kepada', 'herewith CERTIFY that', 'Dengan ini menyatakan bahwa', 'Awarded/Presented to', atau bila tanpa label, sertakan baris keterangan penerima seperti 'Telah mengikuti' / 'has participated') SAMPAI baris nama pemilik (serta baris role dan expiry bila diisi). Untuk tabel pemantauan dosis atau tabel lampiran SK penunjukan (mis. kolom 'NAMA/NIK' dan 'JABATAN'), mulailah start_line dari baris header kolom tabel sampai baris nama & jabatan masing-masing petugas; ambil jabatan setiap petugas dari barisnya sendiri, bukan dari judul SK. Nomor baris hanya penanda, bukan isi dokumen.
@@ -160,10 +162,13 @@ def _recover_labelled_form_holder(pages, people):
     return None
 
 
+_ZERO_WIDTH_RE = re.compile(r"[\u200b-\u200f\u202a-\u202e\ufeff]+")
+
+
 def _clean_nonempty_lines(text):
     lines = []
-    for raw in str(text or "").splitlines():
-        line = raw.strip()
+    for raw in str(text or "").replace("\u00ad", "").splitlines():
+        line = re.sub(r"\s+", " ", _ZERO_WIDTH_RE.sub(" ", raw)).strip()
         if line and re.search(r"[a-zA-Z0-9]", line):
             lines.append(line)
     return "\n".join(lines)
@@ -533,6 +538,63 @@ def recover(pages):
     return list(
         {(r["kind"], r["page"], r["person"], r["value"], r["quote"]): r for r in evidence}.values()
     ), list(dict.fromkeys(warnings))
+
+
+ASSIGNED_ROLE_RE = re.compile(
+    r"\b(?:diangkat(?:\s+dan\s+ditunjuk)?|ditunjuk(?:\s+dan\s+diangkat)?|"
+    r"ditugaskan|ditetapkan|mengangkat|menunjuk|menugaskan|menetapkan|"
+    r"melaksanakan\s+tugas|bertugas|terhitung\s+mulai)\b"
+    r".{0,220}?\bsebagai\s+"
+    r"(Petugas\s+Proteksi\s+Radiasi(?:\s*\(\s*PPR\s*\))?(?:\s+(?:Medik|Industri)(?:\s+(?:Tingkat|Tk\.?)\s*[123I]+)?)?|"
+    r"PPR(?:\s+(?:Medik|Industri)(?:\s+(?:Tingkat|Tk\.?)\s*[123I]+)?)?|"
+    r"Dokter\s+Spesialis\s+Radiologi|Fisikawan\s+Medik|"
+    r"Radiografer(?:\s+(?:Terampil|Ahli|Pelaksana|Penyelia|Mahir))?|"
+    r"Operator\s+(?:Pesawat\s+)?(?:Sinar[\s-]?X|Radiologi))\b",
+    re.I,
+)
+
+
+def _trim_word_slice(text, start, end):
+    if start > 0 and not text[start - 1].isspace():
+        ws = text.find(" ", start)
+        if ws != -1 and ws < end:
+            start = ws + 1
+    if end < len(text) and not text[end].isspace():
+        ws = text.rfind(" ", start, end)
+        if ws != -1 and ws > start:
+            end = ws
+    return compact(text[start:end])
+
+
+def assigned_role_evidence(pages, owner_name):
+    """Extract explicit assigned role ('diangkat/ditunjuk/ditugaskan ... sebagai <role>') on ASSIGNMENT docs."""
+    hits = []
+    for page in pages or []:
+        text = compact(page.get("text") or "")
+        if not text:
+            continue
+        for m in ASSIGNED_ROLE_RE.finditer(text):
+            val = compact(m.group(1))
+            if not val:
+                continue
+            q_start = max(0, m.start() - 60)
+            q_end = min(len(text), m.end() + 80)
+            quote = _trim_word_slice(text, q_start, q_end) or compact(m.group(0))
+            hits.append({"page": page["page"], "value": val, "quote": quote})
+    if not hits:
+        return None
+    anchor_val = hits[0]["value"]
+    if any((compare(anchor_val, h["value"], kind="role")[1] or 0.0) < 85.0 for h in hits[1:]):
+        return None
+    best = max(hits, key=lambda h: len(h["value"]))
+    return {
+        "kind": "role",
+        "page": best["page"],
+        "person": owner_name,
+        "value": best["value"],
+        "quote": best["quote"],
+        "method": "layout",
+    }
 
 
 def assigned_holder(pages):
@@ -952,6 +1014,23 @@ def enrich(parsed, rows, application, doc, *, today=None):
         layout_role = permit_role_evidence(pages, owner_name)
         if layout_role:
             records.append(layout_role)
+    if dtype == "ASSIGNMENT":
+        assigned_role = assigned_role_evidence(pages, owner_name)
+        if assigned_role:
+            existing_roles = [
+                r for r in records if r["kind"] == "role" and person_key(r["person"]) == owner_key
+            ]
+            if not existing_roles:
+                records.append(assigned_role)
+            elif all(
+                (compare(r["value"], assigned_role["value"], kind="role")[1] or 0.0) < 85.0
+                for r in existing_roles
+            ):
+                records = [
+                    r
+                    for r in records
+                    if not (r["kind"] == "role" and person_key(r["person"]) == owner_key)
+                ] + [assigned_role]
     matched_person, via_initial = _unique_candidate_person(
         owner_name, application.get("personnel", [])
     )

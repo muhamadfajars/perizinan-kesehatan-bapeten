@@ -168,8 +168,6 @@ def analyze_application(aid, progress):
                 "perawatan",
                 "personel",
                 "impor",
-                "mutu",
-                "kalibrasi",
                 "spesifikasi",
             )
             else finalize_legacy_rows(detail["rows"], d)

@@ -26,7 +26,7 @@ from .ocr_fallback import run_rapidocr_png
 from .protection import llm
 from .protection.extraction import norm
 from .protection.service import make_row
-from .quality_hybrid import _clean_val
+from .equipment_hybrid_common import _clean_val
 
 _CERT_RE = re.compile(r"(?i)\bsertifikat\s+uji\s+kesesuaian\b|\bberlaku\s+sampai\s+dengan\b")
 _LHU_RE = re.compile(

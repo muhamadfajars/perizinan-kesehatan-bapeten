@@ -425,8 +425,6 @@ def _execute_batch(
                                 "manajemen",
                                 "personel",
                                 "impor",
-                                "mutu",
-                                "kalibrasi",
                                 "spesifikasi",
                                 "kesesuaian",
                                 "perawatan",

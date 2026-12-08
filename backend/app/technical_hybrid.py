@@ -27,7 +27,7 @@ from .exposure_hybrid import (
 )
 from .protection import llm
 from .protection.extraction import norm
-from .quality_hybrid import _clean_val
+from .equipment_hybrid_common import _clean_val
 
 _BAB2_START_RE = re.compile(
     r"(?im)(?:^|\n)\s*(?:BAB\s*(?:II|2)\b|II\.1\.?\s*Data\s+Pesawat|2\.1\.?\s*Data\s+Pesawat|"

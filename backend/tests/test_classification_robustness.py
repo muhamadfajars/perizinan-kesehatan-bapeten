@@ -156,26 +156,6 @@ class ClassificationRobustnessTests(unittest.TestCase):
             )[0],
             "fungsi",
         )
-        self.assertEqual(
-            classify_by_content(
-                "LANScientific Co., Ltd.\nCalibration Certificate\nName of Product: Handheld XRF analyzer\nInstrument Serial number: 1536367"
-            )[0],
-            "kalibrasi",
-        )
-        self.assertEqual(
-            classify_by_content("SERTIFIKAT UJI MUTU PERALATAN\nNomor Seri: SN-001")[0],
-            "mutu",
-        )
-        self.assertEqual(
-            classify_by_content("CERTIFICATE OF QUALITY\nModel: TrueX G5")[0],
-            "mutu",
-        )
-        self.assertEqual(
-            classify_by_content(
-                "Calibration Certificate\nName of Product: Digital Surveymeter Dose Rate Meter\nSerial: SM-123"
-            )[0],
-            "kalibrasi",
-        )
         self.assertIsNone(
             classify_by_content(
                 "Untuk melampirkan sertifikat kalibrasi alat ukur, lihat bab 5."

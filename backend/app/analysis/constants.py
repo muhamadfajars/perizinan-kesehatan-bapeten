@@ -11,8 +11,6 @@ NAMES = {
     "label": "Label Unit dan Tabung",
     "impor": "Persetujuan Impor",
     "fungsi": "Uji Fungsi / Acceptance Test",
-    "mutu": "Sertifikat Uji Mutu",
-    "kalibrasi": "Sertifikat Kalibrasi",
     "kesesuaian": "Uji Kesesuaian",
     "paparan": "Uji Paparan Radiasi",
     "kebocoran": "Uji Kebocoran Tabung",

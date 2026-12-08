@@ -57,18 +57,6 @@ export const CATEGORIES: DocumentCategory[] = [
     description: 'Identitas alat dalam dokumen impor',
   },
   {
-    id: 'mutu',
-    name: 'Sertifikat Uji Mutu',
-    icon: 'filecheck',
-    description: 'Identitas alat, QC pabrikan, pengesahan',
-  },
-  {
-    id: 'kalibrasi',
-    name: 'Sertifikat Kalibrasi',
-    icon: 'gauge',
-    description: 'Data alat yang sesuai formulir (kondisional)',
-  },
-  {
     id: 'kesesuaian',
     name: 'Uji Kesesuaian',
     icon: 'filecheck',

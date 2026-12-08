@@ -21,8 +21,6 @@ CATEGORIES = (
     "label",
     "impor",
     "fungsi",
-    "mutu",
-    "kalibrasi",
     "kesesuaian",
     "paparan",
     "kebocoran",
@@ -121,18 +119,7 @@ CONTENT_PATTERNS: list[tuple[str, str, Optional[str]]] = [
         "fungsi",
         None,
     ),
-    # Sertifikat Uji Mutu
-    (
-        r"(?i)SERTIFIKAT\s+(?:UJI\s+)?MUTU|QUALITY\s+(?:CONTROL\s+)?CERTIFICATE|CERTIFICATE\s+OF\s+(?:QUALITY|CONFORMITY)",
-        "mutu",
-        None,
-    ),
-    # Sertifikat Kalibrasi & Uji Kesesuaian
-    (
-        r"(?i)SERTIFIKAT\s+KALIBRASI|CALIBRATION\s+CERTIFICATE|CERTIFICATE\s+OF\s+(?:[A-Z]+\s+(?:AND|&)\s+)?CALIBRATION",
-        "kalibrasi",
-        None,
-    ),
+    # Uji Kesesuaian
     (
         r"(?i)SERTIFIKAT\s+UJI\s+KESESUAIAN|LAPORAN\s+HASIL\s+UJI\s+KESESUAIAN|UJI\s+KESESUAIAN\s+PESAWAT\s+SINAR[- ]?X",
         "kesesuaian",
@@ -318,11 +305,6 @@ def classify_by_content(
     ):
         return "paparan", None, "Laporan pengujian laju dosis / proteksi radiasi terdeteksi"
     if re.search(
-        r"(?im)^\s*(?!(?:.*?\b(?:melampirkan|terlampir|lampiran|daftar|untuk|berikut|wajib|harus|belum|sudah|tidak)\b))(?:[A-Z0-9.,&/\- ]{0,40}\s+)?(?:calibration\s+certificate|certificate\s+of\s+(?:[a-z]+\s+(?:and|&)\s+)?calibration|sertifikat\s+kalibrasi)\b",
-        text[:1200],
-    ):
-        return "kalibrasi", None, "Sertifikat kalibrasi terdeteksi"
-    if re.search(
         r"(?:CAUTION|DANGER|WARNING)\s+(?:X[\s-]*RAY|RADIATION)|"
         r"PRODUCES\s+RADIATION(?:\s+.*?)?\s+WHEN\s+ENERGIZED|"
         r"RADIATION\s+WHEN\s+ENERGIZED",
@@ -410,7 +392,7 @@ def _is_photo_album_pdf(filename: str, file_bytes: bytes, ocr_text: str) -> bool
         return native_chars < 30 and (photo_pages >= 2 or large_images >= 2)
 
 
-_BUNDLE_REPORT_CATS = {"fungsi", "paparan", "kebocoran", "mutu", "kalibrasi"}
+_BUNDLE_REPORT_CATS = {"fungsi", "paparan", "kebocoran"}
 
 
 def detect_content_categories(
@@ -475,11 +457,9 @@ _AUDIT_CATEGORY_LABELS = {
     "fungsi": "Uji Fungsi / Acceptance Test",
     "paparan": "Uji Paparan Radiasi",
     "kebocoran": "Uji Kebocoran Tabung",
-    "mutu": "Sertifikat Uji Mutu",
-    "kalibrasi": "Sertifikat Kalibrasi",
 }
 
-_AUDIT_REPORT_CATS = {"fungsi", "paparan", "kebocoran", "mutu", "kalibrasi"}
+_AUDIT_REPORT_CATS = {"fungsi", "paparan", "kebocoran"}
 
 
 def _canonical_pair(cat: Optional[str], sub: Optional[str]) -> tuple[str, Optional[str]]:

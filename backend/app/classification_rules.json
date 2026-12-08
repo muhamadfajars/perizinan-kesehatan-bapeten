@@ -78,16 +78,6 @@
       "subtype": null
     },
     {
-      "pattern": "sertifikat[\\s_-]*(?:uji[\\s_-]*)?mutu|uji[\\s_-]*mutu|quality[\\s_-]*(?:control[\\s_-]*)?cert|factory[\\s_-]*(?:test|qc)[\\s_-]*cert|certificate[\\s_-]*of[\\s_-]*(?:quality|conformity)",
-      "category": "mutu",
-      "subtype": null
-    },
-    {
-      "pattern": "sertifikat[\\s_-]*kalibrasi|calibration[\\s_-]*cert|certificate[\\s_-]*of[\\s_-]*(?:[a-z]+[\\s_-]+(?:and|dan)[\\s_-]+)?calibration",
-      "category": "kalibrasi",
-      "subtype": null
-    },
-    {
       "pattern": "(?:sertifikat|ktun|lhu|uji)[\\s_-]*(?:uji[\\s_-]*)?kesesuaian|(?:sertifikat|ktun)[\\s_-]*uk\\b",
       "category": "kesesuaian",
       "subtype": null
