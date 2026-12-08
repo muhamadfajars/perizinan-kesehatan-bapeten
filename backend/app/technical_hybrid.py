@@ -784,24 +784,115 @@ def _vision_rescue_bab2_pages(path: str, bab2_pages: list[dict]) -> list[dict]:
     return rescued
 
 
+def _rapidocr_kop_pages(path: str, pages: list[dict], max_pages: int = 2) -> list[dict]:
+    """Run fast CPU RapidOCR on first 1-2 scanned pages when kop address was missed by Tesseract."""
+    if not path or not path.lower().endswith(".pdf"):
+        return []
+    try:
+        import os
+        import pymupdf
+
+        if not os.path.isfile(path):
+            return []
+        out: list[dict] = []
+        with pymupdf.open(path) as pdf:
+            for pg in pages[:max_pages]:
+                pno = int(pg.get("page") or 0)
+                if pno < 1 or pno > len(pdf):
+                    continue
+                if pg.get("source") not in ("ocr", "hybrid"):
+                    continue
+                pix = pdf[pno - 1].get_pixmap(dpi=200, alpha=False)
+                txt = (run_rapidocr_png(pix.tobytes("png")) or "").strip()
+                if txt:
+                    out.append({"page": pno, "text": txt, "method": "ocr", "native_text": txt})
+        return out
+    except Exception:
+        return []
+
+
+def _extract_technical_identity_and_approval_rows(
+    path: str, doc: dict, app: dict, pages: list[dict]
+) -> list[dict]:
+    """Extract Nama Instansi, Alamat, and Lembar Pengesahan for Dokumen Teknis."""
+    from .management.extraction import identities
+    from .protection.evidence import approval_evidence
+    from .protection.matching import choose
+    from .protection.reader import rescue_kop_address
+    from .protection.service import _has_institution_conflict, make_row
+
+    prot_pages = [
+        {
+            **pg,
+            "method": "ocr" if pg.get("source") in ("ocr", "hybrid") else "text",
+            "native_text": pg.get("text") or "",
+        }
+        for pg in pages
+    ]
+    records, _ = identities(prot_pages)
+    general = app.get("general") or {}
+    expected_inst = (
+        general.get("nama_fasilitas")
+        or general.get("instansi")
+        or general.get("instansi_asli")
+        or app.get("facility")
+        or ""
+    )
+    expected_addr = general.get("alamat_proyek") or general.get("alamat") or ""
+
+    addr_candidates = [r for r in records if r.get("project_address")]
+    if not choose(addr_candidates, "project_address", expected_addr):
+        rapid_kop = _rapidocr_kop_pages(path, pages)
+        if rapid_kop:
+            rapid_recs, _ = identities(rapid_kop)
+            records.extend(rapid_recs)
+        if not choose([r for r in records if r.get("project_address")], "project_address", expected_addr):
+            records.extend(rescue_kop_address(path, prot_pages, records, expected_addr))
+
+    rows: list[dict] = []
+    for title, key, expected, kind in (
+        ("Nama Instansi", "institution", expected_inst, "institution"),
+        ("Alamat", "project_address", expected_addr, "address"),
+    ):
+        candidates = [r for r in records if r.get(key)]
+        best = choose(candidates, key, expected)
+        evidence = [best] + [r for r in candidates if r is not best] if best else []
+        r = make_row(
+            doc["id"],
+            title,
+            expected,
+            best.get(key) if best else "",
+            evidence,
+            "Acuan identitas lokasi adalah Alamat Proyek pada formulir." if kind == "address" else "",
+            kind=kind,
+            conflict=kind == "institution" and _has_institution_conflict(expected, best, candidates),
+        )
+        r["detail"]["type"] = "technical"
+        if best:
+            r["page"], r["quote"] = best["page"], best["quote"]
+        rows.append(r)
+
+    approval = approval_evidence(prot_pages)
+    appr_row = make_row(
+        doc["id"],
+        "Lembar Pengesahan",
+        "",
+        "Halaman pengesahan ditemukan" if approval else "Belum ditemukan",
+        approval,
+        "Periksa tanda tangan pimpinan/penanggung jawab pada dokumen sumber.",
+        group="Pengesahan",
+        images=True,
+    )
+    appr_row["detail"]["type"] = "technical"
+    rows.append(appr_row)
+    return rows
+
+
 def evaluate(doc: dict, app: dict, ref: dict) -> list[dict]:
-    """Evaluate Dokumen Teknis (`teknis`) on the 6 standard X-ray equipment fields."""
+    """Evaluate Dokumen Teknis (`teknis`) for facility, address, approval, and Bab II equipment."""
     path = str(storage.file_path(doc))
     pages = read_technical_pages(path)
     equipments = list(app.get("equipment") or [])
-
-    if not equipments:
-        return [
-            _row(
-                "Data peralatan",
-                "Ada peralatan pada formulir",
-                "",
-                "REVIEW",
-                note="Tidak ada peralatan acuan pada formulir permohonan.",
-                document_id=doc["id"],
-                detail={"type": "technical", "group": "Pesawat Sinar-X"},
-            )
-        ]
 
     if not pages or not any(_space(p.get("text")) for p in pages):
         doc["_uncacheable"] = True
@@ -812,6 +903,20 @@ def evaluate(doc: dict, app: dict, ref: dict) -> list[dict]:
                 "",
                 "REVIEW",
                 note="Teks/gambar pada Dokumen Teknis belum terbaca oleh OCR; periksa visual.",
+                document_id=doc["id"],
+                detail={"type": "technical", "group": "Pesawat Sinar-X"},
+            )
+        ]
+
+    header_rows = _extract_technical_identity_and_approval_rows(path, doc, app, pages)
+    if not equipments:
+        return header_rows + [
+            _row(
+                "Data peralatan",
+                "Ada peralatan pada formulir",
+                "",
+                "REVIEW",
+                note="Tidak ada peralatan acuan pada formulir permohonan.",
                 document_id=doc["id"],
                 detail={"type": "technical", "group": "Pesawat Sinar-X"},
             )
@@ -856,7 +961,9 @@ def evaluate(doc: dict, app: dict, ref: dict) -> list[dict]:
             doc["_uncacheable"] = True
         paired = _merge_llm_into_paired(paired, llm_records, equipments)
 
-    rows: list[dict] = []
+    from .protection.matching import threshold_label_for_kind
+
+    rows: list[dict] = list(header_rows)
     source_by_page = {p["page"]: p.get("source") for p in bab2_pages}
     for idx, (eq, rec) in enumerate(zip(equipments, paired), 1):
         meta = (rec or {}).get("meta") or {}
@@ -894,6 +1001,17 @@ def evaluate(doc: dict, app: dict, ref: dict) -> list[dict]:
                     note = "Sesuai dengan data Pesawat Sinar-X pada Dokumen Teknis."
                 elif _absent(observed_val):
                     note = "Field tidak tercantum atau belum terbaca pada Bab II Dokumen Teknis; periksa visual."
+            th_kind = (
+                "brand"
+                if ekey.startswith("merk")
+                else "model"
+                if ekey.startswith("tipe")
+                else "serial"
+            )
+            th_label = threshold_label_for_kind(th_kind)
+            detail = {"type": "technical", "group": "Pesawat Sinar-X"}
+            if th_label:
+                detail["threshold"] = th_label
             rows.append(
                 _row(
                     f"Alat {idx}: {DISPLAY_FIELDS[ekey]}",
@@ -905,11 +1023,11 @@ def evaluate(doc: dict, app: dict, ref: dict) -> list[dict]:
                     note,
                     doc["id"],
                     info.get("quote") or observed_val or None,
-                    {"type": "technical", "group": "Pesawat Sinar-X"},
+                    detail,
                 )
             )
 
-    if not rows:
+    if len(rows) == len(header_rows):
         first_page = bab2_pages[0]["page"] if bab2_pages else None
         rows.append(
             _row(

@@ -66,13 +66,30 @@ def test_deterministic_multi_unit_spaced_letters_and_insersi_priority():
     assert recs[1]["nomor_seri_tabung"] == "24K1599"
 
 
-def test_evaluate_emits_only_6_equipment_fields_and_ocr_brand_review(monkeypatch):
+def test_evaluate_emits_facility_approval_and_6_equipment_fields_with_thresholds(monkeypatch):
     pages = [
         {
+            "page": 1,
+            "source": "text",
+            "text": (
+                "DOKUMEN RENCANA TEKNIS FASILITAS BANGUNAN PENAHAN RADIASI\n"
+                "RSU CONTOH\n"
+                "Jl. Merdeka No. 10, Jakarta\n"
+            ),
+            "table_lines": [],
+        },
+        {
+            "page": 2,
+            "source": "text",
+            "text": "LEMBAR PENGESAHAN\nDisahkan oleh Direktur\n",
+            "table_lines": [],
+        },
+        {
             "page": 6,
+            "source": "text",
             "text": (
                 "BAB II\nData Pesawat Sinar-X\n"
-                "Merk Unit Caresrtream\n"
+                "Merk Unit Carestrm\n"
                 "Tipe/Model Unit : GEMSS Horizon XVISION-525\n"
                 "No Seri Generator : XV5252PJ1616\n"
                 "Merk Tabung : Canon\n"
@@ -80,7 +97,7 @@ def test_evaluate_emits_only_6_equipment_fields_and_ocr_brand_review(monkeypatch
                 "S/N Tabung : 25J0572\n"
             ),
             "table_lines": [],
-        }
+        },
     ]
     monkeypatch.setattr(technical_hybrid, "read_technical_pages", lambda _p: pages)
     monkeypatch.setattr(technical_hybrid.storage, "file_path", lambda _d: Path("dummy.pdf"))
@@ -88,7 +105,10 @@ def test_evaluate_emits_only_6_equipment_fields_and_ocr_brand_review(monkeypatch
 
     doc = {"id": "doc-1", "filename": "teknis.pdf"}
     app = {
-        "facility": "RSU Contoh",
+        "general": {
+            "nama_fasilitas": "RSU Contoh",
+            "alamat_proyek": "Jl. Merdeka No. 10, Jakarta",
+        },
         "equipment": [
             {
                 "merk_unit": "Carestream",
@@ -101,8 +121,10 @@ def test_evaluate_emits_only_6_equipment_fields_and_ocr_brand_review(monkeypatch
         ],
     }
     rows = technical_hybrid.evaluate(doc, app, {})
-    assert len(rows) == 6
     assert [r["field"] for r in rows] == [
+        "Nama Instansi",
+        "Alamat",
+        "Lembar Pengesahan",
         "Alat 1: Merek Unit",
         "Alat 1: Tipe Unit",
         "Alat 1: Nomor Seri Unit",
@@ -111,8 +133,16 @@ def test_evaluate_emits_only_6_equipment_fields_and_ocr_brand_review(monkeypatch
         "Alat 1: No. Seri Insersi Tabung",
     ]
     by_field = {r["field"]: r for r in rows}
+    assert by_field["Nama Instansi"]["status"] == "MATCH"
+    assert by_field["Nama Instansi"]["detail"]["threshold"] == "≥ 85%"
+    assert by_field["Alamat"]["status"] == "MATCH"
+    assert by_field["Alamat"]["detail"]["threshold"] == "≥ 85%"
+    assert by_field["Lembar Pengesahan"]["status"] == "INFO"
+    assert by_field["Lembar Pengesahan"]["page"] == 2
     assert by_field["Alat 1: Merek Unit"]["status"] == "REVIEW"
+    assert by_field["Alat 1: Merek Unit"]["detail"]["threshold"] == "≥ 90%"
     assert by_field["Alat 1: Tipe Unit"]["status"] == "MATCH"
+    assert by_field["Alat 1: Tipe Unit"]["detail"]["threshold"] == "100%"
     assert by_field["Alat 1: Nomor Seri Unit"]["status"] == "MATCH"
     assert by_field["Alat 1: Merek Tabung"]["status"] == "MATCH"
     assert by_field["Alat 1: Tipe Tabung"]["status"] == "MATCH"
