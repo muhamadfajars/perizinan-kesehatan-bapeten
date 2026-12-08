@@ -170,13 +170,9 @@ class SpecificationHybridTests(unittest.TestCase):
                 rows = specification_hybrid.evaluate(doc, app, {})
 
         self.assertEqual(mock_llm.call_count, 1)
-        by_field = {r["field"]: r for r in rows}
-        self.assertNotIn("Alat 1: Merek Unit", by_field)  # HallucinatedBrand rejected by grounding
-        self.assertEqual(by_field["Alat 1: Tipe Unit"]["observed"], "DRX-Plus")
-        self.assertEqual(by_field["Alat 1: Tipe Unit"]["status"], "MISMATCH")
-        self.assertIn("terbaca otomatis", by_field["Alat 1: Tipe Unit"]["note"])
-        self.assertEqual(by_field["Alat 1: Tipe Tabung"]["observed"], "XT-200")
-        self.assertEqual(by_field["Alat 1: Tipe Tabung"]["status"], "MISMATCH")
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["field"], "Pemilihan peralatan")
+        self.assertEqual(rows[0]["status"], "REVIEW")
 
         # Now verify graceful error handling marks _uncacheable=True and returns REVIEW row.
         doc_err = {"id": "doc-spec-err", "category": "spesifikasi", "filename": pdf_path.name}
@@ -249,6 +245,106 @@ class SpecificationHybridTests(unittest.TestCase):
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0]["field"], "Spesifikasi Alat")
         self.assertEqual(rows[0]["status"], "REVIEW")
+
+    def test_multiline_tube_table_extraction_thresholds_and_full_conditionality(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pdf_path = Path(tmp) / "multipage_brochure.pdf"
+            doc_pdf = pymupdf.open()
+            doc_pdf.new_page().insert_text((50, 60), "ACME Medical Systems\nModel: XR-500\nBrochure")
+            doc_pdf.new_page().insert_text(
+                (50, 60),
+                "Technical Specification\nTube\nModel\nE7252\nTube Manufacturer: Canon",
+            )
+            doc_pdf.save(str(pdf_path))
+            doc_pdf.close()
+
+            app = {
+                "general": {"instansi": "RS Contoh", "alamat_proyek": "Jl. Contoh No. 1"},
+                "equipment": [
+                    {
+                        "merk_unit": "ACME",
+                        "tipe_unit": "XR-500",
+                        "nomor_seri_unit": "SN-UNIT-01",
+                        "merk_tabung": "Canon",
+                        "tipe_tabung": "E7252",
+                        "nomor_seri_tabung": "SN-TUBE-01",
+                    }
+                ],
+            }
+            doc = {"id": "doc-spec-tube", "category": "spesifikasi", "filename": pdf_path.name}
+            with (
+                patch("app.storage.file_path", return_value=pdf_path),
+                patch("app.specification_hybrid.llm.request_records") as mock_llm,
+            ):
+                rows = specification_hybrid.evaluate(doc, app, {})
+
+        mock_llm.assert_not_called()
+        by_field = {r["field"]: r for r in rows}
+        self.assertEqual(
+            set(by_field.keys()),
+            {
+                "Alat 1: Merek Unit",
+                "Alat 1: Tipe Unit",
+                "Alat 1: Merek Tabung",
+                "Alat 1: Tipe Tabung",
+            },
+        )
+        self.assertEqual(by_field["Alat 1: Merek Unit"]["detail"]["threshold"], "≥ 90%")
+        self.assertEqual(by_field["Alat 1: Tipe Unit"]["detail"]["threshold"], "100%")
+        self.assertEqual(by_field["Alat 1: Merek Tabung"]["status"], "MATCH")
+        self.assertEqual(by_field["Alat 1: Merek Tabung"]["detail"]["threshold"], "≥ 90%")
+        self.assertEqual(by_field["Alat 1: Tipe Tabung"]["status"], "MATCH")
+        self.assertEqual(by_field["Alat 1: Tipe Tabung"]["detail"]["threshold"], "100%")
+        self.assertNotIn("Nama Fasilitas", by_field)
+        self.assertNotIn("Alamat Fasilitas", by_field)
+        self.assertNotIn("Lembar Pengesahan", by_field)
+
+    def test_llm_rejects_mechanical_support_types_and_label_placeholders(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pdf_path = Path(tmp) / "brochure_noise.pdf"
+            _make_pdf(
+                pdf_path,
+                [
+                    "ACME Healthcare",
+                    "Model -1",
+                    "X-ray tube unit",
+                    "Type: Pantograph Type",
+                ],
+            )
+            app = {
+                "equipment": [
+                    {
+                        "merk_unit": "ACME",
+                        "tipe_unit": "ACME-X100",
+                        "merk_tabung": "Canon",
+                        "tipe_tabung": "D125-SB",
+                    }
+                ]
+            }
+            mock_records = [
+                {
+                    "page": 1,
+                    "quote": "Model -1",
+                    "merk_unit": "ACME",
+                    "tipe_unit": "Model -1",
+                    "nomor_seri_unit": "",
+                    "merk_tabung": "",
+                    "tipe_tabung": "Pantograph Type",
+                    "nomor_seri_tabung": "",
+                }
+            ]
+            doc = {"id": "doc-spec-noise", "category": "spesifikasi", "filename": pdf_path.name}
+            with (
+                patch("app.storage.file_path", return_value=pdf_path),
+                patch("app.specification_hybrid.llm.request_records", return_value=mock_records),
+            ):
+                rows = specification_hybrid.evaluate(doc, app, {})
+
+        by_field = {r["field"]: r for r in rows}
+        self.assertEqual(set(by_field.keys()), {"Alat 1: Merek Unit"})
+        self.assertEqual(by_field["Alat 1: Merek Unit"]["status"], "MATCH")
+        self.assertNotIn("Alat 1: Tipe Unit", by_field)
+        self.assertNotIn("Alat 1: Tipe Tabung", by_field)
 
 
 if __name__ == "__main__":

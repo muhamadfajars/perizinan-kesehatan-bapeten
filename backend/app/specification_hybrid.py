@@ -26,6 +26,24 @@ from .protection import llm
 from .equipment_hybrid_common import _clean_val, _select_form_index, extract_deterministic
 
 _TUBE_MENTION_RE = re.compile(r"(?i)\b(?:tube|tabung|insersi|insert|x-?ray\s*tube)\b")
+_MECHANICAL_TYPE_RE = re.compile(
+    r"(?i)^(?:pantograph|ceiling\s+suspended|floor\s+mounted|column|wall\s+stand|"
+    r"mobile\s+stand|table|arm|support|bucky|tube\s+stand|fixed|portable|ceiling|floor)"
+    r"(?:\s+(?:type|mounted|arm|stand|support))?$"
+)
+_LABEL_PLACEHOLDER_MODEL_RE = re.compile(
+    r"(?i)^(?:model|tipe|type)\s*[:\-/#]?\s*(?:[A-Z0-9]{1,2}|no\.?|name|number)?$"
+)
+
+
+def _is_invalid_spec_model(val: str) -> bool:
+    """Reject generic nouns, mechanical support types, and label placeholders like 'Model -1'."""
+    s = _space(val)
+    if not s or _is_generic_device_noun(s):
+        return True
+    if _MECHANICAL_TYPE_RE.fullmatch(s) or _LABEL_PLACEHOLDER_MODEL_RE.fullmatch(s):
+        return True
+    return False
 
 
 def extract_specification_llm(
@@ -76,7 +94,8 @@ def extract_specification_llm(
         'Isi string kosong "" jika field tidak tercantum. '
         "Untuk tipe_unit dan tipe_tabung: ambil kode model/tipe alat yang spesifik "
         "(mis. 'TrueX G5', 'DXL 800', 'uDR 566i'), JANGAN mengambil kategori umum produk seperti "
-        "'Handheld XRF Analyzer' atau 'Digital Radiography System'. "
+        "'Handheld XRF Analyzer' atau 'Digital Radiography System', jenis penyangga/mekanik "
+        "(mis. 'Pantograph Type', 'Ceiling Suspended'), maupun label/placeholder seperti 'Model -1'. "
         "JANGAN menyalin data detector/surveymeter/alat ukur ke field unit maupun tabung. "
         "quote wajib merupakan kutipan persis dari halaman tersebut."
     )
@@ -124,13 +143,13 @@ def extract_specification_llm(
                     continue
                 if _in_detector_only_context(val, text):
                     continue
-                if eq_key in ("tipe_unit", "tipe_tabung") and _is_generic_device_noun(val):
+                if eq_key in ("tipe_unit", "tipe_tabung") and _is_invalid_spec_model(val):
                     continue
                 if eq_key in ("nomor_seri_unit", "nomor_seri_tabung") and _has_model_only_label(
                     val, text
                 ):
                     target_type = "tipe_unit" if eq_key == "nomor_seri_unit" else "tipe_tabung"
-                    if not cleaned.get(target_type) and not _is_generic_device_noun(val):
+                    if not cleaned.get(target_type) and not _is_invalid_spec_model(val):
                         cleaned[target_type] = val
                         has_any = True
                     continue
@@ -139,7 +158,7 @@ def extract_specification_llm(
 
             if "tipe_unit" in needed_targets and not cleaned.get("tipe_unit"):
                 explicit_model = _extract_explicit_labeled_model(text)
-                if explicit_model:
+                if explicit_model and not _is_invalid_spec_model(explicit_model):
                     cleaned["tipe_unit"] = explicit_model
                     has_any = True
 
@@ -198,6 +217,70 @@ def _merge_matcher_evidence(
             continue
         fields[ekey] = ev
         meta[ekey] = {"page": chosen.get("best_page"), "quote": ev}
+
+
+_SPEC_TUBE_MULTILINE_RE = re.compile(
+    r"(?im)(?:^|\n)\s*(?:X\s*[-]?\s*ray\s+)?Tube\s*\n\s*(?:Model|Type)\s*\n\s*([A-Z0-9][A-Z0-9./-]{2,25})(?:\s|$)"
+)
+_SPEC_TUBE_INLINE_RE = re.compile(
+    r"(?im)^\s*(?:X\s*[-]?\s*ray\s+)?Tube(?:\s+(?:Model|Type))?\s*[:|]\s*([^\n]{2,80})$"
+)
+_SPEC_TUBE_BRAND_RE = re.compile(
+    r"(?im)^\s*(?:Tube\s+(?:Manufacturer|Brand)|(?:Merek|Merk|Pabrikan)\s+Tabung)\s*[:|]\s*([^\n]{2,50})$"
+)
+
+
+def _extract_spec_tube_fields(
+    pages: list[dict], fields: dict[str, str], meta: dict[str, dict], equipments: list[dict]
+) -> None:
+    """Deterministically extract tube model/brand from multi-line or inline brochure tables."""
+    expected_tubes = [
+        _space(eq.get("tipe_tabung")) for eq in equipments if not _absent(eq.get("tipe_tabung"))
+    ]
+    for pg in pages:
+        text = pg.get("text") or ""
+        if not text.strip():
+            continue
+        pg_num = pg.get("page") or 1
+        if "tipe_tabung" not in fields:
+            m_multi = _SPEC_TUBE_MULTILINE_RE.search(text)
+            if m_multi:
+                val = _space(m_multi.group(1))
+                if val and not _is_generic_device_noun(val) and not _in_detector_only_context(val, text):
+                    fields["tipe_tabung"] = val
+                    meta["tipe_tabung"] = {"page": pg_num, "quote": _space(m_multi.group(0))[:220]}
+            if "tipe_tabung" not in fields:
+                m_inl = _SPEC_TUBE_INLINE_RE.search(text)
+                if m_inl:
+                    raw_opts = _space(m_inl.group(1))
+                    opts = [
+                        tok
+                        for seg in re.split(r"[,;/]", raw_opts)
+                        for tok in re.findall(r"\b[A-Z0-9][A-Z0-9./-]{2,25}\b", seg, re.I)
+                        if any(ch.isdigit() for ch in tok) and not _is_generic_device_noun(tok)
+                    ]
+                    chosen_tube = None
+                    for opt in opts:
+                        if any(
+                            evaluate_exposure_field("tipe_tabung", exp_t, opt)[0] == "MATCH"
+                            for exp_t in expected_tubes
+                        ):
+                            chosen_tube = opt
+                            break
+                    if not chosen_tube and opts:
+                        chosen_tube = opts[0]
+                    if chosen_tube and not _in_detector_only_context(chosen_tube, text):
+                        fields["tipe_tabung"] = chosen_tube
+                        meta["tipe_tabung"] = {"page": pg_num, "quote": _space(m_inl.group(0))[:220]}
+        if "merk_tabung" not in fields:
+            m_brand = _SPEC_TUBE_BRAND_RE.search(text)
+            if m_brand:
+                bval = _space(m_brand.group(1)).strip(" :;,-")
+                if bval and not _absent(bval) and not _in_detector_only_context(bval, text):
+                    fields["merk_tabung"] = bval
+                    meta["merk_tabung"] = {"page": pg_num, "quote": _space(m_brand.group(0))[:220]}
+        if "tipe_tabung" in fields and "merk_tabung" in fields:
+            break
 
 
 def _pick_spec_llm_record(llm_records: list[dict], equipments: list[dict]) -> dict | None:
@@ -317,6 +400,7 @@ def evaluate(doc: dict, app: dict, ref: dict) -> list[dict]:
     }
     spec_match = match_equipment_specification(spec_input, equipments)
     _merge_matcher_evidence(fields, meta, spec_match)
+    _extract_spec_tube_fields(pages, fields, meta, equipments)
 
     # Layer 2: bounded Qwen fallback for missing or deterministically unmatched unit/tube fields.
     full_text = "\n".join(p.get("text") or "" for p in pages)
@@ -358,6 +442,8 @@ def evaluate(doc: dict, app: dict, ref: dict) -> list[dict]:
                     }
                     llm_used_keys.add(key)
 
+    from .protection.matching import threshold_label_for_kind
+
     rows: list[dict] = []
     if equipments:
         eq_idx = _select_spec_equipment_index(fields, spec_match, equipments)
@@ -368,7 +454,11 @@ def evaluate(doc: dict, app: dict, ref: dict) -> list[dict]:
                 observed_val = _space(fields.get(ekey))
                 if _absent(expected_val) or _absent(observed_val):
                     continue
+                if ekey in ("tipe_unit", "tipe_tabung") and _is_invalid_spec_model(observed_val):
+                    continue
                 status, score, note = evaluate_exposure_field(ekey, expected_val, observed_val)
+                if status != "MATCH":
+                    continue
                 info = meta.get(ekey) or {}
                 if ekey in llm_used_keys:
                     note = (
@@ -378,6 +468,19 @@ def evaluate(doc: dict, app: dict, ref: dict) -> list[dict]:
                     )
                 elif not note:
                     note = "Bukti berasal dari dokumen spesifikasi alat"
+                kind = (
+                    "brand"
+                    if ekey.startswith("merk_")
+                    else "model"
+                    if ekey.startswith("tipe_")
+                    else "serial"
+                    if "seri" in ekey
+                    else ""
+                )
+                th = threshold_label_for_kind(kind)
+                detail = {"type": "specification"}
+                if th:
+                    detail["threshold"] = th
                 rows.append(
                     _row(
                         f"Alat {eq_idx + 1}: {DISPLAY_FIELDS[ekey]}",
@@ -389,7 +492,7 @@ def evaluate(doc: dict, app: dict, ref: dict) -> list[dict]:
                         note,
                         doc["id"],
                         info.get("quote") or observed_val,
-                        {"type": "specification"},
+                        detail,
                     )
                 )
 
