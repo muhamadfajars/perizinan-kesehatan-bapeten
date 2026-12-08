@@ -127,7 +127,7 @@ CONTENT_PATTERNS: list[tuple[str, str, Optional[str]]] = [
     ),
     # Paparan & Kebocoran
     (
-        r"(?i)PENGUKURAN\s+KEBOCORAN\s+TABUNG|UJI\s+KEBOCORAN\s+TABUNG",
+        r"(?i)PENGUKURAN\s+KEBOCORAN\s+(?:WADAH\s+)?TABUNG|UJI\s+KEBOCORAN\s+(?:WADAH\s+)?TABUNG",
         "kebocoran",
         None,
     ),
@@ -268,7 +268,11 @@ def classify_by_content(
             suffix = text[m.end() : line_end if line_end >= 0 else len(text)]
             if re.search(r"\.{3,}|…|\s\d+\s*$", suffix):
                 continue
-            if re.fullmatch(r"\s*(?:(?:DOKUMEN|LAPORAN(?:\s+HASIL)?)\s+)?", prefix, re.IGNORECASE):
+            if re.fullmatch(
+                r"\s*(?:(?:DOKUMEN|FORMULIR|LEMBAR(?:\s+HASIL)?|HASIL|BERITA\s+ACARA|LAPORAN(?:\s+HASIL)?)\s+)?",
+                prefix,
+                re.IGNORECASE,
+            ):
                 candidates[(cat, subtype)] = m.group(0)
     if len(candidates) == 1:
         (cat, subtype), evidence = next(iter(candidates.items()))
@@ -346,7 +350,7 @@ def detect_extra_categories(
         ),
         (
             "kebocoran",
-            r"(?i)\b(?:(?:uji|pengukuran)\s+kebocoran(?:\s+tabung)?|tube\s+leakage(?:\s+test)?)\b",
+            r"(?i)\b(?:(?:(?:uji|pengukuran|dan)\s+)?kebocoran\s+(?:wadah\s+)?tabung|tube\s+leakage(?:\s+test)?)\b",
         ),
     )
     extras: list[dict[str, Optional[str]]] = []
@@ -409,6 +413,11 @@ def detect_content_categories(
                 if p_cat in _BUNDLE_REPORT_CATS and p_cat not in seen_cats:
                     seen_cats.add(p_cat)
                     extras.append({"category": p_cat, "subtype": None})
+                for extra_item in detect_extra_categories(page[:400], cat2, sub2):
+                    e_cat = extra_item.get("category")
+                    if e_cat in _BUNDLE_REPORT_CATS and e_cat not in seen_cats:
+                        seen_cats.add(e_cat)
+                        extras.append({"category": e_cat, "subtype": None})
         return cat2, sub2, reason2, extras
 
     if "\f" in text:
@@ -566,8 +575,15 @@ def classify_document(filename: str, file_bytes: Optional[bytes] = None) -> dict
             _filename_candidate_categories(clean_name) if (reason1 and not cat1) else set()
         )
         name_multi_aligned = bool(
-            cat2 and extra2 and name_cats and name_cats <= detected_cats
+            cat2
+            and name_cats
+            and name_cats <= _BUNDLE_REPORT_CATS
+            and cat2 in name_cats
         )
+        if name_multi_aligned:
+            for c in sorted(name_cats - detected_cats):
+                extra2.append({"category": c, "subtype": None})
+                detected_cats.add(c)
         conflict = (
             (bool(reason1 and not cat1) and not name_multi_aligned)
             or bool(reason2 and not cat2)

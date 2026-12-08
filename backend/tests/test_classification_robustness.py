@@ -317,3 +317,23 @@ class ClassificationRobustnessTests(unittest.TestCase):
             audit_unselected_bundle_warnings({**doc_personel, "_virtual_extra": True}, pers_pages),
             [],
         )
+
+    def test_bundled_exposure_reports_with_form_prefixes_and_filename_align(self):
+        pdf = pymupdf.open()
+        pdf.new_page().insert_text((50, 50), "Data Instansi: Klinik Contoh\nAlamat: Jl. Merdeka No. 1")
+        pdf.new_page().insert_text(
+            (50, 50),
+            "FORMULIR PENGUKURAN PAPARAN\nRADIASI DAN KEBOCORAN TABUNG\nHasil Uji",
+        )
+        res = classify_document("LHU Pengukuran Paparan Radiasi +Uji Fungsi Contoh.pdf", pdf.tobytes())
+        pdf.close()
+        self.assertIn(res["category"], ("paparan", "kebocoran", "fungsi"))
+        all_cats = {res["category"], *(e["category"] for e in res.get("extra_categories") or [])}
+        self.assertEqual(all_cats, {"paparan", "kebocoran", "fungsi"})
+
+        txt_thc = "Lembar Hasil Uji Paparan Radiasi dan Uji Kebocoran Wadah Tabung\nInstansi: RS Contoh"
+        c_cat, _, _, c_extras = __import__(
+            "app.classifier", fromlist=["detect_content_categories"]
+        ).detect_content_categories(txt_thc)
+        self.assertIn(c_cat, ("paparan", "kebocoran"))
+        self.assertEqual({c_cat, *(e["category"] for e in c_extras)}, {"paparan", "kebocoran"})

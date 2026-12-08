@@ -24,6 +24,8 @@ def _supp(doc, app, ref):
         evidence = (x.get("evidence") or [{}])[0]
         page = x.get("page") or evidence.get("page")
         is_approval = "pengesahan" in _text(x.get("field")).casefold()
+        if is_approval and doc["category"] == "paparan":
+            continue
         field_name = _text(x.get("field"))
         status = x.get("status")
         score = x.get("score")
@@ -60,18 +62,22 @@ def _supp(doc, app, ref):
                 status = "MISMATCH"
                 score = addr_score
                 reason = addr_note
-        # Paparan / kebocoran: only show fields that are actually evidenced in the document
-        # (omit empty/dash Nama Fasilitas, Alamat Fasilitas, Alat N, and Pengesahan rows).
-        if doc["category"] in ("paparan", "kebocoran") and _absent_value(x.get("observed")):
-            continue
+        from ..protection.matching import threshold_label_for_kind
+
+        is_facility_field = field_name.lower() in ("nama fasilitas", "alamat fasilitas")
         if (
-            doc["category"] == "paparan"
-            and field_name.lower() in ("nama fasilitas", "alamat fasilitas")
-            and status != "MATCH"
+            doc["category"] in ("paparan", "kebocoran")
+            and _absent_value(x.get("observed"))
+            and not (doc["category"] == "paparan" and is_facility_field)
         ):
             continue
         display_field = x.get("field")
         expected = x.get("expected")
+        observed_val = x.get("observed")
+        if doc["category"] == "paparan" and is_facility_field and _absent_value(observed_val):
+            observed_val = "Belum terbaca"
+            if not status:
+                status = "REVIEW"
         detail = None
         if is_approval:
             display_field = "Lembar Pengesahan"
@@ -90,7 +96,7 @@ def _supp(doc, app, ref):
         built = _row(
             display_field,
             expected,
-            x.get("observed"),
+            observed_val,
             status,
             score,
             page,
@@ -99,8 +105,34 @@ def _supp(doc, app, ref):
             x.get("quote") or evidence.get("quote"),
             detail,
         )
-        if doc["category"] in ("paparan", "kebocoran") and _absent_value(built["observed"]):
+        if (
+            doc["category"] in ("paparan", "kebocoran")
+            and _absent_value(built["observed"])
+            and not (doc["category"] == "paparan" and is_facility_field)
+        ):
             continue
+        if built.get("status") != "INFO":
+            low_f = display_field.lower()
+            supp_kind = (
+                "institution"
+                if "nama fasilitas" in low_f
+                else "address"
+                if "alamat fasilitas" in low_f
+                else "serial"
+                if "seri" in low_f
+                else "brand"
+                if "merek" in low_f
+                else "model"
+                if "tipe" in low_f
+                else ""
+            )
+            th = threshold_label_for_kind(supp_kind)
+            if th:
+                det = built.get("detail")
+                if not isinstance(det, dict):
+                    det = {}
+                    built["detail"] = det
+                det.setdefault("threshold", th)
         rows.append(built)
     if not rows:
         rows.append(

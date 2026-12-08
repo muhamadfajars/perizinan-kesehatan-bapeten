@@ -57,20 +57,20 @@ def _tess_ocr(pytesseract, image, config):
         return ""
 
 
-def _first_page_roi(path, kind):
-    """OCR only the identity and equipment blocks, avoiding supplier/footer contamination."""
+def _first_page_roi_candidates(path, kind):
+    """OCR only the identity and equipment blocks, returning ranked OCR candidates."""
     if not str(path).lower().endswith(".pdf"):
-        return ""
+        return []
     import fitz
     from PIL import Image, ImageEnhance, ImageOps
 
     pytesseract = _fix_tesseract_location()
     with fitz.open(path) as pdf:
         if not pdf:
-            return ""
+            return []
         page = pdf[0]
         # Scope to equipment/identity table from radiation exposure / tube leakage reports.
-        bounds = (0.09, 0.11, 0.88, 0.49)
+        bounds = (0.09, 0.11, 0.88, 0.62)
         box = fitz.Rect(
             page.rect.width * bounds[0],
             page.rect.height * bounds[1],
@@ -80,22 +80,48 @@ def _first_page_roi(path, kind):
         pix = page.get_pixmap(matrix=fitz.Matrix(3, 3), clip=box, alpha=False)
         im = Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
         attempts = [im, ImageEnhance.Contrast(ImageOps.grayscale(im)).enhance(1.7)]
+        roi_markers = (
+            r"rumah\s+sakit|rumkit|klinik|instansi",
+            r"alamat",
+            r"no\.?\s*seri|serial|s\s*/\s*n",
+            r"merk|merek|model|tipe",
+            r"tabung|insert|housing",
+        )
+
+        def _roi_strength(text: str) -> int:
+            return sum(bool(re.search(p, text, re.I)) for p in roi_markers)
+
+        rapid_txt = ""
+        try:
+            import io
+            from app.ocr_fallback import run_rapidocr_png
+
+            buf = io.BytesIO()
+            im.save(buf, format="PNG")
+            rapid_txt = (run_rapidocr_png(buf.getvalue()) or "").strip()
+        except Exception:
+            rapid_txt = ""
+
+        # RapidOCR is strong on structure/labels while Tesseract often preserves address spelling better;
+        # when RapidOCR already looks rich, run one fast Tesseract pass instead of all four.
+        if rapid_txt and _roi_strength(rapid_txt) >= 3 and len(rapid_txt) >= 150:
+            tess_txt = (_tess_ocr(pytesseract, im, config="--psm 6") or "").strip()
+            return list(dict.fromkeys(t for t in (rapid_txt, tess_txt) if t))
+
         candidates = []
         for image in attempts:
             for mode in (6, 4):
-                content = _tess_ocr(pytesseract, image, config=f"--psm {mode}")
-                strength = sum(
-                    bool(re.search(p, content, re.I))
-                    for p in (
-                        r"Rumkit|RS\s+Tentara",
-                        r"Kesehatan",
-                        r"Pekanbaru",
-                        r"No\s+Seri|Serial|S\s*/\s*N",
-                        r"Optima",
-                    )
-                )
-                candidates.append((strength, len(content), content))
-        return max(candidates, default=(0, 0, ""))[2]
+                content = (_tess_ocr(pytesseract, image, config=f"--psm {mode}") or "").strip()
+                if content:
+                    candidates.append((_roi_strength(content), len(content), content))
+        best_tess = max(candidates, default=(0, 0, ""))[2]
+        return list(dict.fromkeys(t for t in (best_tess, rapid_txt) if t))
+
+
+def _first_page_roi(path, kind):
+    """OCR only the identity and equipment blocks, avoiding supplier/footer contamination."""
+    cands = _first_page_roi_candidates(path, kind)
+    return cands[0] if cands else ""
 
 
 def _roi_field(pages, kind, path):
@@ -104,13 +130,13 @@ def _roi_field(pages, kind, path):
     # Keep original full-page OCR for signoff/roster, but use a separate
     # high-resolution region when extracting institution, address, X-ray data.
     try:
-        roi = _first_page_roi(path, kind)
+        rois = _first_page_roi_candidates(path, kind)
     except Exception:
         return pages
-    if not roi:
+    if not rois:
         return pages
-    # Include ROI as first ranked source; no text is hallucinated.
-    return [{"page": 1, "text": roi, "source": "ocr_roi"}] + pages
+    # Include ROI candidates as first ranked sources; no text is hallucinated.
+    return [{"page": 1, "text": r, "source": "ocr_roi"} for r in rois] + pages
 
 
 def _pages(path, kind):
@@ -180,8 +206,8 @@ def _status(expected, observed, key):
     return base._compare_value(expected, observed, key)
 
 
-def _field(label, expected="", observed="", status="REVIEW", score=None, page=None, quote=None):
-    return {
+def _field(label, expected="", observed="", status="REVIEW", score=None, page=None, quote=None, reason=""):
+    out = {
         "field": label,
         "expected": space(expected),
         "observed": space(observed),
@@ -189,6 +215,9 @@ def _field(label, expected="", observed="", status="REVIEW", score=None, page=No
         "score": score,
         "evidence": [{"page": page, "quote": quote or space(observed)}] if observed else [],
     }
+    if reason:
+        out["reason"] = reason
+    return out
 
 
 def _find_licensee(pages, expected, kind):
@@ -205,7 +234,8 @@ def _find_licensee(pages, expected, kind):
         text = p.get("text") or ""
         # Head of document has licensee; after `Data Penguji` can contain supplier.
         boundary = re.search(
-            r"(?i)\b(?:data\s+penguji|supplier|importir|data\s+alat\s+ukur)\b", text
+            r"(?i)\b(?:data\s+penguji|data\s+pengalih|supplier|importir|data\s+alat\s+ukur)\b",
+            text,
         )
         licensee = text[: boundary.start()] if boundary else text[:3500]
         for line in licensee.splitlines():
@@ -213,7 +243,7 @@ def _find_licensee(pages, expected, kind):
             if not ln:
                 continue
             m = re.search(
-                r"(?i)^\s*(?:\d+\s*[.]?\s*)?(?:nama\s+(?:instansi|rumah\s+sakit|rs|pelanggan|fasilitas)|hospital\s+name)\s*[:|]?\s*(.+)",
+                r"(?i)^\s*(?:\d+\s*[.]?\s*)?(?:nama\s+(?:instansi|rumah\s+sakit|rs|pelanggan|fasilitas)|instansi|hospital\s+name)\s*[:|]?\s*(.+)",
                 ln,
             )
             if m:
@@ -221,6 +251,12 @@ def _find_licensee(pages, expected, kind):
             else:
                 k = pattern.search(ln)
                 val = space(k.group()) if k else ""
+            val = re.sub(
+                r"^\s*(?:(?:nama\s+)?(?:rumah\s+sakit|instansi)\s+)?\d+\s+",
+                "",
+                val,
+                flags=re.I,
+            ).strip(":| ")
             if not val or len(val) > 120:
                 continue
             if re.search(
@@ -236,7 +272,7 @@ def _find_licensee(pages, expected, kind):
                 continue
             status = (
                 "MATCH"
-                if norm(expected) == norm(val) or comparison["status"] == "MATCH" and score >= 90
+                if norm(expected) == norm(val) or comparison["status"] == "MATCH" and score >= 85
                 else "REVIEW"
             )
             candidates.append((score, status, val, p["page"], ln))
@@ -263,7 +299,8 @@ def _address(pages, expected, kind=None):
     for pg in pages[:4]:
         text = pg.get("text") or ""
         end = re.search(
-            r"(?i)\b(?:Data\s+Penguji|Supplier|Importir|Data\s+Alat\s+Ukur)\b", text
+            r"(?i)\b(?:Data\s+Penguji|Data\s+Pengalih|Supplier|Importir|Data\s+Alat\s+Ukur)\b",
+            text,
         )
         if end:
             text = text[: end.start()]
@@ -353,11 +390,16 @@ def _equipment_for_document(path, pages, ref_list, kind):
                 continue
             block = txt[starts[0] :]
             # Do not accept a code that is a prefix of a longer observed model.
-            regex = (
-                r"(?<![A-Za-z0-9])"
-                + re.escape(expected).replace(r"\ ", r"\s*")
-                + r"(?![A-Za-z0-9])"
-            )
+            stripped_exp = re.sub(r"[\s\-/]+", "", expected)
+            if key in ("tipe_tabung", "tipe_unit") and len(stripped_exp) >= 4:
+                inner = r"[\s\-/]*".join(re.escape(ch) for ch in stripped_exp)
+                regex = r"(?<![A-Za-z0-9])" + inner + r"(?![A-Za-z0-9])"
+            else:
+                regex = (
+                    r"(?<![A-Za-z0-9])"
+                    + re.escape(expected).replace(r"\ ", r"\s*")
+                    + r"(?![A-Za-z0-9])"
+                )
             m = re.search(regex, block, re.I)
             if m is None:
                 continue
@@ -509,47 +551,95 @@ def _equipment_for_document(path, pages, ref_list, kind):
             if row.get("status") == "MATCH":
                 continue
             patterns = {
-                "nomor_seri_unit": r"(?i)\b(?:no\.?\s+seri\s+(?:alat|generator)|serial\s+unit)\s*[:>]\s*([\$A-Z0-9-]{7,35})",
-                "tipe_tabung": r"(?i)\b(?:no\.?\s+model\s+insert|model\s+insersi)\s*[:>]\s*([A-Z0-9-]{3,25})",
-                "nomor_seri_tabung": r"(?i)\b(?:no\.?\s+seri\s+insert|serial\s+insersi)\s*[:>]\s*([A-Z0-9-]{4,30})",
-                "merk_tabung": r"(?i)\b(?:nama\s+pabrik|merk\s+tabung)\s*[:>]\s*([A-Z][A-Z ]{2,40})",
+                "nomor_seri_unit": (
+                    r"(?i)\b(?:no\.?\s+seri\s+(?:alat|generator)|serial\s+(?:no\.?\s*)?unit)\s*(?:[:>]\s*|\s+)([\$A-Z0-9-]{7,35})",
+                ),
+                "tipe_tabung": (
+                    r"(?i)\b(?:no\.?\s+model\s+ins[ae][ri1l]t|model\s+insersi|model\s+ins[ae][ri1l]t)\s*(?:[:>]\s*|\s+)([A-Z0-9][A-Z0-9./-]{2,25})",
+                    r"(?i)(?<!wadah\s)\bmodel\s+tabung\s*(?:[:>]\s*|\s+)([A-Z0-9][A-Z0-9./-]{2,25})",
+                ),
+                "nomor_seri_tabung": (
+                    r"(?i)\b(?:no\.?\s+seri\s+ins[ae][ri1l]t|serial\s+(?:no\.?\s*)?insersi|no\.?\s+seri\s+insersi)\s*(?:[:>]\s*|\s+)([A-Z0-9][A-Z0-9-]{3,30})",
+                    r"(?i)(?<!wadah\s)\b(?:s\s*/\s*n|no\.?\s*seri)\s+tabung\s*(?:[:>]\s*|\s+)([A-Z0-9][A-Z0-9-]{3,30})",
+                ),
+                "merk_tabung": (
+                    r"(?i)\b(?:nama\s+pabrik|merk\s+tabung|pabrikan\s+tabung)\s*(?:[:>]\s*|\s+)([A-Z][A-Z ]{2,40})",
+                ),
             }
-            pattern = patterns.get(key)
-            if not pattern:
+            pattern_list = patterns.get(key) or ()
+            if not pattern_list:
                 continue
-            for pg in pages[:2]:
-                match = re.search(pattern, pg.get("text") or "")
-                if not match:
-                    continue
-                raw = space(match.group(1)).split("  ")[0]
-                if key == "merk_tabung":
-                    raw = re.split(r"(?i)\b\d+\s*mm|\b(?:fokus|tahun|model)", raw)[0].strip()
-                if key == "nomor_seri_unit":
-                    # Keep the original OCR glyph visible as evidence. Treat as REVIEW unless
-                    # independent exact reading confirms it.
-                    stat = "REVIEW"
-                elif key == "tipe_tabung":
-                    stat = "MATCH" if norm(raw) == norm(expected) else "REVIEW"
-                elif key == "merk_tabung":
-                    stat = "MATCH" if norm(expected) and norm(expected) in norm(raw) else "REVIEW"
-                else:
-                    stat = "MATCH" if norm(raw) == norm(expected) else "REVIEW"
-                row.update(
-                    {
-                        "observed": raw,
-                        "status": stat,
-                        "score": 100 if stat == "MATCH" else None,
-                        "evidence": [
-                            {
-                                "page": pg["page"],
-                                "quote": space(match.group(0)),
-                                "method": "v054_labeled_roi",
-                            }
-                        ],
-                        "method": "v054_labeled_roi",
-                    }
-                )
-                break
+            trans = str.maketrans({"o": "0", "i": "1", "l": "1"})
+            matched_roi = False
+            for pattern in pattern_list:
+                for pg in pages[:3]:
+                    match = re.search(pattern, pg.get("text") or "")
+                    if not match:
+                        continue
+                    raw = space(match.group(1)).split("  ")[0]
+                    if key == "merk_tabung":
+                        raw = re.split(r"(?i)\b\d+\s*mm|\b(?:fokus|tahun|model)", raw)[0].strip()
+                    is_ocr_homoglyph = False
+                    if key == "nomor_seri_unit":
+                        stat = "REVIEW"
+                        raw_clean = raw.strip()
+                        if (
+                            raw_clean.startswith("$")
+                            and norm("S" + raw_clean[1:]).translate(trans)
+                            == norm(expected).translate(trans)
+                        ) or (
+                            norm(raw) != norm(expected)
+                            and norm(raw).translate(trans) == norm(expected).translate(trans)
+                        ):
+                            is_ocr_homoglyph = True
+                    elif key == "tipe_tabung":
+                        stat = "MATCH" if norm(raw) == norm(expected) else "REVIEW"
+                        if stat == "REVIEW" and norm(raw).translate(trans) == norm(expected).translate(trans):
+                            is_ocr_homoglyph = True
+                    elif key == "merk_tabung":
+                        stat = "MATCH" if norm(expected) and norm(expected) in norm(raw) else "REVIEW"
+                    else:
+                        if norm(raw) == norm(expected):
+                            stat = "MATCH"
+                        elif norm(raw).translate(trans) == norm(expected).translate(trans):
+                            stat = "REVIEW"
+                            is_ocr_homoglyph = True
+                        else:
+                            stat = "REVIEW"
+                    if stat == "MATCH":
+                        row_score = 100
+                        row_reason = ""
+                    else:
+                        row_score = (
+                            round(SequenceMatcher(None, norm(expected), norm(raw)).ratio() * 100, 1)
+                            if expected and raw
+                            else None
+                        )
+                        row_reason = (
+                            "Kemungkinan ambiguitas karakter OCR (0/O, 1/I/l); periksa visual."
+                            if is_ocr_homoglyph
+                            else row.get("reason", "")
+                        )
+                    row.update(
+                        {
+                            "observed": raw,
+                            "status": stat,
+                            "score": row_score,
+                            "reason": row_reason,
+                            "evidence": [
+                                {
+                                    "page": pg["page"],
+                                    "quote": space(match.group(0)),
+                                    "method": "v054_labeled_roi",
+                                }
+                            ],
+                            "method": "v054_labeled_roi",
+                        }
+                    )
+                    matched_roi = True
+                    break
+                if matched_roi:
+                    break
     return groups
 
 
@@ -612,8 +702,19 @@ def analyze(path, kind, reference):
     pages = _pages(path, kind)
     scoped_pages = _roi_field(pages, kind, path)
     general = reference.get("general") or {}
-    institution = general.get("instansi") or general.get("nama_fasilitas") or ""
-    addr = general.get("alamat_proyek") or general.get("alamat") or ""
+    institution = (
+        general.get("nama_fasilitas")
+        or general.get("instansi")
+        or reference.get("facility")
+        or reference.get("institution")
+        or ""
+    )
+    addr = (
+        general.get("alamat_proyek")
+        or general.get("alamat")
+        or reference.get("address")
+        or ""
+    )
     rows = [
         _find_licensee(scoped_pages, institution, kind),
         _address(scoped_pages, addr, kind),
@@ -638,6 +739,7 @@ def analyze(path, kind, reference):
                     item.get("score"),
                     (item.get("evidence") or [{}])[0].get("page"),
                     (item.get("evidence") or [{}])[0].get("quote"),
+                    item.get("reason") or "",
                 )
             )
     rows.append(_signoff(pages, kind))

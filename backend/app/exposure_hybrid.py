@@ -40,6 +40,7 @@ _DETECTOR_CONTEXT_RE = re.compile(
 _TARGET_CONTEXT_RE = re.compile(
     r"(?i)\b(?:instrument(?:\s+(?:model|type|s\s*/\s*n|sn|serial))?|"
     r"equipment(?:\s+(?:model|name|s\s*/\s*n|sn|serial))?|"
+    r"tested\s+device(?:\s+(?:model|type|s\s*/\s*n|sn|serial))?|"
     r"pesawat|tabung|x-?ray\s*tube|generator|"
     r"identitas\s+peralatan|data\s+(?:alat|pesawat|unit|tabung)|"
     r"merek|merk|tipe(?:\s+(?:unit|tabung))?|nomor\s+seri(?:\s+(?:unit|alat|tabung|insersi))?|"
@@ -91,6 +92,43 @@ def _has_model_only_label(value: str, page_text: str) -> bool:
         if _MODEL_ONLY_LABEL_RE.search(before):
             return True
     return False
+
+
+_EXPLICIT_MODEL_ANY_LABEL_RE = re.compile(
+    r"(?i)\b(?:model|tipe|type)\s+(?:wadah\s+)?(?:tabung|housing|insert|alat|unit)\s*[:=]\s*$"
+)
+_DISTRIBUTOR_SECTION_RE = re.compile(
+    r"(?i)\b(?:data\s+pengalih|nama\s+pengalih|data\s+penguji|importir(?:\s+dan\s+instalatir)?|instalatir|supplier)\b"
+)
+
+
+def _is_invalid_brand_candidate(value: str, page_text: str) -> bool:
+    """Reject model codes, model-labelled tokens, and distributor/pengalih company names for merk_*."""
+    s = _space(value)
+    if not s:
+        return True
+    if len(s.split()) == 1 and re.search(r"[A-Za-z]", s) and len(re.findall(r"\d", s)) >= 2:
+        return True
+    if _has_model_only_label(s, page_text):
+        return True
+    toks = _tokens(s)
+    if not toks:
+        return True
+    pat = re.compile(r"(?is)" + r"[^a-z0-9]{0,4}".join(map(re.escape, toks)))
+    matches = list(pat.finditer(page_text))
+    if not matches:
+        return False
+    distributor_hits = 0
+    for m in matches:
+        before45 = page_text[max(0, m.start() - 45) : m.start()]
+        if _EXPLICIT_MODEL_ANY_LABEL_RE.search(before45):
+            return True
+        before180 = page_text[max(0, m.start() - 180) : m.start()]
+        dist_matches = list(_DISTRIBUTOR_SECTION_RE.finditer(before180))
+        eq_matches = list(_EQUIPMENT_SECTION_RE.finditer(before180))
+        if dist_matches and (not eq_matches or dist_matches[-1].end() > eq_matches[-1].end()):
+            distributor_hits += 1
+    return distributor_hits > 0 and distributor_hits == len(matches)
 
 
 _EXPLICIT_MODEL_LINE_RE = re.compile(
@@ -269,8 +307,19 @@ def _value_grounded(value: str, page_text: str) -> bool:
     return all(t in p_low for t in toks)
 
 
+_DETECTOR_SECTION_RE = re.compile(
+    r"(?i)\b(?:data\s+alat\s+ukur|identitas\s+alat\s+ukur|alat\s+ukur(?:\s+radiasi)?|"
+    r"surveymeter|survey\s+meter|dosimeter|calibrator|measuring\s+instrument)\b"
+)
+
+_EQUIPMENT_SECTION_RE = re.compile(
+    r"(?i)\b(?:data\s+(?:alat(?!\s+ukur)|pesawat|unit|tabung|generator|sumber\s+radiasi)|"
+    r"identitas\s+(?:peralatan|pesawat)|pesawat\s+sinar[- ]?x|tested\s+device(?:\s+model)?)\b"
+)
+
+
 def _in_detector_only_context(value: str, page_text: str) -> bool:
-    """Reject values that appear ONLY next to detector/surveymeter labels."""
+    """Reject values that appear ONLY next to detector/surveymeter labels or sections."""
     toks = _tokens(value)
     if not toks:
         return True
@@ -282,13 +331,19 @@ def _in_detector_only_context(value: str, page_text: str) -> bool:
     detector_hits = 0
     target_hits = 0
     for m in matches:
+        sec_before = page_text[max(0, m.start() - 280) : m.start()]
+        sec_det = list(_DETECTOR_SECTION_RE.finditer(sec_before))
+        sec_eq = list(_EQUIPMENT_SECTION_RE.finditer(sec_before))
+        in_detector_section = bool(sec_det) and (
+            not sec_eq or sec_det[-1].end() > sec_eq[-1].end()
+        )
         # Look only backward on a bounded window before the match.
         before = page_text[max(0, m.start() - 80) : m.start()]
         det_matches = list(_DETECTOR_CONTEXT_RE.finditer(before))
         tgt_matches = list(_TARGET_CONTEXT_RE.finditer(before))
         det_pos = det_matches[-1].end() if det_matches else -1
         tgt_pos = tgt_matches[-1].end() if tgt_matches else -1
-        if det_pos > tgt_pos:
+        if in_detector_section or det_pos > tgt_pos:
             detector_hits += 1
         elif tgt_pos >= 0:
             target_hits += 1
@@ -380,6 +435,41 @@ def _ocr_embedded_images_pdf(doc, page) -> str:
     return "\n".join(chunks)
 
 
+def _extract_paired_equipment_tables(path: str, page_idx: int) -> str:
+    """Linearize structured 2-column equipment tables (e.g. Data Tabung | Data Generator) separately."""
+    try:
+        import pdfplumber
+
+        with pdfplumber.open(path) as pdoc:
+            if not (0 <= page_idx < len(pdoc.pages)):
+                return ""
+            tables = pdoc.pages[page_idx].extract_tables() or []
+    except Exception:
+        return ""
+    blocks = []
+    for tbl in tables:
+        if not tbl or not tbl[0]:
+            continue
+        header_cells = [_space(c or "") for c in tbl[0]]
+        joined_head = " ".join(header_cells)
+        if not re.search(r"(?i)\bdata\s+(?:tabung|generator|wadah\s+tabung|pesawat)\b", joined_head):
+            continue
+        if len(header_cells) >= 4:
+            left_title = header_cells[0] or "Kolom Kiri"
+            right_title = next((c for c in header_cells[2:] if c), "Kolom Kanan")
+            left_lines = [f"[{left_title}]"]
+            right_lines = [f"[{right_title}]"]
+            for row in tbl[1:]:
+                cells = [_space(c or "") for c in row]
+                if len(cells) >= 2 and (cells[0] or cells[1]):
+                    left_lines.append(f"{cells[0]}: {cells[1]}".strip(": "))
+                if len(cells) >= 4 and (cells[2] or cells[3]):
+                    right_lines.append(f"{cells[2]}: {cells[3]}".strip(": "))
+            blocks.extend(left_lines)
+            blocks.extend(right_lines)
+    return "\n".join(blocks)
+
+
 def read_exposure_pages(path: str) -> list[dict]:
     """Read exposure/leakage/functional document pages (PDF or image) with OCR fallback."""
     lower = str(path).lower()
@@ -439,6 +529,10 @@ def read_exposure_pages(path: str) -> list[dict]:
                         source = "ocr"
                 except Exception:
                     pass
+            if source == "text" and native_chars >= 100:
+                tbl_block = _extract_paired_equipment_tables(path, idx)
+                if tbl_block:
+                    text = f"{text}\n{tbl_block}"
             pages.append({"page": idx + 1, "text": text, "source": source})
     return pages
 
@@ -520,6 +614,10 @@ def extract_exposure_llm(
         "(contoh: 'DXL 800', 'TrueX', 'TrueX G5'), JANGAN mengambil Equipment Name atau kategori umum jenis alat seperti 'Portable XRF Analyzers', 'X-ray fluorescence spectrometer', atau 'Pesawat Sinar-X'. "
         "PENTING - Bedakan PESAWAT/UNIT X-RAY yang diuji vs ALAT UKUR (Detector / Surveymeter / Dose Rate Instrument / Calibrator): "
         "JANGAN PERNAH menyalin model atau nomor seri detector/surveymeter/alat ukur (mis. Detector Model, Detector S/N, Alat Ukur, Testing equipment) ke kolom unit maupun tabung. "
+        "PENTING - Bedakan blok PESAWAT/GENERATOR vs TABUNG/INSERT vs WADAH TABUNG/HOUSING: "
+        "'Data Generator / Data Pesawat / Data Alat' mengisi merk_unit, tipe_unit, nomor_seri_unit; "
+        "'Data Tabung / Model Insert / No. Seri Insert' mengisi merk_tabung, tipe_tabung, nomor_seri_tabung; "
+        "JANGAN menyalin Model/SN Wadah Tabung (Housing) atau Kolimator ke tipe_tabung/tipe_unit bila Model Tabung/Insert atau Data Generator tersedia. "
         "PENTING - Bedakan PEMOHON/FASILITAS LOKAL vs PABRIKAN/PENGUJI: jangan menyalin nama atau alamat footer pabrikan maupun laboratorium penguji ke facility_name atau facility_address; bila dokumen adalah sertifikat pabrik tanpa fasilitas pemohon, biarkan facility_name dan facility_address kosong \"\". "
         "Untuk approval_quote: kutip HANYA blok persetujuan atau tanda tangan resmi (mis. 'Approved by: ...', 'Authorized by: ...', 'Signed by: ...', 'Checked by: ...', 'Verified by: ...', 'Mengetahui ...', 'Disahkan ...', 'Tanda Tangan ...'); JANGAN mengutip label pelaksana biasa seperti 'Conducted by:' tanpa blok tanda tangan/pengesahan. "
         "quote wajib merupakan kutipan persis (maksimal 260 karakter) dari halaman tersebut yang mendukung nilai record."
@@ -570,6 +668,8 @@ def extract_exposure_llm(
                 if not _value_grounded(val, text):
                     continue
                 if _in_detector_only_context(val, text):
+                    continue
+                if eq_key in ("merk_unit", "merk_tabung") and _is_invalid_brand_candidate(val, text):
                     continue
                 if eq_key in ("tipe_unit", "tipe_tabung") and _is_generic_device_noun(val):
                     continue
@@ -680,7 +780,7 @@ def enrich_exposure_rows(doc: dict, app: dict, path: str, raw: dict) -> tuple[di
             needed.add("facility_name")
         elif "alamat fasilitas" in fname and (_absent(obs) or stat != "MATCH"):
             needed.add("facility_address")
-        elif "pengesahan" in fname and stat != "MATCH":
+        elif "pengesahan" in fname and stat != "MATCH" and doc.get("category") != "paparan":
             needed.add("approval_quote")
         elif fname.startswith("pemilihan peralatan") and _absent(obs):
             needed.update({"merk_unit", "tipe_unit", "nomor_seri_unit"})

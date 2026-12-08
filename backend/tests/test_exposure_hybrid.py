@@ -13,6 +13,7 @@ sys.path.insert(0, str(ROOT / "engine"))
 from app.analysis import equipment, evidence, programs  # noqa: E402
 from app.exposure_hybrid import (  # noqa: E402
     _in_detector_only_context,
+    _is_invalid_brand_candidate,
     enrich_exposure_rows,
     enrich_functional_rows,
     evaluate_exposure_field,
@@ -170,8 +171,10 @@ class ExposureHybridTests(unittest.TestCase):
 
         self.assertNotIn("Alat 1: Tipe tabung", by_field)
         self.assertNotIn("Alat 1: No. seri insersi tabung", by_field)
-        self.assertNotIn("Alamat Fasilitas", by_field)
-        self.assertNotIn("Nama Fasilitas", by_field)
+        # Paparan always displays Nama Fasilitas & Alamat Fasilitas (non-conditional),
+        # flagging REVIEW when OEM docs lack valid licensee facility/address.
+        self.assertEqual(by_field["Nama Fasilitas"]["status"], "REVIEW")
+        self.assertEqual(by_field["Alamat Fasilitas"]["status"], "REVIEW")
         self.assertNotIn("Pengesahan", by_field)
         self.assertNotIn("Lembar Pengesahan", by_field)
         self.assertFalse(doc.get("_uncacheable"))
@@ -541,7 +544,8 @@ class ExposureHybridTests(unittest.TestCase):
             self.assertNotIn("Pengesahan", by_a)
             self.assertNotIn("Lembar Pengesahan", by_a)
 
-            # Case B: Zero evidenced fields -> single fallback Ringkasan Dokumen REVIEW row.
+            # Case B: Zero evidenced fields -> kebocoran emits single fallback Ringkasan Dokumen REVIEW row,
+            # while paparan still keeps Nama Fasilitas & Alamat Fasilitas visible as REVIEW.
             raw_empty = {
                 "rows": [
                     {"field": "Nama Fasilitas", "expected": "RS Harapan Bangsa", "observed": "", "status": "REVIEW"},
@@ -555,7 +559,12 @@ class ExposureHybridTests(unittest.TestCase):
                 patch("app.exposure_hybrid.enrich_exposure_rows", return_value=(raw_empty, False)),
             ):
                 rows_b = programs._supp(
-                    {"id": "doc-cond-b", "category": "paparan", "filename": pdf_path.name},
+                    {"id": "doc-cond-b", "category": "kebocoran", "filename": pdf_path.name},
+                    app,
+                    {},
+                )
+                rows_p_empty = programs._supp(
+                    {"id": "doc-cond-p", "category": "paparan", "filename": pdf_path.name},
                     app,
                     {},
                 )
@@ -563,6 +572,8 @@ class ExposureHybridTests(unittest.TestCase):
             self.assertEqual(rows_b[0]["field"], "Ringkasan Dokumen")
             self.assertEqual(rows_b[0]["status"], "REVIEW")
             self.assertEqual(rows_b[0]["observed"], "Belum terbaca")
+            self.assertEqual([r["field"] for r in rows_p_empty], ["Nama Fasilitas", "Alamat Fasilitas"])
+            self.assertTrue(all(r["status"] == "REVIEW" and r["observed"] in ("—", "Belum terbaca") for r in rows_p_empty))
 
             # Case C: Explicit approval/signature block present -> Lembar Pengesahan as INFO, protected from legacy type=approval.
             pdf_approved = Path(tmp) / "exposure_approved.pdf"
@@ -592,12 +603,16 @@ class ExposureHybridTests(unittest.TestCase):
                     "approval_quote": "Mengetahui / Approved by: Kepala Instalasi Radiologi",
                 }
             ]
-            doc_c = {"id": "doc-cond-c", "category": "paparan", "filename": pdf_approved.name}
+            doc_c = {"id": "doc-cond-c", "category": "kebocoran", "filename": pdf_approved.name}
             with (
                 patch("app.storage.file_path", return_value=pdf_approved),
                 patch("app.exposure_hybrid.llm.request_records", return_value=mock_approved),
             ):
                 rows_c = evidence._postprocess_evidence(programs._supp(doc_c, app, {}), doc_c)
+                rows_c_pap = evidence._postprocess_evidence(
+                    programs._supp({**doc_c, "id": "doc-cond-c-pap", "category": "paparan"}, app, {}),
+                    {**doc_c, "id": "doc-cond-c-pap", "category": "paparan"},
+                )
             by_c = {r["field"]: r for r in rows_c}
             self.assertIn("Lembar Pengesahan", by_c)
             self.assertEqual(by_c["Lembar Pengesahan"]["status"], "INFO")
@@ -608,6 +623,7 @@ class ExposureHybridTests(unittest.TestCase):
                 by_c["Lembar Pengesahan"].get("detail"),
                 {"type": "exposure", "group": "Pengesahan", "pages": [1]},
             )
+            self.assertNotIn("Lembar Pengesahan", {r["field"] for r in rows_c_pap})
 
     def test_paparan_and_fungsi_show_facility_and_address_only_when_match(self):
         from app.analysis import equipment, programs
@@ -656,8 +672,11 @@ class ExposureHybridTests(unittest.TestCase):
                 p_rows = programs._supp({"id": "doc-p", "category": "paparan", "filename": pdf_path.name}, app, {})
             p_fields = {r["field"] for r in p_rows}
             self.assertIn("Nama Fasilitas", p_fields)
-            self.assertNotIn("Alamat Fasilitas", p_fields)
+            self.assertIn("Alamat Fasilitas", p_fields)
             self.assertIn("Alat 1: Merek unit", p_fields)
+            by_p = {r["field"]: r for r in p_rows}
+            self.assertEqual(by_p["Alamat Fasilitas"]["status"], "REVIEW")
+            self.assertEqual(by_p["Alamat Fasilitas"]["detail"]["threshold"], "≥ 85%")
 
             fungsi_matched = {
                 "selected_equipment_index": 0,
@@ -797,6 +816,163 @@ class ExposureHybridTests(unittest.TestCase):
             with patch("app.equipment_ocr_retry._load_scanned_page_images") as load_mock:
                 retry_handwritten_equipment_rows({"id": "doc-hw"}, str(pdf_path), equipments, updated)
             load_mock.assert_not_called()
+
+    def test_paparan_always_displays_facility_and_address_even_with_to_form_ref(self):
+        from app.analysis import programs
+        from app.analysis.reference import _to_form
+
+        with tempfile.TemporaryDirectory() as tmp:
+            pdf_path = Path(tmp) / "paparan_rs.pdf"
+            _make_pdf(
+                pdf_path,
+                [
+                    "HASIL PENGUKURAN PAPARAN RADIASI",
+                    "Data Instansi",
+                    "Nama Instansi : Klinik Contoh Utama",
+                    "Alamat : Jl. Kenanga No. 12, Jakarta",
+                    "Data Alat",
+                    "Merek : MerkA",
+                    "Tipe : TipeA",
+                    "Nomor Seri : SN-001",
+                ],
+            )
+            app = {
+                "general": {
+                    "nama_fasilitas": "Klinik Contoh",
+                    "alamat_proyek": "Jl. Mawar No. 99, Bandung",
+                },
+                "equipment": [
+                    {
+                        "merk_unit": "MerkA",
+                        "tipe_unit": "TipeA",
+                        "nomor_seri_unit": "SN-001",
+                    }
+                ],
+            }
+            ref = _to_form(app)
+            with (
+                patch("app.storage.file_path", return_value=pdf_path),
+                patch("app.exposure_hybrid.enrich_exposure_rows", side_effect=lambda d, a, p, raw: (raw, False)),
+            ):
+                rows = programs._supp(
+                    {"id": "doc-pap-fac", "category": "paparan", "filename": pdf_path.name},
+                    app,
+                    ref,
+                )
+            by_field = {r["field"]: r for r in rows}
+            self.assertIn("Nama Fasilitas", by_field)
+            self.assertEqual(by_field["Nama Fasilitas"]["expected"], "Klinik Contoh")
+            self.assertEqual(by_field["Nama Fasilitas"]["observed"], "Klinik Contoh Utama")
+            self.assertIn("Alamat Fasilitas", by_field)
+            self.assertEqual(by_field["Alamat Fasilitas"]["expected"], "Jl. Mawar No. 99, Bandung")
+            self.assertIn(by_field["Alamat Fasilitas"]["status"], ("REVIEW", "MISMATCH"))
+            self.assertEqual(by_field["Alamat Fasilitas"]["detail"]["threshold"], "≥ 85%")
+
+    def test_detector_section_guard_blocks_surveymeter_brand_without_blocking_unit(self):
+        text = (
+            "Data Alat Ukur\n"
+            "Nama Alat Ukur : Surveymeter Digital\n"
+            "Spesifikasi : Kalibrasi tahunan berlaku hingga Desember 2027\n"
+            "Merek : VendorX\n"
+            "Data Pesawat\n"
+            "Merek : MerkAsli\n"
+            "Tipe : ModelAsli\n"
+        )
+        self.assertTrue(_in_detector_only_context("VendorX", text))
+        self.assertFalse(_in_detector_only_context("MerkAsli", text))
+
+    def test_supplementary_prioritizes_insert_over_housing_and_matches_hyphenated_tube_model(self):
+        from src.extraction.supplementary_matching import analyze
+
+        with tempfile.TemporaryDirectory() as tmp:
+            pdf_insert = Path(tmp) / "paparan_insert.pdf"
+            _make_pdf(
+                pdf_insert,
+                [
+                    "LEMBAR HASIL UJI PAPARAN RADIASI",
+                    "Data Instansi",
+                    "Nama Instansi : Rumah Sakit 1 Rumkit Tk. IV Contoh",
+                    "Data Pesawat",
+                    "Model : Optima XR200amx",
+                    "No. Seri Alat : SN-UNIT-1",
+                    "Model Wadah Tabung : E7252X",
+                    "S/N Wadah Tabung : 25J1147",
+                    "Model Tabung : E7252",
+                    "No Seri Insert OF1376",
+                ],
+            )
+            ref1 = {
+                "general": {"nama_fasilitas": "RS Tk. IV Contoh"},
+                "equipment": [
+                    {
+                        "tipe_unit": "Optima XR200amx",
+                        "nomor_seri_unit": "SN-UNIT-1",
+                        "tipe_tabung": "E7252",
+                        "nomor_seri_tabung": "0F1376",
+                    }
+                ],
+            }
+            res1 = analyze(str(pdf_insert), "radiation_exposure_upload", ref1)
+            by1 = {r["field"]: r for r in res1["rows"]}
+            self.assertEqual(by1["Nama Fasilitas"]["observed"], "Rumkit Tk. IV Contoh")
+            self.assertEqual(by1["Alat 1: Tipe tabung"]["observed"], "E7252")
+            self.assertEqual(by1["Alat 1: Tipe tabung"]["status"], "MATCH")
+            self.assertEqual(by1["Alat 1: No. seri insersi tabung"]["observed"], "OF1376")
+            self.assertEqual(by1["Alat 1: No. seri insersi tabung"]["status"], "REVIEW")
+            self.assertEqual(by1["Alat 1: No. seri insersi tabung"]["score"], 83.3)
+            self.assertIn("OCR", by1["Alat 1: No. seri insersi tabung"]["reason"])
+
+            # Strict suffix check: E7252 must NOT match when document ONLY mentions E7252X
+            pdf_housing_only = Path(tmp) / "paparan_housing_only.pdf"
+            _make_pdf(
+                pdf_housing_only,
+                [
+                    "LEMBAR HASIL UJI PAPARAN RADIASI",
+                    "Data Tabung",
+                    "Model : D-125SB",
+                    "Model Wadah Tabung : E7252X",
+                    "Nomor Seri : SN-UNIT-2",
+                ],
+            )
+            ref2 = {
+                "general": {},
+                "equipment": [
+                    {"nomor_seri_unit": "SN-UNIT-2", "tipe_tabung": "D125-SB"}
+                ],
+            }
+            res2 = analyze(str(pdf_housing_only), "radiation_exposure_upload", ref2)
+            by2 = {r["field"]: r for r in res2["rows"]}
+            self.assertEqual(by2["Alat 1: Tipe tabung"]["observed"], "D-125SB")
+            self.assertEqual(by2["Alat 1: Tipe tabung"]["status"], "MATCH")
+
+            ref3 = {
+                "general": {},
+                "equipment": [
+                    {"nomor_seri_unit": "SN-UNIT-2", "tipe_tabung": "E7252"}
+                ],
+            }
+            res3 = analyze(str(pdf_housing_only), "radiation_exposure_upload", ref3)
+            by3 = {r["field"]: r for r in res3["rows"]}
+            self.assertEqual(by3["Alat 1: Tipe tabung"]["status"], "MISMATCH")
+
+    def test_brand_candidate_guard_rejects_model_codes_and_distributors(self):
+        text = (
+            "Data Pengalih\n"
+            "Nama Pengalih : PT. Distributor Contoh\n"
+            "Alamat Pengalih : Jl. Raya No. 1\n"
+            "Data Pesawat\n"
+            "Nama Pabrik : MerkPabrik\n"
+            "Merek Alternatif : 3M\n"
+            "Model Wadah Tabung : E7252X\n"
+        )
+        self.assertTrue(_is_invalid_brand_candidate("E7252X", text))
+        self.assertTrue(_is_invalid_brand_candidate("D125-SB", text))
+        self.assertTrue(_is_invalid_brand_candidate("PT. Distributor Contoh", text))
+        self.assertFalse(_is_invalid_brand_candidate("Canon", text))
+        self.assertFalse(_is_invalid_brand_candidate("GE", text))
+        self.assertFalse(_is_invalid_brand_candidate("Fujifilm", text))
+        self.assertFalse(_is_invalid_brand_candidate("3M", text))
+        self.assertFalse(_is_invalid_brand_candidate("MerkPabrik", text))
 
 
 if __name__ == "__main__":

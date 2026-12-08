@@ -24,18 +24,14 @@ from pydantic import BaseModel, Field
 
 from .. import performance, storage
 from ..analysis.constants import NAMES
-from ..analysis.evidence import _identity_postprocess, _personnel_title, _postprocess_evidence
+from ..analysis.evidence import _personnel_title
 from ..analysis.labels import _label_group
+from ..analysis.pipeline import finalize_legacy_rows
 from ..analysis.reference import _to_form
 from ..analysis.registry import HANDLERS
 from ..classifier import classify_document
 from ..config import CATEGORIES
-from ..evidence_cohesion import improve as improve_evidence_cohesion
-from ..facility_validation import guard_rows as _guard_rows
-from ..field_evidence import improve as improve_field_evidence
-from ..identity_consistency import finalize_identity as _finalize_identity
 from ..personnel_policy import group_sections as _group_personnel_sections
-from ..reference_evidence import improve_rows as _improve_rows
 from .dependencies import authorize
 
 router = APIRouter(prefix="/api/v1/dev", tags=["dev"])
@@ -178,11 +174,24 @@ def _load_or_parse_form(form_path: Path, use_cache: bool) -> tuple[dict, float, 
     return application, round(time.perf_counter() - started, 3), False
 
 
+def _classifier_cache_version() -> str:
+    h = hashlib.sha256()
+    app_dir = Path(__file__).resolve().parents[1]
+    for name in ("classifier.py", "classification_rules.json"):
+        p = app_dir / name
+        if p.is_file():
+            h.update(p.read_bytes())
+    return h.hexdigest()[:8]
+
+
+_CLASSIFIER_VERSION = _classifier_cache_version()
+
+
 def _load_or_classify(sample_path: Path, use_content: bool = False) -> dict:
     if not use_content:
         return classify_document(sample_path.name)
     digest = _sha256_file(sample_path)
-    cache_file = _dev_cache_dir() / f"cls_{digest}_v2.json"
+    cache_file = _dev_cache_dir() / f"cls_{digest}_{_CLASSIFIER_VERSION}.json"
     if cache_file.is_file():
         try:
             data = json.loads(cache_file.read_text(encoding="utf-8"))
@@ -196,17 +205,6 @@ def _load_or_classify(sample_path: Path, use_content: bool = False) -> dict:
     except OSError:
         pass
     return res
-
-
-def _finalize_legacy_rows(rows, doc):
-    rows = _postprocess_evidence(rows, doc)
-    rows = _improve_rows(rows, doc)
-    rows = _identity_postprocess(rows, doc)
-    rows = _guard_rows(rows, doc)
-    rows = _finalize_identity(rows, doc)
-    rows = improve_evidence_cohesion(rows, doc)
-    rows = improve_field_evidence(rows, doc)
-    return rows
 
 
 @router.get("/samples", dependencies=[Depends(authorize)])
@@ -430,7 +428,7 @@ def _execute_batch(
                                 "perawatan",
                                 "teknis",
                             )
-                            else _finalize_legacy_rows(raw_rows, d)
+                            else finalize_legacy_rows(raw_rows, d)
                         )
                         if use_cache:
                             try:
@@ -520,6 +518,7 @@ def _dev_batch_process_worker(
     use_cache: bool,
     use_llm: bool,
     use_vision: bool,
+    category_override: Optional[str] = None,
 ) -> dict:
     engine_dir = str((Path(__file__).resolve().parents[2] / "engine").resolve())
     if engine_dir not in sys.path:
@@ -527,6 +526,7 @@ def _dev_batch_process_worker(
     return _execute_batch(
         batch_name,
         relpaths,
+        category_override=category_override,
         use_cache=use_cache,
         use_llm=use_llm,
         use_vision=use_vision,
@@ -553,7 +553,9 @@ def _run_dev_job_worker(job_id: str, payload: DevJobRequest) -> None:
                     p for p in batch_dir.rglob("*") if p.is_file() and not p.name.startswith(".")
                 ):
                     cls = _load_or_classify(f, use_content=True)
-                    if cls.get("category") == category:
+                    if cls.get("category") == category or any(
+                        e.get("category") == category for e in (cls.get("extra_categories") or [])
+                    ):
                         relpaths.append(str(f.relative_to(SAMPLES_DIR)))
                 if not relpaths:
                     results_by_idx[idx] = {
@@ -606,6 +608,7 @@ def _run_dev_job_worker(job_id: str, payload: DevJobRequest) -> None:
                             payload.use_cache,
                             payload.use_llm,
                             payload.use_vision,
+                            category or None,
                         ): (idx, bname)
                         for idx, bname, rels in pending_tasks
                     }
@@ -623,6 +626,7 @@ def _run_dev_job_worker(job_id: str, payload: DevJobRequest) -> None:
                     results_by_idx[idx] = _execute_batch(
                         batch_name,
                         relpaths,
+                        category_override=category or None,
                         use_cache=payload.use_cache,
                         use_llm=payload.use_llm,
                         use_vision=payload.use_vision,
