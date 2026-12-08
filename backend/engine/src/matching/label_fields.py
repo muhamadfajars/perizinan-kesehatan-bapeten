@@ -451,6 +451,33 @@ def match_type_field_on_page(
                     ],
                     **metadata,
                 }
+        # Separator-tolerant whole-code boundary match (e.g. form "OX / 80-0,8" vs label "CEI/OX80-0.8").
+        if len(normalized_expected) >= 5:
+            exp_tokens = re.findall(r"[A-Za-z0-9]+", str(expected))
+            if exp_tokens:
+                sep_pat = re.compile(
+                    r"(?<![A-Za-z0-9])"
+                    + r"[\s\-./,]*".join(map(re.escape, exp_tokens))
+                    + r"(?![A-Za-z0-9])",
+                    re.IGNORECASE,
+                )
+                for item in ocr_items:
+                    raw = str(item.get("text") or "")
+                    m = sep_pat.search(unicodedata.normalize("NFKC", raw))
+                    if m:
+                        return {
+                            "status": "MATCH",
+                            "expected": expected,
+                            "components": [
+                                {
+                                    "component": expected,
+                                    "found": True,
+                                    "score": 100.0,
+                                    "evidence": m.group(0),
+                                }
+                            ],
+                            **metadata,
+                        }
 
     component_results = []
 

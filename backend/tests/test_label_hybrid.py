@@ -599,6 +599,61 @@ class LabelHybridTests(unittest.TestCase):
         self.assertEqual(by_field["Alat 1: No. Seri Insersi Tabung"]["status"], "MATCH")
         self.assertEqual(by_field["Alat 1: No. Seri Insersi Tabung"]["observed"], "25J0572")
 
+    def test_separator_tolerant_tube_model_and_labeled_mismatch_evidence_retained(self):
+        from app.analysis.labels import _label_group
+
+        app = {
+            "equipment": [
+                {
+                    "merk_unit": "UnitBrand",
+                    "tipe_unit": "U-100",
+                    "nomor_seri_unit": "SN-100",
+                    "merk_tabung": "Toshiba",
+                    "tipe_tabung": "OX / 80-0,8",
+                    "nomor_seri_tabung": "25A0632",
+                }
+            ]
+        }
+        docs = self._docs()
+        pages = [
+            {
+                "source_id": docs[0]["id"],
+                "source_name": docs[0]["filename"],
+                "source_type": "image",
+                "page": 1,
+                "ocr": [
+                    {"text": "UnitBrand", "confidence": 0.95},
+                    {"text": "Model: U-100", "confidence": 0.95},
+                    {"text": "SN: SN-100", "confidence": 0.95},
+                ],
+            },
+            {
+                "source_id": docs[1]["id"],
+                "source_name": docs[1]["filename"],
+                "source_type": "image",
+                "page": 1,
+                "ocr": [
+                    {"text": "CANONELECTRONTUBES&DEVICESCO.LTD", "confidence": 0.94},
+                    {"text": "TubeModel: CEI/OX80-0.8", "confidence": 0.90},
+                    {"text": "INSERT SERIAL SN 25A0206", "confidence": 0.90},
+                ],
+            },
+        ]
+        with (
+            patch("app.analysis.labels.storage.file_path", return_value=Path("missing_file")),
+            patch("app.protection.llm.request_records", return_value=[]),
+        ):
+            rows = _label_group(docs, app, {}, prefetched_pages=pages)
+
+        by_field = {r["field"]: r for r in rows}
+        self.assertEqual(by_field["Alat 1: Tipe Tabung"]["status"], "MATCH")
+        self.assertEqual(by_field["Alat 1: Tipe Tabung"]["observed"], "OX80-0.8")
+        # Alternative brand & serial on sticker must be surfaced (not blanked to '-')
+        self.assertEqual(by_field["Alat 1: Merek Tabung"]["status"], "MISMATCH")
+        self.assertIn("CANON", by_field["Alat 1: Merek Tabung"]["observed"])
+        self.assertEqual(by_field["Alat 1: No. Seri Insersi Tabung"]["status"], "MISMATCH")
+        self.assertEqual(by_field["Alat 1: No. Seri Insersi Tabung"]["observed"], "25A0206")
+
 
 if __name__ == "__main__":
     unittest.main()

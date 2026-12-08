@@ -1,12 +1,18 @@
 import re
 from rapidfuzz import fuzz
-from .label_normalization import compact_text, normalize_text, serial_ocr_ambiguity
+from .label_normalization import (
+    compact_text,
+    extract_inline_serial_tokens,
+    normalize_text,
+    serial_ocr_ambiguity,
+)
 
 
 def _label_kind(text):
     text = str(text or "").strip()
     if re.search(
-        r"^(?:INSERTION\s+TUB[EI]|INSERT\s+MODEL|TUBE\s+MODEL|X[- ]?RAY\s+TUBE)\s*:",
+        r"(?:^(?:INSERTION\s+TUB[EI]|INSERT\s+MODEL|TUBE\s+MODEL|X[- ]?RAY\s+TUBE)\s*:|"
+        r"\bINSERT\s*#|\bINSERT\b|管芯)",
         text,
         re.I,
     ):
@@ -29,8 +35,18 @@ def _extract_scoped_fields(page_data):
         "unit": {"manufacturer": [], "type": [], "serial_number": []},
         "tabung": {"manufacturer": [], "type": [], "serial_number": []},
     }
+    page_blob = " ".join(str(r.get("text") or "") for r in (page_data.get("ocr") or [])).lower()
+    default_section = (
+        "tabung"
+        if any(
+            k in page_blob
+            for k in ("x-ray tube", "xray tube", "tube assembly", "tube model", "tubemodel", "tubetype", "管芯")
+        )
+        and not any(k in page_blob for k in ("mobile radiography", "digital medical x-ray", "portable x-ray unit"))
+        else "unit"
+    )
     for variant, rows in grouped.items():
-        section = "unit"
+        section = default_section
         for ix, row in enumerate(rows):
             raw = str(row.get("text") or "").strip()
             if not raw:
@@ -43,8 +59,19 @@ def _extract_scoped_fields(page_data):
             m = re.match(r"^\s*(?:BRAND|MANUFACTURER|MAKE|MERK)\s*[:#-]\s*(.+)$", raw, re.I)
             if m:
                 kind, val = "manufacturer", m.group(1).strip()
+            elif not re.search(r"\b(?:IMPORTED|DISTRIBUTED|AUSTRALIA\s+BY|ADDRESS|EC\s*REP)\b", raw, re.I):
+                cm = re.match(
+                    r"^\s*([A-Za-z][\w.&\- ]{2,55}?)\s*(?:CORPORATION|CORP\.?|INC\.?|LTD\.?|CO\.?\s*,?\s*LTD\.?)\b",
+                    raw,
+                    re.I,
+                )
+                if cm and (
+                    re.search(r"\s+(?:CORPORATION|CORP\.?|INC\.?|LTD\.?|CO\.?\s*,?\s*LTD\.?)\b", raw, re.I)
+                    or re.search(r"(?:TUBES|DEVICES|ELECTRON|MEDICAL|SYSTEMS|HEALTHCARE)", cm.group(1), re.I)
+                ):
+                    kind, val = "manufacturer", cm.group(1).strip()
             m = re.match(
-                r"^\s*(?:INSERT\s+MODEL|UNIT\s+MODEL|MODEL|TYPE|TIPE)\s*[:#-]\s*(.+)$",
+                r"^\s*(?:INSERT\s+MODEL|UNIT\s+MODEL|TUBE\s+MODEL|TUBE\s+TYPE|MODEL|TYPE|TIPE)\s*[:#-]\s*(.+)$",
                 raw,
                 re.I,
             )
@@ -57,6 +84,10 @@ def _extract_scoped_fields(page_data):
             )
             if m:
                 kind, val = "serial_number", m.group(1).strip()
+            if not kind:
+                inline_sns = extract_inline_serial_tokens(raw)
+                if inline_sns:
+                    kind, val = "serial_number", inline_sns[0]
             if not kind:
                 # Two OCR boxes: 'SER NO' followed by actual serial.
                 if re.match(r"^\s*(?:SER(?:IAL)?\.?\s*NO\.?|SN)\s*[:#.\-]?\s*$", raw, re.I):

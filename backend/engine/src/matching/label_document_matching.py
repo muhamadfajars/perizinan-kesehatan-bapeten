@@ -191,9 +191,8 @@ def _match_missing_fields(document_ocr, expected):
             # In absence of a reliable alternative: display no made-up document value.
             elif previous.get("status") != "MATCH":
                 # A matching alternative discovered by v7 is retained.
-                if previous.get("status") == "REVIEW" and previous.get("evidence") is not None:
-                    # For negative tests, non-exact type/serial candidates may be real,
-                    # but keep REVIEW rather than assert MISMATCH.
+                if previous.get("status") in ("REVIEW", "MISMATCH") and previous.get("evidence") is not None:
+                    # Retain explicit labeled alternative evidence rather than blanking to '-'.
                     continue
                 choice[kind] = _empty(exp, meta)
     # MISMATCH on blank fields requires independent contradictions in unit AND tube.

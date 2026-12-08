@@ -45,9 +45,12 @@ def _label_evidence_view(expected, actual, status, field):
         for variant in variants:
             if not variant:
                 continue
+            tokens = re.findall(r"[A-Za-z0-9]+", variant)
+            if not tokens:
+                continue
             pattern = (
                 r"(?<![A-Za-z0-9])"
-                + r"\s*[- ]?\s*".join(map(re.escape, re.split(r"\s*[- ]\s*", variant)))
+                + r"[\s\-./,]*".join(map(re.escape, tokens))
                 + r"(?:(?![A-Za-z0-9])|(?=(?:\s*\d+(?:\.\d+)?(?:KW|KVA|KVP|KV|MA|MAS|HZ|V|W))+(?![A-Za-z0-9])))"
             )
             m = re.search(pattern, evidence, re.I)
