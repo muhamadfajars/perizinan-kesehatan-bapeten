@@ -337,3 +337,42 @@ class ClassificationRobustnessTests(unittest.TestCase):
         ).detect_content_categories(txt_thc)
         self.assertIn(c_cat, ("paparan", "kebocoran"))
         self.assertEqual({c_cat, *(e["category"] for e in c_extras)}, {"paparan", "kebocoran"})
+
+    def test_tight_ocr_exposure_and_roman_numeral_leakage_bundle(self):
+        from app.classifier import classify_by_content, detect_content_categories
+
+        bundled_tight = (
+            "PENGUKURANPAPARANRADIASI\n"
+            "Instansi: RS Contoh\n"
+            "\f"
+            "V.HASILPENGUKURANKEBOCORANTABUNG @+62 212223 5868\n"
+            "Resume : Pengukuran kebocoran tabung dibawah batas maksimal"
+        )
+        cat, _, _, extras = detect_content_categories(bundled_tight)
+        self.assertEqual(cat, "paparan")
+        self.assertEqual(extras, [{"category": "kebocoran", "subtype": None}])
+
+        # Negative guards: proteksi docs and TOC lines with 1-3 digit page numbers must not trigger kebocoran.
+        p_cat, _, _, p_extras = detect_content_categories(
+            "PROGRAM PROTEKSI RADIASI\nBab IV Pengukuran kebocoran tabung dilakukan berkala"
+        )
+        self.assertEqual(p_cat, "proteksi")
+        self.assertEqual(p_extras, [])
+
+        toc_cat, _, toc_reason = classify_by_content("Pengukuran Kebocoran Tabung 12")
+        self.assertIsNone(toc_cat)
+        self.assertIsNone(toc_reason)
+
+    def test_bundled_page2_dual_headings_beyond_400_chars_aligns_with_filename(self):
+        page1 = "PEN PAPARAN RADIASI\nI. DATA INSTANSI\n1. Nama Instansi : RS Contoh"
+        filler = "Hasil pengukuran titik A sampai F dalam batas aman sesuai ketentuan.\n" * 8
+        page2 = (
+            "V. HASIL PENGUKURAN KEBOCORAN TABUNG Lk\n"
+            + filler
+            + "VI. HASIL PENGUKURAN PAPARAN RADIASI\nFaktor eksposi: 120 kV"
+        )
+        bundled_text = f"{page1}\f{page2}"
+        with patch("app.classifier.extract_document_text", return_value=bundled_text):
+            res = classify_document("UPAR XRAY.pdf", b"pdf")
+        self.assertEqual(res["category"], "paparan")
+        self.assertEqual(res["extra_categories"], [{"category": "kebocoran", "subtype": None}])

@@ -127,12 +127,12 @@ CONTENT_PATTERNS: list[tuple[str, str, Optional[str]]] = [
     ),
     # Paparan & Kebocoran
     (
-        r"(?i)PENGUKURAN\s+KEBOCORAN\s+(?:WADAH\s+)?TABUNG|UJI\s+KEBOCORAN\s+(?:WADAH\s+)?TABUNG",
+        r"(?i)PENGUKURAN\s*KEBOCORAN\s*(?:WADAH\s*)?TABUNG|UJI\s*KEBOCORAN\s*(?:WADAH\s*)?TABUNG",
         "kebocoran",
         None,
     ),
     (
-        r"(?i)PENGUKURAN\s+PAPARAN\s+RADIASI|UJI\s+PAPARAN\s+RADIASI|LAJU\s+DOSIS\s+PAPARAN",
+        r"(?i)PENGUKURAN\s*PAPARAN\s*RADIASI|UJI\s*PAPARAN\s*RADIASI|LAJU\s*DOSIS\s*PAPARAN",
         "paparan",
         None,
     ),
@@ -187,6 +187,28 @@ def classify_by_filename(
         (category, subtype, reason) or (None, None, None)
     """
     return _classify_filename_detailed(filename)[:3]
+
+
+def _heading_candidates(page_text: str) -> dict[tuple[str, Optional[str]], str]:
+    """Find line-start heading matches against CONTENT_PATTERNS, excluding TOC rows."""
+    candidates: dict[tuple[str, Optional[str]], str] = {}
+    # Require a heading at the start of a line. Mentions within narrative text
+    # are not enough evidence to choose a document category.
+    for pattern, cat, subtype in CONTENT_PATTERNS:
+        for m in re.finditer(pattern, page_text):
+            line_start = page_text.rfind("\n", 0, m.start()) + 1
+            prefix = page_text[line_start : m.start()]
+            line_end = page_text.find("\n", m.end())
+            suffix = page_text[m.end() : line_end if line_end >= 0 else len(page_text)]
+            if re.search(r"\.{3,}|…|\s\d{1,3}\s*$", suffix):
+                continue
+            if re.fullmatch(
+                r"\s*(?:(?:[IVX]{1,4}|\d{1,2})\.\s*)?(?:(?:DOKUMEN|FORMULIR|LEMBAR(?:\s*HASIL)?|HASIL|BERITA\s*ACARA|LAPORAN(?:\s*HASIL)?)\s*)?",
+                prefix,
+                re.IGNORECASE,
+            ):
+                candidates[(cat, subtype)] = m.group(0)
+    return candidates
 
 
 def classify_by_content(
@@ -257,23 +279,7 @@ def classify_by_content(
         and re.search(r"(?i)\bUJI\s+(?:FUNGSI|KOMISIONING)\b", text[:1200])
     ):
         return "fungsi", None, "Laporan gabungan uji paparan dan uji fungsi/komisioning terdeteksi"
-    candidates = {}
-    # Require a heading at the start of a line. Mentions within narrative text
-    # are not enough evidence to choose a document category.
-    for pattern, cat, subtype in CONTENT_PATTERNS:
-        for m in re.finditer(pattern, text):
-            line_start = text.rfind("\n", 0, m.start()) + 1
-            prefix = text[line_start : m.start()]
-            line_end = text.find("\n", m.end())
-            suffix = text[m.end() : line_end if line_end >= 0 else len(text)]
-            if re.search(r"\.{3,}|…|\s\d+\s*$", suffix):
-                continue
-            if re.fullmatch(
-                r"\s*(?:(?:DOKUMEN|FORMULIR|LEMBAR(?:\s+HASIL)?|HASIL|BERITA\s+ACARA|LAPORAN(?:\s+HASIL)?)\s+)?",
-                prefix,
-                re.IGNORECASE,
-            ):
-                candidates[(cat, subtype)] = m.group(0)
+    candidates = _heading_candidates(text)
     if len(candidates) == 1:
         (cat, subtype), evidence = next(iter(candidates.items()))
         return cat, subtype, f"Judul dokumen cocok: {evidence}"
@@ -325,13 +331,16 @@ def classify_by_content(
     return None, None, None
 
 
+_BUNDLE_REPORT_CATS = {"fungsi", "paparan", "kebocoran"}
+
+
 def detect_extra_categories(
     text: str,
     primary_category: Optional[str],
     primary_subtype: Optional[str] = None,
 ) -> list[dict[str, Optional[str]]]:
     """Detect co-occurring supporting categories bundled in the same document header."""
-    if not text or not primary_category or primary_category in ("unknown", "formulir"):
+    if not text or not primary_category or primary_category not in _BUNDLE_REPORT_CATS:
         return []
     normalized = unicodedata.normalize("NFKC", text).replace("\u00ad", "")
     header = normalized.split("\f")[0][:1200]
@@ -346,11 +355,11 @@ def detect_extra_categories(
         ),
         (
             "paparan",
-            r"(?i)\b(?:(?:uji|pengukuran)\s+paparan(?:\s+radiasi)?|radiation\s+survey|dose\s+rate\s+(?:test|report))\b",
+            r"(?i)(?:(?:\b|(?:hasil|lembar|laporan)\s*)(?:uji|pengukuran)\s*paparan(?:\s*radiasi)?\b|\b(?:radiation\s+survey|dose\s+rate\s+(?:test|report))\b)",
         ),
         (
             "kebocoran",
-            r"(?i)\b(?:(?:(?:uji|pengukuran|dan)\s+)?kebocoran\s+(?:wadah\s+)?tabung|tube\s+leakage(?:\s+test)?)\b",
+            r"(?i)(?:(?:\b|(?:hasil|lembar|laporan)\s*)(?:uji|pengukuran|dan)\s*kebocoran\s*(?:wadah\s*)?tabung\b|\btube\s+leakage(?:\s+test)?\b)",
         ),
     )
     extras: list[dict[str, Optional[str]]] = []
@@ -396,9 +405,6 @@ def _is_photo_album_pdf(filename: str, file_bytes: bytes, ocr_text: str) -> bool
         return native_chars < 30 and (photo_pages >= 2 or large_images >= 2)
 
 
-_BUNDLE_REPORT_CATS = {"fungsi", "paparan", "kebocoran"}
-
-
 def detect_content_categories(
     text: str,
 ) -> Tuple[Optional[str], Optional[str], Optional[str], list[dict[str, Optional[str]]]]:
@@ -406,18 +412,26 @@ def detect_content_categories(
     cat2, sub2, reason2 = classify_by_content(text)
     if cat2:
         extras = detect_extra_categories(text, cat2, sub2)
-        if "\f" in text and cat2 in _BUNDLE_REPORT_CATS:
+        if cat2 in _BUNDLE_REPORT_CATS:
+            normalized = unicodedata.normalize("NFKC", text).replace("\u00ad", "")
             seen_cats = {cat2, *(e["category"] for e in extras if e.get("category"))}
-            for page in text.split("\f")[1:]:
-                p_cat, _, _ = classify_by_content(page)
-                if p_cat in _BUNDLE_REPORT_CATS and p_cat not in seen_cats:
-                    seen_cats.add(p_cat)
-                    extras.append({"category": p_cat, "subtype": None})
-                for extra_item in detect_extra_categories(page[:400], cat2, sub2):
-                    e_cat = extra_item.get("category")
-                    if e_cat in _BUNDLE_REPORT_CATS and e_cat not in seen_cats:
-                        seen_cats.add(e_cat)
-                        extras.append({"category": e_cat, "subtype": None})
+            for idx, page in enumerate(normalized.split("\f")):
+                if idx > 0:
+                    p_cat, _, _ = classify_by_content(page)
+                    if p_cat in _BUNDLE_REPORT_CATS and p_cat not in seen_cats:
+                        seen_cats.add(p_cat)
+                        extras.append({"category": p_cat, "subtype": None})
+                    for extra_item in detect_extra_categories(page[:400], cat2, sub2):
+                        e_cat = extra_item.get("category")
+                        if e_cat in _BUNDLE_REPORT_CATS and e_cat not in seen_cats:
+                            seen_cats.add(e_cat)
+                            extras.append({"category": e_cat, "subtype": None})
+                p_cands = _heading_candidates(page)
+                if p_cands and {c for c, _ in p_cands} <= _BUNDLE_REPORT_CATS:
+                    for c, _ in p_cands:
+                        if c not in seen_cats:
+                            seen_cats.add(c)
+                            extras.append({"category": c, "subtype": None})
         return cat2, sub2, reason2, extras
 
     if "\f" in text:
@@ -600,6 +614,21 @@ def classify_document(filename: str, file_bytes: Optional[bytes] = None) -> dict
                 if reason2 and not cat2
                 else "Nama berkas dan/atau isi menunjukkan jenis dokumen berbeda. Perlu Pilih Kategori.",
             }
+        if not conflict and cat2 in _BUNDLE_REPORT_CATS and cat1 in detected_cats and cat1 != cat2:
+            old_primary = cat2
+            cat2 = cat1
+            sub2 = None
+            rebuilt_extras = []
+            seen_extra = {cat2}
+            if old_primary not in seen_extra:
+                seen_extra.add(old_primary)
+                rebuilt_extras.append({"category": old_primary, "subtype": None})
+            for item in extra2:
+                ecat = item.get("category") if isinstance(item, dict) else None
+                if ecat and ecat not in seen_extra:
+                    seen_extra.add(ecat)
+                    rebuilt_extras.append(item)
+            extra2 = rebuilt_extras
         if cat2:
             return {
                 "filename": clean_name,

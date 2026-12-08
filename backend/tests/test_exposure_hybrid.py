@@ -544,8 +544,8 @@ class ExposureHybridTests(unittest.TestCase):
             self.assertNotIn("Pengesahan", by_a)
             self.assertNotIn("Lembar Pengesahan", by_a)
 
-            # Case B: Zero evidenced fields -> kebocoran emits single fallback Ringkasan Dokumen REVIEW row,
-            # while paparan still keeps Nama Fasilitas & Alamat Fasilitas visible as REVIEW.
+            # Case B: Zero evidenced fields -> both kebocoran and paparan keep Nama Fasilitas & Alamat Fasilitas
+            # visible as REVIEW (Belum terbaca / —) rather than hiding empty facility identity.
             raw_empty = {
                 "rows": [
                     {"field": "Nama Fasilitas", "expected": "RS Harapan Bangsa", "observed": "", "status": "REVIEW"},
@@ -568,14 +568,12 @@ class ExposureHybridTests(unittest.TestCase):
                     app,
                     {},
                 )
-            self.assertEqual(len(rows_b), 1)
-            self.assertEqual(rows_b[0]["field"], "Ringkasan Dokumen")
-            self.assertEqual(rows_b[0]["status"], "REVIEW")
-            self.assertEqual(rows_b[0]["observed"], "Belum terbaca")
+            self.assertEqual([r["field"] for r in rows_b], ["Nama Fasilitas", "Alamat Fasilitas"])
+            self.assertTrue(all(r["status"] == "REVIEW" and r["observed"] in ("—", "Belum terbaca") for r in rows_b))
             self.assertEqual([r["field"] for r in rows_p_empty], ["Nama Fasilitas", "Alamat Fasilitas"])
             self.assertTrue(all(r["status"] == "REVIEW" and r["observed"] in ("—", "Belum terbaca") for r in rows_p_empty))
 
-            # Case C: Explicit approval/signature block present -> Lembar Pengesahan as INFO, protected from legacy type=approval.
+            # Case C: Explicit approval/signature block present -> both paparan and kebocoran omit Lembar Pengesahan.
             pdf_approved = Path(tmp) / "exposure_approved.pdf"
             _make_pdf(
                 pdf_approved,
@@ -614,15 +612,10 @@ class ExposureHybridTests(unittest.TestCase):
                     {**doc_c, "id": "doc-cond-c-pap", "category": "paparan"},
                 )
             by_c = {r["field"]: r for r in rows_c}
-            self.assertIn("Lembar Pengesahan", by_c)
-            self.assertEqual(by_c["Lembar Pengesahan"]["status"], "INFO")
-            self.assertEqual(by_c["Lembar Pengesahan"]["expected"], "—")
-            self.assertIsNone(by_c["Lembar Pengesahan"]["score"])
-            self.assertEqual(by_c["Lembar Pengesahan"]["page"], 1)
-            self.assertEqual(
-                by_c["Lembar Pengesahan"].get("detail"),
-                {"type": "exposure", "group": "Pengesahan", "pages": [1]},
-            )
+            self.assertNotIn("Pengesahan", by_c)
+            self.assertNotIn("Lembar Pengesahan", by_c)
+            self.assertIn(by_c["Alamat Fasilitas"]["observed"], ("—", "Belum terbaca"))
+            self.assertEqual(by_c["Alamat Fasilitas"]["status"], "REVIEW")
             self.assertNotIn("Lembar Pengesahan", {r["field"] for r in rows_c_pap})
 
     def test_paparan_and_fungsi_show_facility_and_address_only_when_match(self):

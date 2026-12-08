@@ -780,7 +780,7 @@ def enrich_exposure_rows(doc: dict, app: dict, path: str, raw: dict) -> tuple[di
             needed.add("facility_name")
         elif "alamat fasilitas" in fname and (_absent(obs) or stat != "MATCH"):
             needed.add("facility_address")
-        elif "pengesahan" in fname and stat != "MATCH" and doc.get("category") != "paparan":
+        elif "pengesahan" in fname and stat != "MATCH" and doc.get("category") not in ("paparan", "kebocoran"):
             needed.add("approval_quote")
         elif fname.startswith("pemilihan peralatan") and _absent(obs):
             needed.update({"merk_unit", "tipe_unit", "nomor_seri_unit"})

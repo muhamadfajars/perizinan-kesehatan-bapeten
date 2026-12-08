@@ -24,7 +24,7 @@ def _supp(doc, app, ref):
         evidence = (x.get("evidence") or [{}])[0]
         page = x.get("page") or evidence.get("page")
         is_approval = "pengesahan" in _text(x.get("field")).casefold()
-        if is_approval and doc["category"] == "paparan":
+        if is_approval and doc["category"] in ("paparan", "kebocoran"):
             continue
         field_name = _text(x.get("field"))
         status = x.get("status")
@@ -68,13 +68,17 @@ def _supp(doc, app, ref):
         if (
             doc["category"] in ("paparan", "kebocoran")
             and _absent_value(x.get("observed"))
-            and not (doc["category"] == "paparan" and is_facility_field)
+            and not (doc["category"] in ("paparan", "kebocoran") and is_facility_field)
         ):
             continue
         display_field = x.get("field")
         expected = x.get("expected")
         observed_val = x.get("observed")
-        if doc["category"] == "paparan" and is_facility_field and _absent_value(observed_val):
+        if (
+            doc["category"] in ("paparan", "kebocoran")
+            and is_facility_field
+            and _absent_value(observed_val)
+        ):
             observed_val = "Belum terbaca"
             if not status:
                 status = "REVIEW"
@@ -108,7 +112,7 @@ def _supp(doc, app, ref):
         if (
             doc["category"] in ("paparan", "kebocoran")
             and _absent_value(built["observed"])
-            and not (doc["category"] == "paparan" and is_facility_field)
+            and not (doc["category"] in ("paparan", "kebocoran") and is_facility_field)
         ):
             continue
         if built.get("status") != "INFO":
