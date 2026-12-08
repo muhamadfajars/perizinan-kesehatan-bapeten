@@ -162,6 +162,9 @@ def _ocr_serial_key(value: str) -> str:
     return re.sub(r"[^a-z0-9]", "", _space(value).casefold()).translate(trans)
 
 
+_MODEL_LABEL_RE = re.compile(r"\b(?:model|tipe|type)\s*[:=]\s*", re.I)
+
+
 def evaluate_exposure_field(field_key: str, expected: str, observed: str, *, brand: str = ""):
     """Compare expected vs observed equipment field conservatively without hardcoding."""
     if _absent(expected) or _absent(observed):
@@ -197,6 +200,14 @@ def evaluate_exposure_field(field_key: str, expected: str, observed: str, *, bra
     if field_key.startswith("tipe"):
         if exp_norm == obs_norm:
             return ("MATCH", 100.0, "")
+        exp_unlabeled = norm(_MODEL_LABEL_RE.sub("", exp))
+        obs_unlabeled = norm(_MODEL_LABEL_RE.sub("", obs))
+        if exp_unlabeled and exp_unlabeled == obs_unlabeled:
+            return (
+                "MATCH",
+                100.0,
+                "Tipe alat sesuai setelah mengabaikan label penanda 'Model/Tipe'.",
+            )
         brand_norm = norm(brand) if brand else ""
         if len(brand_norm) >= 2 and obs_norm == brand_norm + exp_norm:
             return ("MATCH", 100.0, "Tipe alat mencantumkan nama merek di depan kode tipe.")

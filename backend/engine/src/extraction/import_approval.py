@@ -71,6 +71,30 @@ def get_cell(row, ix):
     return clean(row[ix]) if ix is not None and ix < len(row) else ""
 
 
+def _looks_like_serial_token(token):
+    t = clean(token)
+    return bool(
+        t
+        and " " not in t
+        and re.fullmatch(r"[A-Z0-9][A-Z0-9._-]{2,}", t, re.I)
+        and any(ch.isdigit() for ch in t)
+    )
+
+
+def _split_model_serial_slashes(raw):
+    parts = [clean(p) for p in re.split(r"\s*/\s*", raw) if clean(p)]
+    if len(parts) == 2:
+        return parts[0], parts[1], "SLASH"
+    if len(parts) >= 3:
+        spaced = re.match(r"^(.+)\s+/\s+([^/]+)$", raw)
+        if spaced and _looks_like_serial_token(spaced.group(2)):
+            return clean(spaced.group(1)), clean(spaced.group(2)), "SLASH_LAST"
+        if re.match(r"^\d+(?:[.,]\d+)?/\d+(?:[.,]\d+)?", raw) and _looks_like_serial_token(parts[-1]):
+            left, right = raw.rsplit("/", 1)
+            return clean(left), clean(right), "SLASH_LAST"
+    return raw, None, "AMBIGUOUS"
+
+
 def split_unit(value):
     raw = clean(value)
     if not raw:
@@ -85,10 +109,7 @@ def split_unit(value):
         model = re.sub(r"\s*/?\s*System\s*/?\s*$", "", raw[: match.start()], flags=re.I)
         model = re.sub(r"\s*/\s*$", "", model).strip()
         return model or None, serial, "EXPLICIT_SN"
-    parts = [clean(p) for p in re.split(r"\s*/\s*", raw) if clean(p)]
-    if len(parts) == 2:
-        return parts[0], parts[1], "SLASH"
-    return raw, None, "AMBIGUOUS"
+    return _split_model_serial_slashes(raw)
 
 
 def split_tube(value):
@@ -102,10 +123,7 @@ def split_tube(value):
     )
     if match:
         return clean(raw[: match.start()]) or None, match.group(1), "EXPLICIT_SN"
-    parts = [clean(p) for p in re.split(r"\s*/\s*", raw) if clean(p)]
-    if len(parts) == 2:
-        return parts[0], parts[1], "SLASH"
-    return raw, None, "AMBIGUOUS"
+    return _split_model_serial_slashes(raw)
 
 
 def extract_inline_tube(unit_cell):
@@ -132,6 +150,7 @@ def parse_row(row, mapping, page, row_number, method):
         "page": page,
         "row_number": row_number,
         "method": method,
+        "schema": mapping.get("schema"),
         "kode_sumber": get_cell(row, mapping["kode"]) or None,
         "merk_unit": brand,
         "tipe_unit": model,

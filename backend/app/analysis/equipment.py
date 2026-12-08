@@ -231,6 +231,7 @@ def _extract_import_equipment(path, app):
                 if v
             ),
             method=str(item.get("method") or "PDF_TABLE").lower(),
+            schema=item.get("schema"),
             needs_review=bool(item.get("needs_review")),
         )
         records.append(rec)
@@ -245,6 +246,7 @@ def _extract_import_equipment(path, app):
                 and not r.get("needs_review")
                 for r in items
             )
+        linked_pairs = []
         for tool in forms:
             u_sn = norm(tool.get("nomor_seri_unit"))
             t_sn = norm(tool.get("nomor_seri_tabung"))
@@ -254,7 +256,28 @@ def _extract_import_equipment(path, app):
                 if (u_sn and norm(r.get("nomor_seri_unit")) == u_sn)
                 or (t_sn and norm(r.get("nomor_seri_tabung")) == t_sn)
             ]
-            if not linked or any(r.get("needs_review") for r in linked):
+            if not linked:
+                u_ocr = _ocr_serial_key(tool.get("nomor_seri_unit"))
+                t_ocr = _ocr_serial_key(tool.get("nomor_seri_tabung"))
+                linked = [
+                    r
+                    for r in items
+                    if (u_ocr and _ocr_serial_key(r.get("nomor_seri_unit")) == u_ocr)
+                    or (t_ocr and _ocr_serial_key(r.get("nomor_seri_tabung")) == t_ocr)
+                ]
+            if linked:
+                linked_pairs.append((tool, linked))
+        if not linked_pairs:
+            return False
+        for tool, linked in linked_pairs:
+            if all(r.get("method") == "pdf_table" and r.get("schema") == "COMBINED" for r in linked):
+                for k in ("merk_unit", "tipe_unit", "nomor_seri_unit"):
+                    if _absent_value(tool.get(k)):
+                        continue
+                    if not any(not _absent_value(r.get(k)) for r in linked):
+                        return False
+                continue
+            if any(r.get("needs_review") for r in linked):
                 return False
             for k in required:
                 if _absent_value(tool.get(k)):
@@ -341,7 +364,7 @@ def _import(doc, app, ref):
     if warnings:
         doc["_uncacheable"] = True
 
-    rows = []
+    tool_matches = []
     for i, tool in enumerate(forms, 1):
         u_sn = norm(tool.get("nomor_seri_unit"))
         t_sn = norm(tool.get("nomor_seri_tabung"))
@@ -363,7 +386,14 @@ def _import(doc, app, ref):
             ]
         if not found and len(equipment) == 1 and len(forms) == 1:
             found = equipment[:1]
+        tool_matches.append((i, tool, found))
 
+    if len(forms) > 1 and any(found for _, _, found in tool_matches):
+        tool_matches = [(i, tool, found) for i, tool, found in tool_matches if found]
+
+    rows = []
+    for i, tool, found in tool_matches:
+        combined_schema = bool(found) and all(r.get("schema") == "COMBINED" for r in found)
         for key, label in FIELDS.items():
             expected = _text(tool.get(key))
             field_sources = [item for item in found if not _absent_value(item.get(key))]
@@ -374,6 +404,8 @@ def _import(doc, app, ref):
                 if trimmed:
                     observed, rating = trimmed
                     note = f"Spesifikasi kelistrikan {rating} dipisahkan dari kode tipe."
+            elif not observed and combined_schema and key in ("merk_tabung", "tipe_tabung"):
+                note = "Format tabel Persetujuan Impor ('Nama Sumber') tidak mencantumkan kolom merek/tipe tabung terpisah; periksa dokumen pendukung lain."
             row = make_row(
                 doc["id"],
                 f"Alat {i}: {label}",
