@@ -178,7 +178,7 @@ def _text_region_crops(image) -> list[tuple[Any, float, str]]:
             tilted_strips.append((x, y, cw, ch, box_area * density * angled_bonus, cx, cy, rw, rh, angle))
 
     compact_plates.sort(key=lambda b: b[4], reverse=True)
-    for x, y, cw, ch, _ in compact_plates[:2]:
+    for x, y, cw, ch, _ in compact_plates[:1]:
         if _keep_box((x, y, cw, ch)):
             xa, xb = max(0, x - 12), min(w, x + cw + 12)
             ya, yb = max(0, y - 12), min(h, y + ch + 12)
@@ -188,7 +188,7 @@ def _text_region_crops(image) -> list[tuple[Any, float, str]]:
             results.append((sharp_plate, 2.5, "plate"))
 
     tilted_strips.sort(key=lambda b: b[4], reverse=True)
-    for x, y, cw, ch, _, cx, cy, rw, rh, angle in tilted_strips[:2]:
+    for x, y, cw, ch, _, cx, cy, rw, rh, angle in tilted_strips[:1]:
         if 3.0 <= abs(angle) <= 45.0:
             rot_mat = cv2.getRotationMatrix2D((cx, cy), angle, 1.0)
             rotated = cv2.warpAffine(
@@ -223,7 +223,7 @@ def _text_region_crops(image) -> list[tuple[Any, float, str]]:
             continue
         th_boxes.append((int(x), int(y), int(cw), int(ch), box_area * density))
     th_boxes.sort(key=lambda b: b[4], reverse=True)
-    for x, y, cw, ch, _ in th_boxes[:2]:
+    for x, y, cw, ch, _ in th_boxes[:1]:
         xa, xb = max(0, x - 18), min(w, x + cw + 18)
         pad_top = max(32, int(0.45 * ch) + 12)
         ya, yb = max(0, y - pad_top), min(h, y + ch + 24)
@@ -359,19 +359,28 @@ def _ocr_gray_rotations(gray, psms: tuple[int, ...] = (6, 11), kind: str = "stic
     lines: list[str] = []
     seen: set[str] = set()
     rotations = _orientations_for_crop(gray, kind)
-    if mode.startswith("paddle"):
-        for rot in rotations:
+    if mode == "rapidocr" or mode.startswith("paddle"):
+        zero_lines: list[str] = []
+        for r_idx, rot in enumerate(rotations):
             bgr = label_ocr.ensure_bgr(rot)
             rot_lines = []
             for row in label_ocr.extract_ocr(bgr):
                 txt = compact(row.get("text"))
                 if _is_meaningful_line(txt):
                     rot_lines.append(txt)
+            if r_idx == 0:
+                zero_lines = rot_lines
             for txt in _append_adjacent_pairs(rot_lines):
                 nkey = norm(txt)
                 if nkey and nkey not in seen:
                     seen.add(nkey)
                     lines.append(txt)
+            # If upright 0deg pass already yielded >= 3 distinct lines (or 20+ alnum chars), skip 90/180/270 rotations.
+            if r_idx == 0 and (
+                len(zero_lines) >= 3
+                or sum(len(re.sub(r"[^A-Za-z0-9]", "", x)) for x in zero_lines) >= 20
+            ):
+                break
         return lines
 
     tess_cmd = label_ocr._tess_cmd()
@@ -447,7 +456,8 @@ def rescue_label_pages(
         }
 
     _, mode = label_ocr.create_ocr()
-    tess_cmd = label_ocr._tess_cmd() if not mode.startswith("paddle") else ""
+    fast_nn_mode = mode == "rapidocr" or mode.startswith("paddle")
+    tess_cmd = "" if fast_nn_mode else label_ocr._tess_cmd()
 
     pending_tasks: list[tuple[tuple[Any, int], Any, tuple[int, ...], str]] = []
     for doc in documents:
@@ -470,18 +480,23 @@ def rescue_label_pages(
                 augmented.append(target)
 
             candidates: list[tuple[Any, float, str]] = []
-            for crop in _sticker_crops(image):
+            if is_photo and max(image.shape[:2]) < 900:
+                from src.extraction.image_preprocess import apply_clahe
+
+                clahe_full = apply_clahe(image)
+                candidates.append((clahe_full, 2.2, "sticker_rescue_clahe"))
+            for crop in _sticker_crops(image)[:2]:
                 scale = 3.2 if max(crop.shape[:2]) <= 350 else 2.8
                 candidates.append((crop, scale, "sticker_rescue"))
             for crop, scale, kind in _text_region_crops(image):
                 candidates.append((crop, scale, f"sticker_rescue_{kind}"))
-            if is_photo and max(image.shape[:2]) <= 1200 and not candidates:
+            if is_photo and max(image.shape[:2]) <= 1200 and not any(k == "sticker_rescue_clahe" for _, _, k in candidates):
                 candidates.append((image, 1.8, "sticker_rescue_full"))
 
             for crop, scale, kind in candidates:
                 gray = _upscale_gray(crop, target_scale=scale)
                 psms = (6, 11) if max(gray.shape[:2]) <= 1350 else (11,)
-                if mode.startswith("paddle"):
+                if fast_nn_mode:
                     for line in _ocr_gray_rotations(gray, psms=psms, kind=kind):
                         line_norm = norm(line)
                         if line_norm and line_norm not in existing_norms[key]:
@@ -744,3 +759,93 @@ def extract_label_equipment_llm(
             break
 
     return recovered, None
+
+
+def rescue_label_pages_vision(
+    documents: list[dict[str, Any]],
+    pages: list[dict[str, Any]],
+    unresolved_fields: set[str] | None = None,
+) -> list[dict[str, Any]]:
+    """Bounded optional glm-ocr fallback on at most 2 unreadable label crops."""
+    if unresolved_fields is not None and not unresolved_fields:
+        return pages
+    text_cfg = llm.configuration()
+    vision_cfg = llm.vision_configuration()
+    if text_cfg.get("enabled") != "1" or vision_cfg.get("enabled") != "1":
+        return pages
+
+    import cv2
+
+    augmented = [{**p, "ocr": list(p.get("ocr") or [])} for p in pages]
+    page_lookup: dict[tuple[Any, int], dict[str, Any]] = {}
+    ocr_counts: dict[tuple[Any, int], int] = {}
+    existing_norms: dict[tuple[Any, int], set[str]] = {}
+    for p in augmented:
+        key = (p.get("source_id"), int(p.get("page") or 1))
+        page_lookup.setdefault(key, p)
+        ocr_counts[key] = ocr_counts.get(key, 0) + len(p.get("ocr") or [])
+        existing_norms.setdefault(key, set()).update(
+            norm(row.get("text")) for row in (p.get("ocr") or []) if row.get("text")
+        )
+
+    candidates: list[tuple[int, int, tuple[Any, int], Any]] = []
+    for doc in documents:
+        path = storage.file_path(doc)
+        if not Path(path).is_file():
+            continue
+        for page_no, image, is_photo in _extract_document_images(Path(path)):
+            if image is None or not hasattr(image, "shape") or image.size == 0:
+                continue
+            key = (doc["id"], page_no)
+            line_count = ocr_counts.get(key, 0)
+            h, w = image.shape[:2]
+            is_tiny = 1 if max(h, w) < 900 else 0
+            crop_img = image
+            stickers = _sticker_crops(image)
+            if stickers and max(h, w) >= 900:
+                crop_img = stickers[0]
+            priority = (0 if line_count <= 4 else 1, 0 if is_tiny else 1, line_count)
+            candidates.append((priority[0], priority[1], key, crop_img))
+
+    if not candidates:
+        return pages
+
+    candidates.sort(key=lambda item: (item[0], item[1], ocr_counts.get(item[2], 0)))
+    max_calls = 2
+    added_any = False
+    for _, _, key, crop in candidates[:max_calls]:
+        h, w = crop.shape[:2]
+        if max(h, w) < 700:
+            scale = min(2.0, 900.0 / max(h, w, 1))
+            crop = cv2.resize(crop, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
+        elif max(h, w) > 1200:
+            scale = 1200.0 / max(h, w, 1)
+            crop = cv2.resize(crop, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+        ok, buf = cv2.imencode(".jpg", crop, [int(cv2.IMWRITE_JPEG_QUALITY), 90])
+        if not ok:
+            continue
+        try:
+            raw_text = llm.transcribe_image_text(buf.tobytes(), max_tokens=384, timeout=45)
+        except Exception:
+            continue
+        target = page_lookup.get(key)
+        if target is None:
+            continue
+        seen = existing_norms.setdefault(key, set())
+        for line in str(raw_text or "").splitlines():
+            clean = compact(line)
+            if not _is_meaningful_line(clean):
+                continue
+            nkey = norm(clean)
+            if nkey and nkey not in seen:
+                seen.add(nkey)
+                target["ocr"].append(
+                    {
+                        "text": clean,
+                        "confidence": 0.80,
+                        "variant": "vision_glm_ocr",
+                        "engine": "vision",
+                    }
+                )
+                added_any = True
+    return augmented if added_any else pages

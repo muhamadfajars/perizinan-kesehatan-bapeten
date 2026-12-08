@@ -1,7 +1,9 @@
 import re
+import unicodedata
 from rapidfuzz import fuzz
 from .label_normalization import (
     compact_text,
+    extract_inline_serial_tokens,
     is_serial_labeled_line,
     is_type_labeled_line,
     normalize_serial_candidate,
@@ -9,6 +11,7 @@ from .label_normalization import (
     normalize_type_candidate,
     serial_ocr_ambiguity,
     split_expected_type,
+    type_ocr_ambiguity,
 )
 from .label_candidates import (
     find_best_fuzzy_line,
@@ -16,6 +19,201 @@ from .label_candidates import (
     find_exact_line,
     get_source_metadata,
 )
+
+_ELECTRICAL_RATING_SUFFIX_RE = re.compile(
+    r"^(?:\d+(?:\.\d+)?(?:KW|KVA|KVP|KV|MA|MAS|HZ|V|W))+$",
+    re.IGNORECASE,
+)
+
+_HOUSING_SCOPE_RE = re.compile(
+    r"(?:TUBE\s+HOUSING|HOUSING\s+ASSEMBLY|TUBE\s+CONTAINER|WADAH\s+TABUNG|"
+    r"ASSEMBLY\s+SERIAL|UNIT\s*#|UNIT\s+MODEL|X[- ]?RAY\s+TUBE\s+ASSEMBLY)",
+    re.IGNORECASE,
+)
+_INSERT_SCOPE_RE = re.compile(
+    r"(?:INSERT(?:ION)?\s+TUB[EI]|INSERT\s*#|INSERT\s+(?:MODEL|TYPE|SERIAL|NO)|"
+    r"TABUNG\s+INSERSI|管芯|\bINSERT\s+[A-Z]\d{2,})",
+    re.IGNORECASE,
+)
+_BARE_SERIAL_TOKEN_RE = re.compile(r"\b([A-Z0-9]{2,}[0-9][A-Z0-9\-]{2,})\b")
+_NON_SERIAL_SPEC_RE = re.compile(
+    r"^(?:\d+(?:\.\d+)?(?:KV|KW|KVA|MA|MAS|HZ|MM|AI|AL|KHZ)|CE\d+|FDA\d+|"
+    r"\d{4}[-/]\d{1,2}(?:[-/]\d{1,2})?|20\d{6}|21CFR.*)$",
+    re.IGNORECASE,
+)
+
+
+def _match_compact_with_rating_suffix(expected_compact, raw_line):
+    """Match an exact compact model code or one with a trailing electrical rating (e.g. 30KW)."""
+    if not expected_compact or len(expected_compact) < 5 or not raw_line:
+        return None
+    text = unicodedata.normalize("NFKC", str(raw_line)).upper()
+    for tok in re.findall(r"[A-Z0-9]+", text):
+        if tok == expected_compact:
+            return tok
+        if tok.startswith(expected_compact):
+            tail = tok[len(expected_compact) :]
+            if tail and _ELECTRICAL_RATING_SUFFIX_RE.fullmatch(tail):
+                return tok[: len(expected_compact)]
+    return None
+
+
+def _detect_tube_housing_vs_insert_serial(expected, page_data):
+    """Detect when a form tube serial matches the Housing SN while the sticker states a distinct Insert SN."""
+    expected_compact = compact_text(expected)
+    if not expected_compact:
+        return None
+    ocr_items = page_data.get("ocr") or []
+    if not ocr_items:
+        return None
+
+    housing_serials = {}
+    insert_serials = {}
+    ambiguous_column_serials = {}
+    seen_lines = set()
+    scope = None
+    has_insert_marker = False
+    has_housing_marker = False
+
+    # Prefer original/merged lines in reading order; avoid scrambled rescue noise unless needed.
+    for row in ocr_items:
+        raw = str(row.get("text") or "").strip()
+        if not raw:
+            continue
+        key_line = re.sub(r"\s+", " ", raw).casefold()
+        if key_line in seen_lines:
+            continue
+        seen_lines.add(key_line)
+
+        line_has_housing = bool(_HOUSING_SCOPE_RE.search(raw))
+        line_has_insert = bool(_INSERT_SCOPE_RE.search(raw))
+        if line_has_housing:
+            has_housing_marker = True
+        if line_has_insert:
+            has_insert_marker = True
+
+        # Ignore unsplit two-column lines when assigning exclusive housing vs insert ownership.
+        two_column_line = line_has_housing and line_has_insert
+        if two_column_line:
+            scope = None
+            for tok in extract_inline_serial_tokens(raw):
+                ambiguous_column_serials.setdefault(compact_text(tok), tok)
+            continue
+
+        if line_has_insert:
+            scope = "insert"
+        elif line_has_housing:
+            scope = "housing"
+
+        # Inline or labeled serial tokens take precedence, then bare alphanumeric serials under a tube scope.
+        candidates = list(extract_inline_serial_tokens(raw))
+        if scope in ("housing", "insert") and (
+            is_serial_labeled_line(raw)
+            or re.search(r"序列号|\bS\s*/\s*N\b|\bSN\b", raw, re.I)
+            or (
+                len(candidates) == 0
+                and not re.search(r"(?:MODEL|TYPE|TIPE|型号|NAME)\s*[:#]?", raw, re.I)
+            )
+        ):
+            cleaned_for_bare = re.sub(
+                r"(?:MODEL|TYPE|TIPE|型号|INSERT\s*#|UNIT\s*#)\s*[:#]?\s*[A-Z0-9\-/]+",
+                " ",
+                unicodedata.normalize("NFKC", raw).upper(),
+                flags=re.I,
+            )
+            for m in _BARE_SERIAL_TOKEN_RE.finditer(cleaned_for_bare):
+                tok = m.group(1)
+                if _NON_SERIAL_SPEC_RE.fullmatch(tok):
+                    continue
+                if re.search(r"^(?:MODEL|TYPE|UNIT|INSERT|FOCUS|KV|MA|MM)", tok):
+                    continue
+                if tok not in candidates:
+                    candidates.append(tok)
+
+        for tok in candidates:
+            comp = compact_text(tok)
+            if len(comp) < 4 or _NON_SERIAL_SPEC_RE.fullmatch(comp):
+                continue
+            if scope == "insert":
+                insert_serials.setdefault(comp, tok)
+            elif scope == "housing":
+                housing_serials.setdefault(comp, tok)
+
+    if not (has_insert_marker and has_housing_marker):
+        return None
+    if expected_compact in insert_serials or expected_compact in ambiguous_column_serials:
+        return None
+    if expected_compact not in housing_serials:
+        return None
+
+    metadata = get_source_metadata(page_data)
+    # Pick best readable Insert SN (different from expected housing serial & from model codes).
+    insert_candidates = [
+        tok
+        for comp, tok in insert_serials.items()
+        if comp != expected_compact and len(comp) >= 4
+    ]
+    # Prefer tokens tagged via explicit serial label over generic model-like codes.
+    labeled_insert = []
+    for row in ocr_items:
+        raw = str(row.get("text") or "").strip()
+        if not raw:
+            continue
+        if _INSERT_SCOPE_RE.search(raw) or "管芯" in raw:
+            for tok in extract_inline_serial_tokens(raw):
+                comp = compact_text(tok)
+                if comp in insert_serials and comp != expected_compact:
+                    labeled_insert.append(tok)
+    if not labeled_insert:
+        # Also check the line immediately following an INSERT marker.
+        seen_ins = False
+        for row in ocr_items:
+            raw = str(row.get("text") or "").strip()
+            if not raw:
+                continue
+            if _INSERT_SCOPE_RE.search(raw):
+                seen_ins = True
+                for tok in extract_inline_serial_tokens(raw):
+                    if compact_text(tok) != expected_compact:
+                        labeled_insert.append(tok)
+                continue
+            if seen_ins:
+                if _HOUSING_SCOPE_RE.search(raw):
+                    seen_ins = False
+                    continue
+                for tok in extract_inline_serial_tokens(raw):
+                    if compact_text(tok) != expected_compact:
+                        labeled_insert.append(tok)
+
+    chosen_insert = labeled_insert[0] if labeled_insert else (insert_candidates[0] if insert_candidates else None)
+    if chosen_insert:
+        score = round(fuzz.ratio(expected_compact, compact_text(chosen_insert)), 1)
+        return {
+            "status": "REVIEW",
+            "expected": expected,
+            "evidence": chosen_insert,
+            "score": score,
+            "housing_conflict": True,
+            "housing_serial": expected,
+            "reason": (
+                f"No. seri formulir ({expected}) cocok dengan No. Seri Housing/Wadah tabung "
+                f"pada label, sedangkan No. Seri Insersi terbaca {chosen_insert} — perlu verifikasi evaluator."
+            ),
+            **metadata,
+        }
+    return {
+        "status": "REVIEW",
+        "expected": expected,
+        "evidence": None,
+        "score": None,
+        "housing_conflict": True,
+        "housing_serial": expected,
+        "reason": (
+            f"No. seri formulir ({expected}) cocok dengan No. Seri Housing/Wadah tabung "
+            f"pada label, namun No. Seri Insersi tidak terbaca jelas — perlu verifikasi evaluator."
+        ),
+        **metadata,
+    }
 
 
 def match_simple_field_on_page(
@@ -67,7 +265,17 @@ def match_simple_field_on_page(
         page_data,
     )
 
-    if fuzzy["score"] >= fuzzy_threshold:
+    exp_len = len(compact_text(expected))
+    if exp_len >= 5 and fuzzy["score"] >= fuzzy_threshold:
+        return {
+            "status": "MATCH",
+            "expected": expected,
+            "evidence": fuzzy["text"],
+            "score": fuzzy["score"],
+            "reason": "Kecocokan merek memenuhi ambang batas (≥ 90%)",
+            **metadata,
+        }
+    if fuzzy["score"] >= min(fuzzy_threshold, 75.0):
         status = "REVIEW"
 
     else:
@@ -124,6 +332,28 @@ def _match_parenthetical_type(expected, page_data):
                     ],
                     **meta,
                 }
+    # Check single-character OCR optical ambiguity (e.g. 0R-XD1000 vs DR-XD 1000) before generic partial.
+    for variant in variants:
+        v_comp = compact_text(variant)
+        if len(v_comp) >= 4 and re.search(r"\d", v_comp):
+            for line in items:
+                for tok in re.findall(r"[A-Za-z0-9\-/]+", unicodedata.normalize("NFKC", line)):
+                    if type_ocr_ambiguity(v_comp, tok):
+                        sim = round(fuzz.ratio(v_comp, compact_text(tok)), 1)
+                        return {
+                            "status": "REVIEW",
+                            "expected": expected,
+                            "components": [
+                                {
+                                    "component": variant,
+                                    "found": False,
+                                    "score": sim,
+                                    "evidence": tok,
+                                }
+                            ],
+                            "reason": "Kemungkinan ambiguitas OCR pada kode tipe/model; perlu verifikasi visual",
+                            **meta,
+                        }
     # Keep true model extensions visible: DR-XD1000PX is not DR-XD1000.
     closest = max(
         (
@@ -206,6 +436,21 @@ def match_type_field_on_page(
                     ],
                     **metadata,
                 }
+            rating_matched = _match_compact_with_rating_suffix(normalized_expected, raw)
+            if rating_matched:
+                return {
+                    "status": "MATCH",
+                    "expected": expected,
+                    "components": [
+                        {
+                            "component": expected,
+                            "found": True,
+                            "score": 100.0,
+                            "evidence": rating_matched,
+                        }
+                    ],
+                    **metadata,
+                }
 
     component_results = []
 
@@ -264,6 +509,17 @@ def match_type_field_on_page(
                     "found": True,
                     "score": 100.0,
                     "evidence": candidate,
+                }
+
+                break
+
+            rating_matched = _match_compact_with_rating_suffix(component_compact, candidate)
+            if rating_matched:
+                found_result = {
+                    "component": component,
+                    "found": True,
+                    "score": 100.0,
+                    "evidence": rating_matched,
                 }
 
                 break
@@ -395,8 +651,14 @@ def match_type_field_on_page(
                     str(candidate),
                     flags=re.IGNORECASE,
                 ).strip(" |[]{}")
-                if serial_ocr_ambiguity(expected_compact, cleaned):
+                if type_ocr_ambiguity(expected_compact, cleaned):
                     ambiguous_candidate = cleaned or normalize_type_candidate(candidate)
+                    break
+                for tok in re.findall(r"[A-Za-z0-9\-/]+", str(cleaned)):
+                    if type_ocr_ambiguity(expected_compact, tok):
+                        ambiguous_candidate = tok
+                        break
+                if ambiguous_candidate:
                     break
         if ambiguous_candidate:
             ambiguous_score = round(
@@ -460,6 +722,25 @@ def match_type_field_on_page(
                 if sim < 50.0 and not cov_ok:
                     continue
                 partial_candidates.append((1 if is_labeled else 0, sim, cleaned, is_labeled))
+        if not partial_candidates and len(exp_norm.split()) >= 2:
+            # Cross-line multi-word partial coverage (e.g. brand/family printed separately on nameplate).
+            exp_tokens = [t for t in exp_norm.split() if len(t) >= 3]
+            page_word_set = set()
+            for item in ocr_items:
+                txt = str(item.get("text") or "")
+                page_word_set.update(normalize_text(txt).split())
+            matched_tokens = [t for t in exp_tokens if t in page_word_set]
+            matched_len = sum(len(t) for t in matched_tokens)
+            if len(matched_tokens) >= 2 and matched_len >= 0.35 * len(expected_compact):
+                joined_partial = " ".join(matched_tokens)
+                sim = round(
+                    min(
+                        max(fuzz.ratio(exp_norm, normalize_text(joined_partial)), fuzz.token_sort_ratio(exp_norm, normalize_text(joined_partial))),
+                        99.9,
+                    ),
+                    1,
+                )
+                partial_candidates.append((0, sim, joined_partial, False))
         if partial_candidates:
             partial_candidates.sort(key=lambda t: (t[0], t[1]), reverse=True)
             _, best_sim, best_ev, best_labeled = partial_candidates[0]
@@ -494,6 +775,7 @@ def match_type_field_on_page(
 def match_serial_field_on_page(
     expected,
     page_data,
+    section=None,
 ):
     metadata = get_source_metadata(page_data)
 
@@ -508,6 +790,11 @@ def match_serial_field_on_page(
 
     expected_compact = compact_text(expected)
 
+    if section == "tabung":
+        housing_conflict = _detect_tube_housing_vs_insert_serial(expected, page_data)
+        if housing_conflict is not None:
+            return housing_conflict
+
     ocr_items = page_data.get(
         "ocr",
         [],
@@ -515,6 +802,7 @@ def match_serial_field_on_page(
 
     # 1. Prioritaskan baris yang memang berlabel serial
     serial_candidates = []
+    inline_tokens = []
 
     for item in ocr_items:
         candidate = item.get("text")
@@ -525,7 +813,10 @@ def match_serial_field_on_page(
         if is_serial_labeled_line(candidate):
             serial_candidates.append(candidate)
 
-    # 2. Exact match pada serial-labeled line
+        for tok in extract_inline_serial_tokens(candidate):
+            inline_tokens.append((tok, candidate))
+
+    # 2. Exact match pada serial-labeled line atau token serial inline (SN / S/N / (21))
     for candidate in serial_candidates:
         candidate_serial = normalize_serial_candidate(candidate)
 
@@ -534,6 +825,16 @@ def match_serial_field_on_page(
                 "status": "MATCH",
                 "expected": expected,
                 "evidence": candidate,
+                "score": 100.0,
+                **metadata,
+            }
+
+    for tok, _raw in inline_tokens:
+        if compact_text(tok) == expected_compact:
+            return {
+                "status": "MATCH",
+                "expected": expected,
+                "evidence": tok,
                 "score": 100.0,
                 **metadata,
             }
@@ -551,7 +852,22 @@ def match_serial_field_on_page(
                 **metadata,
             }
 
-    # 3. OCR ambiguity pada serial-labeled line
+    # Whole-token boundary exact match on merged OCR lines (e.g. "S04KC0425475 JAN25").
+    if len(expected_compact) >= 5:
+        tok_pat = re.compile(r"(?<![A-Z0-9])" + re.escape(expected_compact) + r"(?![A-Z0-9])")
+        for item in ocr_items:
+            raw = str(item.get("text") or "")
+            cleaned_upper = re.sub(r"[^A-Z0-9\s]", " ", unicodedata.normalize("NFKC", raw).upper())
+            if tok_pat.search(cleaned_upper):
+                return {
+                    "status": "MATCH",
+                    "expected": expected,
+                    "evidence": expected,
+                    "score": 100.0,
+                    **metadata,
+                }
+
+    # 3. OCR ambiguity pada serial-labeled line atau inline serial token
     for candidate in serial_candidates:
         candidate_serial = normalize_serial_candidate(candidate)
 
@@ -563,6 +879,17 @@ def match_serial_field_on_page(
                 "status": "REVIEW",
                 "expected": expected,
                 "evidence": candidate,
+                "score": None,
+                "reason": ("Kemungkinan ambiguity OCR pada nomor seri."),
+                **metadata,
+            }
+
+    for tok, _raw in inline_tokens:
+        if serial_ocr_ambiguity(expected_compact, compact_text(tok)):
+            return {
+                "status": "REVIEW",
+                "expected": expected,
+                "evidence": tok,
                 "score": None,
                 "reason": ("Kemungkinan ambiguity OCR pada nomor seri."),
                 **metadata,

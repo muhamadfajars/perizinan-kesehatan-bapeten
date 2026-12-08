@@ -470,6 +470,135 @@ class LabelHybridTests(unittest.TestCase):
         self.assertEqual(rev_by_field["Alat 1: Nomor Seri Unit"]["observed"], "-")
         self.assertEqual(rev_by_field["Alat 1: Nomor Seri Unit"]["document_id"], docs[0]["id"])
 
+    def test_housing_vs_insert_serial_design1_and_threshold_badges(self):
+        from app.analysis.labels import _label_group
+
+        app = {
+            "equipment": [
+                {
+                    "merk_unit": "UnitBrand",
+                    "tipe_unit": "UX-500",
+                    "nomor_seri_unit": "UN12345",
+                    "merk_tabung": "TubeBrand",
+                    "tipe_tabung": "T700",
+                    "nomor_seri_tabung": "H99887",  # Applicant mistyped Housing SN instead of Insert SN
+                }
+            ]
+        }
+        docs = self._docs()
+        pages = [
+            {
+                "source_id": docs[0]["id"],
+                "source_name": docs[0]["filename"],
+                "source_type": "image",
+                "page": 1,
+                "ocr": [
+                    {"text": "UnitBrand", "confidence": 0.95},
+                    {"text": "MODEL: UX-500 30KW", "confidence": 0.95},
+                    {"text": "PN/SN 555-01 SN UN12345", "confidence": 0.95},
+                ],
+            },
+            {
+                "source_id": docs[1]["id"],
+                "source_name": docs[1]["filename"],
+                "source_type": "image",
+                "page": 1,
+                "ocr": [
+                    {"text": "TubeBrand", "confidence": 0.95},
+                    {"text": "UNIT# MODEL T700X", "confidence": 0.95},
+                    {"text": "SN H99887", "confidence": 0.95},
+                    {"text": "INSERT# MODEL T700", "confidence": 0.95},
+                    {"text": "INSERT SERIAL SN IN11223", "confidence": 0.95},
+                ],
+            },
+        ]
+        with (
+            patch("app.analysis.labels.storage.file_path", return_value=Path("missing_file")),
+            patch("app.protection.llm.request_records", return_value=[]),
+        ):
+            rows = _label_group(docs, app, {}, prefetched_pages=pages)
+
+        by_field = {r["field"]: r for r in rows}
+        self.assertEqual(by_field["Alat 1: Merek Unit"]["status"], "MATCH")
+        self.assertEqual((by_field["Alat 1: Merek Unit"].get("detail") or {}).get("threshold"), "≥ 90%")
+        self.assertEqual(by_field["Alat 1: Tipe Unit"]["status"], "MATCH")
+        self.assertEqual(by_field["Alat 1: Tipe Unit"]["observed"], "UX-500")
+        self.assertEqual((by_field["Alat 1: Tipe Unit"].get("detail") or {}).get("threshold"), "100%")
+        self.assertEqual(by_field["Alat 1: Nomor Seri Unit"]["status"], "MATCH")
+        self.assertEqual(by_field["Alat 1: Nomor Seri Unit"]["observed"], "UN12345")
+        self.assertEqual((by_field["Alat 1: Nomor Seri Unit"].get("detail") or {}).get("threshold"), "100%")
+        self.assertEqual(by_field["Alat 1: Merek Tabung"]["status"], "MATCH")
+        self.assertEqual(by_field["Alat 1: Tipe Tabung"]["status"], "MATCH")
+
+        # Design 1: observed shows Insert SN, status=REVIEW, score < 100%, threshold=100%, explicit note
+        sn_tube = by_field["Alat 1: No. Seri Insersi Tabung"]
+        self.assertEqual(sn_tube["status"], "REVIEW")
+        self.assertEqual(sn_tube["observed"], "IN11223")
+        self.assertIsNotNone(sn_tube["score"])
+        self.assertLess(sn_tube["score"], 100.0)
+        self.assertEqual((sn_tube.get("detail") or {}).get("threshold"), "100%")
+        self.assertIn("Housing", sn_tube["note"])
+
+    def test_insert_serial_matches_cleanly_even_with_housing_sn_and_oem_brand_present(self):
+        from app.analysis.labels import _label_group
+
+        app = {
+            "equipment": [
+                {
+                    "merk_unit": "BrandAlpha",
+                    "tipe_unit": "OEM Horizon Z900",
+                    "nomor_seri_unit": "XY525200",
+                    "merk_tabung": "TubeMaker",
+                    "tipe_tabung": "E7252",
+                    "nomor_seri_tabung": "25J0572",
+                }
+            ]
+        }
+        docs = self._docs()
+        pages = [
+            {
+                "source_id": docs[0]["id"],
+                "source_name": docs[0]["filename"],
+                "source_type": "image",
+                "page": 1,
+                "ocr": [
+                    {"text": "X-ray equipment OEM", "confidence": 0.9},
+                    {"text": "(Product: HORIZON)", "confidence": 0.9},
+                    {"text": "Made in Korea for BrandAlpha Inc. (21)XY525200", "confidence": 0.95},
+                    {"text": "OEM HEALTHCARE CO.,LTD.", "confidence": 0.95},
+                ],
+            },
+            {
+                "source_id": docs[1]["id"],
+                "source_name": docs[1]["filename"],
+                "source_type": "image",
+                "page": 1,
+                "ocr": [
+                    {"text": "TubeMaker", "confidence": 0.95},
+                    {"text": "UNIT MODEL: E7252X", "confidence": 0.95},
+                    {"text": "SN 25J1147", "confidence": 0.95},
+                    {"text": "INSERT E7252", "confidence": 0.95},
+                    {"text": "SN 25J0572", "confidence": 0.95},
+                ],
+            },
+        ]
+        with (
+            patch("app.analysis.labels.storage.file_path", return_value=Path("missing_file")),
+            patch("app.protection.llm.request_records", return_value=[]),
+        ):
+            rows = _label_group(docs, app, {}, prefetched_pages=pages)
+
+        by_field = {r["field"]: r for r in rows}
+        self.assertEqual(by_field["Alat 1: Merek Unit"]["status"], "MATCH")
+        # Multi-word partial type evidence surfaces as REVIEW rather than blank '-'
+        self.assertEqual(by_field["Alat 1: Tipe Unit"]["status"], "REVIEW")
+        self.assertNotEqual(by_field["Alat 1: Tipe Unit"]["observed"], "-")
+        self.assertEqual(by_field["Alat 1: Nomor Seri Unit"]["status"], "MATCH")
+        self.assertEqual(by_field["Alat 1: Merek Tabung"]["status"], "MATCH")
+        self.assertEqual(by_field["Alat 1: Tipe Tabung"]["status"], "MATCH")
+        self.assertEqual(by_field["Alat 1: No. Seri Insersi Tabung"]["status"], "MATCH")
+        self.assertEqual(by_field["Alat 1: No. Seri Insersi Tabung"]["observed"], "25J0572")
+
 
 if __name__ == "__main__":
     unittest.main()

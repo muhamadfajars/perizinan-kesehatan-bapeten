@@ -9,6 +9,7 @@ from .label_fields import (
 def select_best_source_page(
     document_ocr,
     expected,
+    section=None,
 ):
     candidates = []
 
@@ -26,6 +27,7 @@ def select_best_source_page(
         serial_result = match_serial_field_on_page(
             expected.get("serial_number"),
             page_data,
+            section=section,
         )
 
         manufacturer_status = manufacturer.get("status")

@@ -1,6 +1,6 @@
 import re
 from rapidfuzz import fuzz
-from .label_normalization import compact_text, serial_ocr_ambiguity
+from .label_normalization import compact_text, normalize_text, serial_ocr_ambiguity
 
 
 def _label_kind(text):
@@ -88,7 +88,7 @@ def _extract_scoped_fields(page_data):
 
 
 def _negative_field(expected, old, candidates, kind, meta):
-    if old.get("status") == "MATCH" or not expected:
+    if old.get("housing_conflict") or old.get("status") == "MATCH" or not expected:
         return old
     if not candidates:
         has_review_evidence = old.get("status") == "REVIEW" and (
@@ -271,15 +271,22 @@ def _document_rejection(document_ocr, expected):
     gate = _identity_conflict(document_ocr, expected)
     if gate is None:
         return None
-    # Require absence of an exact expected UNIT brand on the label. Keep mixed
-    # brand equipment sets out of blanket rejections.
+    # Require absence of the expected UNIT brand OR expected UNIT serial on the label.
+    # OEM labels (e.g. "Made in ... for <Brand>" next to "<OEM> CO.,LTD.") and
+    # compact/merged lines must not be falsely rejected.
+    unit_brand_norm = normalize_text(expected.get("unit", {}).get("manufacturer"))
     unit_brand = compact_text(expected.get("unit", {}).get("manufacturer"))
+    unit_serial = compact_text(expected.get("unit", {}).get("serial_number"))
     for page in document_ocr:
         for row in page.get("ocr", []):
             line = str(row.get("text", ""))
-            if unit_brand and re.search(
-                r"(?<![A-Z0-9])" + re.escape(unit_brand) + r"(?![A-Z0-9])",
-                compact_text(line),
+            if unit_brand_norm and re.search(
+                r"(?<![A-Z0-9])" + re.escape(unit_brand_norm) + r"(?![A-Z0-9])",
+                normalize_text(line),
             ):
+                return None
+            if len(unit_brand) >= 6 and unit_brand in compact_text(line):
+                return None
+            if len(unit_serial) >= 5 and unit_serial in compact_text(line):
                 return None
     return gate

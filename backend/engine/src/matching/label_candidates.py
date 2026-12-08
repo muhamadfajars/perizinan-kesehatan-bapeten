@@ -90,6 +90,8 @@ def find_best_fuzzy_line(
             "text": None,
         }
 
+    expected_compact = compact_text(expected)
+    expected_words = expected_normalized.split()
     best_score = 0.0
     best_tie = 0.0
     best_text = None
@@ -98,6 +100,7 @@ def find_best_fuzzy_line(
         3,
         int(len(expected_normalized) * 0.4),
     )
+    min_piece_len = max(3, int(len(expected_compact) * 0.7)) if expected_compact else 3
 
     for item in page_data.get("ocr", []):
         candidate = item.get("text")
@@ -129,6 +132,31 @@ def find_best_fuzzy_line(
             best_score = score
             best_tie = ratio_score
             best_text = candidate
+
+        # Token/window fuzzy check catches single-character OCR typos inside long lines
+        # (e.g. "BRAND:KALONG" vs "Kailong", or glued "CANGNELECTRONTUBES" vs "Canon").
+        if len(expected_compact) >= 4:
+            cand_tokens = candidate_normalized.split()
+            n_win = max(1, len(expected_words))
+            pieces = []
+            for win_len in {1, n_win}:
+                if win_len <= len(cand_tokens):
+                    for i in range(len(cand_tokens) - win_len + 1):
+                        pieces.append((" ".join(cand_tokens[i : i + win_len]), False))
+            for tok in cand_tokens:
+                if len(tok) >= len(expected_compact) + 4:
+                    pieces.append((tok[: len(expected_compact)], True))
+            for piece, is_glued in pieces:
+                piece_comp = compact_text(piece)
+                if len(piece_comp) < min_piece_len:
+                    continue
+                piece_score = fuzz.ratio(expected_compact, piece_comp)
+                if is_glued and piece_score < 80.0:
+                    continue
+                if piece_score >= 75.0 and (piece_score, piece_score) > (best_score, best_tie):
+                    best_score = piece_score
+                    best_tie = piece_score
+                    best_text = piece
 
     return {
         "score": round(

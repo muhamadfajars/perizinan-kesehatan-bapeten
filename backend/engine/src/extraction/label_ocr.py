@@ -47,6 +47,13 @@ def _tess_cmd():
     return found
 
 
+def _load_rapidocr():
+    from rapidocr_onnxruntime import RapidOCR
+
+    engine = RapidOCR()
+    return engine, "rapidocr"
+
+
 def _load_paddle():
     # PaddlePaddle 3.3.x PIR/oneDNN CPU runtime cannot handle some float array attrs.
     # Disable oneDNN in the OCR pipeline itself, before importing PaddleX/PaddleOCR.
@@ -114,13 +121,22 @@ def create_ocr():
     global _engine, _mode, _init_error
     profile = os.getenv("BAPETEN_OCR_PROFILE", "fast").strip().lower()
     configured = os.getenv("BAPETEN_OCR_ENGINE", "auto").strip().lower()
-    if configured not in ("auto", "paddle", "tesseract"):
-        raise RuntimeError("BAPETEN_OCR_ENGINE harus auto, paddle, atau tesseract")
+    if configured not in ("auto", "rapidocr", "paddle", "tesseract"):
+        raise RuntimeError("BAPETEN_OCR_ENGINE harus auto, rapidocr, paddle, atau tesseract")
     key = (configured, profile)
     with _lock:
         if key in _ocr_engines:
             _engine, _mode = _ocr_engines[key]
             return _engine, _mode
+        if configured in ("auto", "rapidocr"):
+            try:
+                _engine, _mode = _load_rapidocr()
+                _ocr_engines[key] = (_engine, _mode)
+                return _engine, _mode
+            except Exception as exc:
+                _init_error = f"{type(exc).__name__}: {exc}"
+                if configured == "rapidocr":
+                    raise RuntimeError("RapidOCR tidak siap: " + _init_error) from exc
         if configured != "tesseract":
             try:
                 _engine, _mode = _load_paddle()
@@ -137,6 +153,104 @@ def create_ocr():
         _engine, _mode = pytesseract, "tesseract"
         _ocr_engines[key] = (_engine, _mode)
         return _engine, _mode
+
+
+def _scale_box(box, inv_scale: float):
+    if not box or not isinstance(box, (list, tuple)):
+        return box
+    return [[round(float(pt[0]) * inv_scale, 1), round(float(pt[1]) * inv_scale, 1)] for pt in box]
+
+
+def extract_ocr_rapidocr(image):
+    import numpy as np
+
+    engine, _ = create_ocr()
+    bgr = ensure_bgr(image)
+    if bgr is None or not hasattr(bgr, "shape") or bgr.size == 0:
+        return []
+    h, w = bgr.shape[:2]
+    max_side = max(h, w, 1)
+    scale = min(1.0, 1800.0 / max_side)
+    work = cv2.resize(bgr, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA) if scale < 1.0 else bgr
+    rgb = cv2.cvtColor(work, cv2.COLOR_BGR2RGB)
+    result, _ = engine(np.ascontiguousarray(rgb))
+    if not result:
+        return []
+
+    inv_scale = 1.0 / scale if scale < 1.0 else 1.0
+    rows = []
+    spans = []
+    seen_texts = set()
+    for entry in result:
+        if not isinstance(entry, (list, tuple)) or len(entry) < 2:
+            continue
+        box = entry[0]
+        text = str(entry[1] or "").strip()
+        if not text:
+            continue
+        try:
+            score = float(entry[2]) if len(entry) > 2 else 0.85
+        except (TypeError, ValueError):
+            score = 0.85
+        scaled_box = _scale_box(box, inv_scale)
+        rows.append(
+            {
+                "text": text,
+                "confidence": round(score, 4),
+                "box": scaled_box,
+                "engine": "rapidocr",
+            }
+        )
+        seen_texts.add(re.sub(r"\s+", " ", text).casefold())
+        if scaled_box and len(scaled_box) >= 4:
+            try:
+                ys = [float(pt[1]) for pt in scaled_box]
+                xs = [float(pt[0]) for pt in scaled_box]
+                y_mid = (min(ys) + max(ys)) / 2.0
+                height = max(1.0, max(ys) - min(ys))
+                spans.append((y_mid, height, min(xs), max(xs), min(ys), max(ys), text, score))
+            except (TypeError, ValueError, IndexError):
+                pass
+
+    # Append reading-order merged horizontal lines so multi-column/split tokens
+    # (e.g. "INSERT#" + "E7876", "PN/SN ..." + "SN MP41F0BD8004") remain intact.
+    if spans:
+        spans.sort(key=lambda s: (s[0], s[2]))
+        lines = []
+        for sp in spans:
+            if not lines:
+                lines.append([sp])
+                continue
+            last_line = lines[-1]
+            avg_y = sum(x[0] for x in last_line) / len(last_line)
+            avg_h = sum(x[1] for x in last_line) / len(last_line)
+            if abs(sp[0] - avg_y) <= max(10.0 * inv_scale, avg_h * 0.65):
+                last_line.append(sp)
+            else:
+                lines.append([sp])
+        for line in lines:
+            if len(line) < 2:
+                continue
+            line.sort(key=lambda s: s[2])
+            joined = " ".join(s[6] for s in line).strip()
+            key = re.sub(r"\s+", " ", joined).casefold()
+            if not joined or key in seen_texts:
+                continue
+            seen_texts.add(key)
+            x0 = min(s[2] for s in line)
+            x1 = max(s[3] for s in line)
+            y0 = min(s[4] for s in line)
+            y1 = max(s[5] for s in line)
+            avg_score = sum(s[7] for s in line) / len(line)
+            rows.append(
+                {
+                    "text": joined,
+                    "confidence": round(avg_score, 4),
+                    "box": [[x0, y0], [x1, y0], [x1, y1], [x0, y1]],
+                    "engine": "rapidocr",
+                }
+            )
+    return rows
 
 
 def extract_ocr_v3(image):
@@ -245,6 +359,8 @@ def extract_ocr(image):
         return []
     engine, mode = create_ocr()
     image = ensure_bgr(image)
+    if mode == "rapidocr":
+        return extract_ocr_rapidocr(image)
     if mode == "paddle_v3":
         return extract_ocr_v3(image)
     if mode == "paddle_v2":

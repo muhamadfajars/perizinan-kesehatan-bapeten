@@ -31,11 +31,13 @@ def _match_base_document(
     unit_match = select_best_source_page(
         document_ocr,
         unit_expected,
+        section="unit",
     )
 
     tube_match = select_best_source_page(
         document_ocr,
         tube_expected,
+        section="tabung",
     )
 
     result = {
@@ -156,7 +158,7 @@ def _match_missing_fields(document_ocr, expected):
             candidates = extracted[section][kind] if extracted else []
             groups = _usable_labeled_candidates(candidates, kind)
             available[key] = (exp, previous, groups, meta)
-            if not exp or previous.get("status") == "MATCH":
+            if not exp or previous.get("status") == "MATCH" or previous.get("housing_conflict"):
                 continue
             if not groups:
                 choice[kind] = _empty(exp, meta)

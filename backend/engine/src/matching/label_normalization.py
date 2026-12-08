@@ -164,6 +164,79 @@ def serial_ocr_ambiguity(
     return differences > 0
 
 
+_INLINE_GS1_21_RE = re.compile(r"\(\s*21\s*\)\s*([A-Za-z0-9][A-Za-z0-9\-/]{3,29})")
+_INLINE_SER_RE = re.compile(
+    r"(?<![A-Za-z0-9])"
+    r"(?:SER(?:IAL)?\.?\s*NO\.?|SERIAL(?:\s+NUMBER)?|S\s*/\s*N|SN)"
+    r"\s*[:#.\-]?\s*([A-Za-z0-9][A-Za-z0-9\-]{3,29})",
+    re.IGNORECASE,
+)
+_CONCAT_SER_RE = re.compile(
+    r"(?:SER\.?\s*NO\.?|SERIALNO)\s*([A-Za-z0-9]{5,24})",
+    re.IGNORECASE,
+)
+_SERIAL_STOPWORDS = {
+    "MODEL",
+    "TYPE",
+    "TIPE",
+    "UNIT",
+    "TUBE",
+    "DATE",
+    "NUMBER",
+    "SERIAL",
+    "MANUFACTURED",
+}
+
+
+def extract_inline_serial_tokens(value):
+    """Extract serial tokens anchored by SN/SER.NO./(21) anywhere within an OCR line."""
+    if not value:
+        return []
+    text = unicodedata.normalize("NFKC", str(value)).strip()
+    tokens = []
+    seen = set()
+    for pat in (_INLINE_GS1_21_RE, _INLINE_SER_RE, _CONCAT_SER_RE):
+        for m in pat.finditer(text):
+            tok = m.group(1).strip(" -./:")
+            comp = compact_text(tok)
+            if len(comp) < 4 or comp in _SERIAL_STOPWORDS:
+                continue
+            # Concatenated SERNO... must look like an identifier (contains at least one digit).
+            if pat is _CONCAT_SER_RE and not re.search(r"\d", comp):
+                continue
+            if comp not in seen:
+                seen.add(comp)
+                tokens.append(tok)
+    return tokens
+
+
+def type_ocr_ambiguity(expected, candidate):
+    """OCR ambiguity check for alphanumeric model codes (extends 0/O to include 0/D)."""
+    exp_comp = compact_text(expected)
+    cand_comp = compact_text(candidate)
+    if not exp_comp or not cand_comp or len(exp_comp) != len(cand_comp):
+        return False
+    if serial_ocr_ambiguity(exp_comp, cand_comp):
+        return True
+    ambiguity_groups = [
+        {"0", "O", "D"},
+        {"1", "I", "L"},
+        {"5", "S"},
+        {"8", "B"},
+        {"2", "Z"},
+        {"6", "G"},
+    ]
+    differences = 0
+    for left, right in zip(exp_comp, cand_comp):
+        if left == right:
+            continue
+        if any(left in g and right in g for g in ambiguity_groups):
+            differences += 1
+        else:
+            return False
+    return differences > 0
+
+
 def normalize_type_candidate(
     value,
 ):

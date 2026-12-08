@@ -8,6 +8,7 @@ from .. import storage
 
 from .rows import _row
 from .equipment import _trim_model_spec
+from ..protection.matching import threshold_label_for_kind
 
 
 def _label_group(documents, app, ref, prefetched_pages=None):
@@ -92,7 +93,7 @@ def _label_group(documents, app, ref, prefetched_pages=None):
             if (equipments[cur_idx].get(k) or "").strip()
         )
     if selected.get("status") != "AUTO_SELECTED" or cur_matches < expected_present:
-        from ..label_hybrid import rescue_label_pages
+        from ..label_hybrid import rescue_label_pages, rescue_label_pages_vision
 
         before_rows = sum(len(p.get("ocr") or []) for p in pages)
         rescued_pages = rescue_label_pages(documents, pages)
@@ -128,6 +129,44 @@ def _label_group(documents, app, ref, prefetched_pages=None):
                 _evidence_count(cur_result),
             ):
                 selected = rescued
+
+        cur_after = selected.get("match") or selected.get("suggested_match") or {}
+        cur_after_matches = (cur_after.get("summary") or {}).get("match", 0)
+        if selected.get("status") != "AUTO_SELECTED" or cur_after_matches < expected_present:
+            eq_for_vis = equipments[cur_idx] if isinstance(cur_idx, int) and 0 <= cur_idx < len(equipments) else {}
+            unresolved_vis = {
+                fk
+                for sec, k, fk in (
+                    ("unit", "manufacturer", "merk_unit"),
+                    ("unit", "type", "tipe_unit"),
+                    ("unit", "serial_number", "nomor_seri_unit"),
+                    ("tabung", "manufacturer", "merk_tabung"),
+                    ("tabung", "type", "tipe_tabung"),
+                    ("tabung", "serial_number", "nomor_seri_tabung"),
+                )
+                if not eq_for_vis or (
+                    (eq_for_vis.get(fk) or "").strip()
+                    and ((cur_after.get(sec) or {}).get(k) or {}).get("status") != "MATCH"
+                )
+            }
+            before_vis = sum(len(p.get("ocr") or []) for p in pages)
+            vis_pages = rescue_label_pages_vision(documents, pages, unresolved_vis)
+            after_vis = sum(len(p.get("ocr") or []) for p in vis_pages)
+            if after_vis > before_vis:
+                pages = vis_pages
+                vis_res = auto_match_equipment(pages, equipments)
+                vis_cur = vis_res.get("match") or vis_res.get("suggested_match") or {}
+                vis_matches = (vis_cur.get("summary") or {}).get("match", 0)
+                if (
+                    vis_res.get("status") == "AUTO_SELECTED",
+                    vis_matches,
+                    vis_res.get("best_score", 0),
+                ) > (
+                    selected.get("status") == "AUTO_SELECTED",
+                    cur_after_matches,
+                    selected.get("best_score", 0),
+                ):
+                    selected = vis_res
     idx = selected.get("selected_equipment_index")
     if (
         selected.get("status") != "AUTO_SELECTED"
@@ -204,24 +243,28 @@ def _label_group(documents, app, ref, prefetched_pages=None):
                     isinstance(c, dict) and c.get("evidence")
                     for c in (cur_entry.get("components") or [])
                 )
-                if cur_status == "MATCH":
+                if cur_status == "MATCH" or cur_entry.get("housing_conflict"):
                     continue
                 best_cand = None
                 for p in ordered_pages:
-                    cand = matcher(expected_str, p)
+                    cand = matcher(expected_str, p, section=section) if key == "serial_number" else matcher(expected_str, p)
                     c_status = cand.get("status")
                     c_has_ev = bool(cand.get("evidence")) or any(
                         isinstance(c, dict) and c.get("evidence")
                         for c in (cand.get("components") or [])
                     )
+                    if cand.get("housing_conflict"):
+                        if best_cand is None or best_cand.get("status") != "MATCH":
+                            best_cand = cand
+                        continue
                     if c_status == "MATCH" and c_has_ev:
                         best_cand = cand
                         break
                     if c_status == "REVIEW" and c_has_ev:
-                        if best_cand is None or _cand_rank(cand) > _cand_rank(best_cand):
+                        if best_cand is None or (not best_cand.get("housing_conflict") and _cand_rank(cand) > _cand_rank(best_cand)):
                             best_cand = cand
                 if best_cand is not None:
-                    if best_cand.get("status") == "MATCH" or not cur_ev or _cand_rank(best_cand) > _cand_rank(cur_entry):
+                    if best_cand.get("housing_conflict") or best_cand.get("status") == "MATCH" or not cur_ev or _cand_rank(best_cand) > _cand_rank(cur_entry):
                         sec_res[key] = best_cand
 
     fields = [
@@ -276,7 +319,7 @@ def _label_group(documents, app, ref, prefetched_pages=None):
         )
         page = matched.get("page") or group.get("selected_page") or matched.get("selected_page")
 
-        if status != "MATCH" and formkey in llm_hits:
+        if status != "MATCH" and not matched.get("housing_conflict") and formkey in llm_hits:
             from rapidfuzz import fuzz as _fuzz
 
             hit = llm_hits[formkey]
@@ -323,7 +366,7 @@ def _label_group(documents, app, ref, prefetched_pages=None):
                     doc_id = source_by_id.get(hit.get("source_id")) or doc_id
                     page = hit.get("page") or page
                     correction_note = "Terbaca melalui bantuan Qwen dari teks OCR label; perlu verifikasi visual"
-        if key == "serial_number" and evidence and status in ("REVIEW", "MATCH"):
+        if key == "serial_number" and not matched.get("housing_conflict") and evidence and status in ("REVIEW", "MATCH"):
             from ..serial_verification import _ambiguity_only, verify_image_serial
 
             wanted = equipments[idx].get(formkey)
@@ -416,6 +459,7 @@ def _label_group(documents, app, ref, prefetched_pages=None):
                     score = round(min(char_score, 99.9), 1)
                 if raw_evidence and not correction_note and not matched.get("reason"):
                     correction_note = "Kecocokan parsial dari label foto; perlu verifikasi visual"
+        threshold_kind = {"manufacturer": "brand", "type": "model", "serial_number": "serial"}[key]
         pending_entries.append(
             {
                 "section": section,
@@ -428,6 +472,7 @@ def _label_group(documents, app, ref, prefetched_pages=None):
                 "note": correction_note or matched.get("reason") or "",
                 "doc_id": doc_id,
                 "raw_evidence": raw_evidence if isinstance(raw_evidence, str) else "",
+                "threshold": threshold_label_for_kind(threshold_kind),
             }
         )
 
@@ -546,6 +591,7 @@ def _label_group(documents, app, ref, prefetched_pages=None):
         sec = item["section"]
         if (not item["raw_evidence"] or item["evidence"] == "-") and sec in proven_section_source:
             item["doc_id"], item["page"] = proven_section_source[sec]
+        th = item.get("threshold")
         rows.append(
             _row(
                 item["field"],
@@ -557,6 +603,7 @@ def _label_group(documents, app, ref, prefetched_pages=None):
                 item["note"],
                 item["doc_id"],
                 item["raw_evidence"],
+                detail={"threshold": th} if th else None,
             )
         )
     return rows

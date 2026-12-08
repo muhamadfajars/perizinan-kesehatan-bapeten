@@ -22,28 +22,23 @@ def _needs_secondary_ocr(rows):
     lines = [str(x.get("text") or "").upper() for x in rows]
     if not lines:
         return True
-    has_model = any(re.search(r"(?:MODEL|DR\s*-?\s*XD|SMART\s*4000)", x) for x in lines)
-    has_serial = any(re.search(r"(?:SER\.?\s*NO|\bSN\b|\(21\))", x) for x in lines)
+    has_model = any(re.search(r"(?:MODEL|TYPE|TIPE|PRODUCT|SYSTEM|INSERT)", x) for x in lines)
+    has_serial = any(re.search(r"(?:SER\.?\s*NO|\bSN\b|S\s*/\s*N|\(21\))", x) for x in lines)
     # Empty or partially recognized equipment information needs a retry.
     if has_model != has_serial:
         return True
     if not (has_model or has_serial):
         return False  # no primary device label on this page; other pages are scanned separately
-    # Ambiguous serial tokens 0/O (e.g. OF1376), tube models I/L/1 (K110)
+    # Ambiguous serial/model glyphs (0/O, 1/I/L) warrant an enhanced retry pass.
     for line in lines:
-        if re.search(r"(?:SER\.?\s*NO|\bSN\b)", line):
-            rhs = re.split(r"(?:SER\.?\s*NO\.?|\bSN\b)\s*[:#.-]?\s*", line, maxsplit=1)
+        if re.search(r"(?:SER\.?\s*NO|\bSN\b|S\s*/\s*N)", line):
+            rhs = re.split(r"(?:SER\.?\s*NO\.?|S\s*/\s*N|\bSN\b)\s*[:#.\-]?\s*", line, maxsplit=1)
             token = re.sub(r"[^A-Z0-9]", "", rhs[-1] if rhs else "")
             if len(token) >= 5 and re.search(r"[OIL][A-Z0-9]*\d", token):
                 return True
         if re.search(r"(?:MODEL|TYPE|TIPE)", line):
             if re.search(r"\b[A-Z]{0,3}[1IL][1IL0-9]{1,4}[-./]", line):
                 return True
-    # If OCR already saw two distinct complete Fujifilm codes, do not retry.
-    if any(re.search(r"DR\s*-\s*XD\s*1000\b", x) for x in lines) and any(
-        re.search(r"DR\s*-\s*XD\s*1000PX\b", x) for x in lines
-    ):
-        return False
     # Uncertain label content: retry to avoid losing positive matches.
     return True
 
@@ -86,7 +81,7 @@ def _full_page_ocr_variants(image, original_rows):
         import re
 
         code = re.compile(
-            r"(?:SER\.?\s*NO|MODEL|INSERT|DR\s*[- ]\s*XD|KL10|K110|KI10|0F1376|OF1376)",
+            r"(?:SER\.?\s*NO|MODEL|TYPE|TIPE|INSERT|\bSN\b|S\s*/\s*N|BRAND)",
             re.I,
         )
         for row in output:
@@ -213,6 +208,46 @@ def _parallel_ocr(tasks, workers, pool):
     return list(pool.map(_ocr_worker, tasks))
 
 
+def _extract_pdf_page_embedded_photos(pdf_path: str) -> dict[int, list[Any]]:
+    """Extract embedded nameplate photos per PDF page when a page holds multiple or tiny photos."""
+    import cv2
+    import numpy as np
+    import pymupdf
+
+    by_page: dict[int, list[Any]] = {}
+    if not str(pdf_path).lower().endswith(".pdf"):
+        return by_page
+    try:
+        with pymupdf.open(pdf_path) as pdf:
+            for page_index, page in enumerate(pdf, 1):
+                imgs = []
+                seen_xrefs = set()
+                for info in page.get_images():
+                    xref = info[0]
+                    if xref in seen_xrefs:
+                        continue
+                    seen_xrefs.add(xref)
+                    try:
+                        extracted = pdf.extract_image(xref)
+                    except Exception:
+                        continue
+                    raw_bytes = extracted.get("image") if extracted else None
+                    if not raw_bytes:
+                        continue
+                    w_img = int(extracted.get("width") or 0)
+                    h_img = int(extracted.get("height") or 0)
+                    if min(w_img, h_img) < 200:
+                        continue
+                    bgr = cv2.imdecode(np.frombuffer(raw_bytes, dtype=np.uint8), cv2.IMREAD_COLOR)
+                    if bgr is not None and bgr.size > 0:
+                        imgs.append(bgr)
+                if len(imgs) >= 2 or (len(imgs) == 1 and max(imgs[0].shape[:2]) < 900):
+                    by_page[page_index] = imgs
+    except Exception:
+        return {}
+    return by_page
+
+
 def ocr_label_documents(documents, pdf_dpi=200, equipment_list=None):
     """One original OCR per page, ZERO-hit stop, then optional preprocessing.
 
@@ -220,6 +255,7 @@ def ocr_label_documents(documents, pdf_dpi=200, equipment_list=None):
     application's equipment list. Do not silently change legacy callers.
     """
     import os
+    import cv2
 
     debug = os.environ.get("BAPETEN_LABEL_OCR_DEBUG", "").lower() in (
         "1",
@@ -231,8 +267,43 @@ def ocr_label_documents(documents, pdf_dpi=200, equipment_list=None):
     start_time = time.perf_counter()
     pages = []
     for index, document in enumerate(documents):
+        embedded_by_page = _extract_pdf_page_embedded_photos(document["path"])
         for item in prepare_label_document(document["path"], pdf_dpi=pdf_dpi):
             image = item["image"]
+            embedded = embedded_by_page.get(item["page"], []) if item["source_type"] == "pdf" else []
+            if embedded:
+                # Isolate multiple embedded photos on one PDF page & upscale tiny photos.
+                for panel_index, emb in enumerate(embedded, 1):
+                    eh, ew = emb.shape[:2]
+                    if max(eh, ew) < 900:
+                        scale = min(2.4, 1100.0 / max(eh, ew, 1))
+                        emb = cv2.resize(emb, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
+                    pages.append(
+                        {
+                            "source_id": document.get("source_id", index + 1),
+                            "source_name": document.get("name") or f"dokumen_{index + 1}",
+                            "source_type": item["source_type"],
+                            "page": item["page"],
+                            "panel": panel_index,
+                            "width": emb.shape[1],
+                            "height": emb.shape[0],
+                            "_image": emb,
+                        }
+                    )
+                if len(embedded) >= 2:
+                    # Also keep full page render at lower panel index 0 for PDF-level headings/captions.
+                    pages.append(
+                        {
+                            "source_id": document.get("source_id", index + 1),
+                            "source_name": document.get("name") or f"dokumen_{index + 1}",
+                            "source_type": item["source_type"],
+                            "page": item["page"],
+                            "width": item["width"],
+                            "height": item["height"],
+                            "_image": image,
+                        }
+                    )
+                continue
             panels = detect_sticker_panels(image) if item["source_type"] == "image" else []
             # Two physical labels in one photo must NOT share a page-level field
             # context. The original PDF page number remains unchanged.
@@ -312,13 +383,17 @@ def ocr_label_documents(documents, pdf_dpi=200, equipment_list=None):
             ]
         )
         if retry_idx:
+            from src.extraction import label_ocr as _label_ocr_mod
+
+            _, _ocr_mode = _label_ocr_mod.create_ocr()
+            default_retry = ("clahe",) if _ocr_mode == "rapidocr" else ("gray",)
+            variants = (
+                ("gray", "clahe")
+                if os.getenv("BAPETEN_LABEL_FULL_RETRIES", "0") == "1"
+                else default_retry
+            )
             if enabled:
                 # On 1-page documents grayscale and CLAHE are independent jobs.
-                variants = (
-                    ("gray", "clahe")
-                    if os.getenv("BAPETEN_LABEL_FULL_RETRIES", "0") == "1"
-                    else ("gray",)
-                )
                 tasks = [(pages[i]["_image"], variant) for i in retry_idx for variant in variants]
                 results = _parallel_ocr(tasks, workers, pool)
                 j = 0
@@ -335,11 +410,6 @@ def ocr_label_documents(documents, pdf_dpi=200, equipment_list=None):
             else:
                 for i in retry_idx:
                     page = pages[i]
-                    variants = (
-                        ("gray", "clahe")
-                        if os.getenv("BAPETEN_LABEL_FULL_RETRIES", "0") == "1"
-                        else ("gray",)
-                    )
                     for variant in variants:
                         found = _ocr_worker((page["_image"], variant))
                         page["ocr"].extend(augment_gs1_rows(found))
