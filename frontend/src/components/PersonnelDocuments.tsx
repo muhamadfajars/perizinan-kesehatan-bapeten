@@ -185,10 +185,14 @@ export function PersonnelDocuments({
     unmappedRows.push(row);
   }
 
+  const isFiltered =
+    rows.length < section.rows.filter((r) => r.field !== 'Catatan pembacaan').length;
+
   const personGroups: PersonGroup[] = [];
   for (const entry of roster) {
     const pRows = rowsByPersonId.get(entry.person_id) ?? [];
     const docs = buildPersonDocs(pRows, sharedDocInfoByDocKey);
+    if (isFiltered && docs.length === 0) continue;
     const statusRows = docs.flatMap((d) => [...d.comparisonRows, ...d.informationRows]);
     personGroups.push({
       id: entry.person_id,
@@ -356,23 +360,26 @@ export function PersonnelDocuments({
               </div>
             )}
             {activePerson.docs.length > 0 && (
-              <div className="personnel-checklist" aria-label="Dokumen Terlampir Personel">
-                {activePerson.docs.map((docGroup, idx) => (
-                  <button
-                    key={docGroup.id}
-                    type="button"
-                    className="personnel-doc-jump-chip"
-                    title={`Lihat ${docGroup.docType}`}
-                    onClick={() => {
-                      document
-                        .getElementById(`person-doc-${activePerson.id}-${idx}`)
-                        ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                    }}
-                  >
-                    <FileText size={13} aria-hidden="true" />
-                    <span>{docGroup.docType}</span>
-                  </button>
-                ))}
+              <div className="personnel-doc-inventory">
+                <span className="personnel-doc-inventory-label">Dokumen terlampir:</span>
+                <div className="personnel-checklist" aria-label="Dokumen Terlampir Personel">
+                  {activePerson.docs.map((docGroup, idx) => (
+                    <button
+                      key={docGroup.id}
+                      type="button"
+                      className="personnel-doc-jump-chip"
+                      title={`Lihat ${docGroup.docType}`}
+                      onClick={() => {
+                        document
+                          .getElementById(`person-doc-${activePerson.id}-${idx}`)
+                          ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                      }}
+                    >
+                      <FileText size={13} aria-hidden="true" />
+                      <span>{docGroup.docType}</span>
+                    </button>
+                  ))}
+                </div>
               </div>
             )}
           </div>
@@ -391,7 +398,10 @@ export function PersonnelDocuments({
                 id={`person-doc-${activePerson.id}-${idx}`}
               >
                 <div className="personnel-doc-card-head">
-                  <h4 className="personnel-doc-card-title">{docGroup.docType}</h4>
+                  <h4 className="personnel-doc-card-title">
+                    <FileText size={15} className="personnel-doc-card-icon" aria-hidden="true" />
+                    <span>{docGroup.docType}</span>
+                  </h4>
                   {docGroup.isShared && (
                     <div className="doc-tab-badges">
                       <span
@@ -465,7 +475,10 @@ export function PersonnelDocuments({
                 )}
 
                 {docGroup.informationRows.length > 0 && (
-                  <div className="personnel-doc-info-footer" aria-label="Informasi Pendukung Dokumen">
+                  <div
+                    className="law-group law-group-personnel personnel-doc-info-footer"
+                    aria-label="Informasi Pendukung Dokumen"
+                  >
                     <div className="law-group-header">
                       <h5 className="law-group-title">Informasi Pendukung Dokumen</h5>
                     </div>

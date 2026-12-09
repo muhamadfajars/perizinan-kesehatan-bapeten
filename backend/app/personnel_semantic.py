@@ -673,6 +673,18 @@ def _unique_candidate_person(owner_name, personnel):
             next_other is None or top_score - next_other[0] >= 0.08
         ):
             return top_person, False
+    if ranked and ranked[0][0] >= 0.80:
+        top_score, top_person = ranked[0]
+        top_key = person_key(top_person.get("nama") or top_person.get("name"))
+        same_person = [p for _, p in ranked if person_key(p.get("nama") or p.get("name")) == top_key]
+        next_other = next(
+            ((s, p) for s, p in ranked if person_key(p.get("nama") or p.get("name")) != top_key),
+            None,
+        )
+        if (len(same_person) == 1 or is_same_person_dual_role(same_person)) and (
+            next_other is None or top_score - next_other[0] >= 0.15
+        ):
+            return top_person, "ocr_fuzzy"
     initial_hits = [
         p for p in candidates if is_initial_name_match(owner_name, p.get("nama") or p.get("name"))
     ]
@@ -1019,6 +1031,18 @@ def enrich(parsed, rows, application, doc, *, today=None):
         return rows
 
     owner_key, owner_name = next(iter(holders.items()))
+    records = [
+        r
+        for r in records
+        if not (
+            r["kind"] == "role"
+            and re.search(
+                r"direkt[aueo]?r\s+perizinan|fasilitas\s+[rb]adiasi\s+dan\s+za[tl]\s+radioak|kepala\s+bapeten|ketua\s+tim\s+pengelola",
+                r.get("value") or "",
+                re.I,
+            )
+        )
+    ]
     if not any(r["kind"] == "role" and person_key(r["person"]) == owner_key for r in records):
         layout_role = permit_role_evidence(pages, owner_name)
         if layout_role:

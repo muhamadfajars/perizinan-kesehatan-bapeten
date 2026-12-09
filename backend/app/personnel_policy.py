@@ -126,9 +126,14 @@ _PRACTICE_ADDR_LABEL_RE = re.compile(
     re.I,
 )
 _PRACTICE_ADDR_STOP_RE = re.compile(
-    r"^(?:nomor|no\.?\s*str|no\.?\s*rekomendasi|masa\s+berlaku|berlaku|sip\s*berlaku|"
+    r"^(?:nomor(?:\s*(?:str|sip|rekomendasi\w*|izin|registrasi|surat))?|no\.?\s*str|no\.?\s*rekomendasi|"
+    r"masa\s+berlaku|berlaku|sip\s*berlaku|"
     r"waktu\s+prak(?:tik|tek)|hari\s+prak(?:tik|tek)|jam\s+prak(?:tik|tek)|pukul|"
     r"untuk\b|surat\s+izin|demikian|tembusan|yang\s+bertandatangan|ditetapkan|dikeluarkan)\b",
+    re.I,
+)
+_PRACTICE_ADDR_INLINE_STOP_RE = re.compile(
+    r"\s+(?:nomor\s*(?:str|sip|rekomendasi\w*|izin|registrasi)|no\.?\s*(?:str|sip|rekomendasi))\b.*$",
     re.I,
 )
 _PRACTICE_PROSE_RE = re.compile(
@@ -182,6 +187,7 @@ def _extract_practice_address(pages, expected_addr=""):
                         continue
                     parts.append(nxt_clean)
                 addr = compact(" ".join(parts).lstrip(":").strip())
+                addr = compact(_PRACTICE_ADDR_INLINE_STOP_RE.sub("", addr))
                 if addr and len(addr) >= 5:
                     candidates.append((addr, [{"page": page["page"], "quote": addr}]))
         m = _PRACTICE_PROSE_RE.search(text)

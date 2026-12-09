@@ -134,7 +134,8 @@ export function isMaintenanceInformation(row: MatchRow): boolean {
 
 export function isExposureInformation(row: MatchRow): boolean {
   return (
-    (row.detail?.type === 'exposure' && row.detail.group === 'Pengesahan') ||
+    ((row.detail?.type === 'exposure' || row.detail?.type === 'technical') &&
+      row.detail.group === 'Pengesahan') ||
     (row.detail?.type === 'conformity' && row.detail.group === 'Keterangan')
   );
 }
