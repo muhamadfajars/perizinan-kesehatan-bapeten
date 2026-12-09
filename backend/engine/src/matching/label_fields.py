@@ -26,18 +26,18 @@ _ELECTRICAL_RATING_SUFFIX_RE = re.compile(
 )
 
 _HOUSING_SCOPE_RE = re.compile(
-    r"(?:TUBE\s+HOUSING|HOUSING\s+ASSEMBLY|TUBE\s+CONTAINER|WADAH\s+TABUNG|"
-    r"ASSEMBLY\s+SERIAL|UNIT\s*#|UNIT\s+MODEL|X[- ]?RAY\s+TUBE\s+ASSEMBLY)",
+    r"(?:TU[BD]E\s*(?:HOUSING|CONTAINER)|HOUSING\s+ASSEMBLY|WADAH\s+TABUNG|"
+    r"ASSEMBLY\s+SERIAL|UNIT\s*#|UNIT\s+MODEL|X[- ]?RAY\s+TU[BD]E\s+ASSEMBLY)",
     re.IGNORECASE,
 )
 _INSERT_SCOPE_RE = re.compile(
-    r"(?:INSERT(?:ION)?\s+TUB[EI]|INSERT\s*#|INSERT\s+(?:MODEL|TYPE|SERIAL|NO)|"
+    r"(?:INSERT(?:ION)?\s*TU[BD][EI]|INSERT\s*#|INSERT\s+(?:MODEL|TYPE|SERIAL|NO)|"
     r"TABUNG\s+INSERSI|管芯|\bINSERT\s+[A-Z]\d{2,})",
     re.IGNORECASE,
 )
 _BARE_SERIAL_TOKEN_RE = re.compile(r"\b([A-Z0-9]{2,}[0-9][A-Z0-9\-]{2,})\b")
 _NON_SERIAL_SPEC_RE = re.compile(
-    r"^(?:\d+(?:\.\d+)?(?:KV|KW|KVA|MA|MAS|HZ|MM|AI|AL|KHZ)|CE\d+|FDA\d+|"
+    r"^(?:\d+(?:\.\d+)?(?:KV|KW|KVA|MA|MAS|HZ|MM|AI|AL|KHZ|W|V)|CE\d+|FDA\d+|"
     r"\d{4}[-/]\d{1,2}(?:[-/]\d{1,2})?|20\d{6}|21CFR.*)$",
     re.IGNORECASE,
 )
@@ -58,6 +58,20 @@ def _match_compact_with_rating_suffix(expected_compact, raw_line):
     return None
 
 
+def _box_center(box):
+    if not box or not isinstance(box, (list, tuple)):
+        return None
+    if len(box) == 4 and all(isinstance(v, (int, float)) for v in box):
+        return ((box[0] + box[2]) / 2.0, (box[1] + box[3]) / 2.0)
+    pts = [p for p in box if isinstance(p, (list, tuple)) and len(p) >= 2]
+    if pts:
+        return (
+            sum(float(p[0]) for p in pts) / len(pts),
+            sum(float(p[1]) for p in pts) / len(pts),
+        )
+    return None
+
+
 def _detect_tube_housing_vs_insert_serial(expected, page_data):
     """Detect when a form tube serial matches the Housing SN while the sticker states a distinct Insert SN."""
     expected_compact = compact_text(expected)
@@ -66,6 +80,33 @@ def _detect_tube_housing_vs_insert_serial(expected, page_data):
     ocr_items = page_data.get("ocr") or []
     if not ocr_items:
         return None
+
+    housing_pts = []
+    insert_pts = []
+    max_y = 0.0
+    for row in ocr_items:
+        raw = str(row.get("text") or "").strip()
+        if not raw:
+            continue
+        pt = _box_center(row.get("box"))
+        if pt:
+            max_y = max(max_y, pt[1])
+            h = bool(_HOUSING_SCOPE_RE.search(raw))
+            ins = bool(_INSERT_SCOPE_RE.search(raw))
+            if h and not ins:
+                housing_pts.append(pt)
+            elif ins and not h:
+                insert_pts.append(pt)
+
+    side_by_side = None
+    y_tol = max(45.0, 0.05 * max_y)
+    for hp in housing_pts:
+        for ip in insert_pts:
+            if abs(hp[1] - ip[1]) <= y_tol and abs(hp[0] - ip[0]) >= 40.0:
+                side_by_side = (hp, ip)
+                break
+        if side_by_side:
+            break
 
     housing_serials = {}
     insert_serials = {}
@@ -100,10 +141,22 @@ def _detect_tube_housing_vs_insert_serial(expected, page_data):
                 ambiguous_column_serials.setdefault(compact_text(tok), tok)
             continue
 
-        if line_has_insert:
-            scope = "insert"
-        elif line_has_housing:
-            scope = "housing"
+        if side_by_side:
+            pt = _box_center(row.get("box"))
+            hp, ip = side_by_side
+            if pt and pt[1] >= min(hp[1], ip[1]) - y_tol:
+                scope = "insert" if abs(pt[0] - ip[0]) < abs(pt[0] - hp[0]) else "housing"
+            elif line_has_insert:
+                scope = "insert"
+            elif line_has_housing:
+                scope = "housing"
+            else:
+                scope = None
+        else:
+            if line_has_insert:
+                scope = "insert"
+            elif line_has_housing:
+                scope = "housing"
 
         # Inline or labeled serial tokens take precedence, then bare alphanumeric serials under a tube scope.
         candidates = list(extract_inline_serial_tokens(raw))
