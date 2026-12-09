@@ -11,6 +11,59 @@ from .rows import _row, _text
 from .constants import FIELDS
 
 
+def _rescue_scanned_front_facility(path: str, expected_facility: str, doc_id: str):
+    """Lightweight RapidOCR fallback on scanned pages 1-2 when Nama Fasilitas is still not MATCH."""
+    if not expected_facility or not path or not str(path).lower().endswith(".pdf"):
+        return None
+    try:
+        import os
+        import re
+        import pymupdf
+        from ..ocr_fallback import run_rapidocr_png
+        from ..identity_policy import facility_decision
+
+        if not os.path.isfile(path):
+            return None
+        inst_re = re.compile(
+            r"(?i)\b(?:rumah\s+sakit(?:\s+umum(?:\s+daerah)?)?|rsud|rsia|rsj|rsu|rs|klinik|puskesmas|balai)\b"
+        )
+        prefix_re = re.compile(
+            r"(?i)^(?:customer\s+name|nama\s+pelanggan|nama\s+fasilitas|nama\s+instansi|instansi|ship\s+to)\s*[:\-]?\s*"
+        )
+        best = None
+        with pymupdf.open(path) as pdf:
+            for pno in range(1, min(3, len(pdf) + 1)):
+                page = pdf[pno - 1]
+                native = re.sub(r"\s+", "", page.get_text("text") or "")
+                if len(native) >= 60:
+                    continue
+                pix = page.get_pixmap(dpi=180, alpha=False)
+                txt = (run_rapidocr_png(pix.tobytes("png")) or "").strip()
+                if not txt:
+                    continue
+                for raw_ln in txt.splitlines():
+                    ln = " ".join(raw_ln.split()).strip()
+                    if not ln or len(ln) < 4:
+                        continue
+                    cand = prefix_re.sub("", ln).strip(" :-|")
+                    if not inst_re.search(cand):
+                        continue
+                    st, sc, note = facility_decision(expected_facility, cand, "REVIEW", None)
+                    rank = (1 if st == "MATCH" else 0, float(sc or 0.0), len(cand))
+                    if best is None or rank > best[0]:
+                        best = (rank, cand, st, sc, pno, note)
+                    if st == "MATCH":
+                        break
+                if best and best[2] == "MATCH":
+                    break
+        if best and best[2] == "MATCH":
+            _, cand, st, sc, pno, note = best
+            return _row("Nama Fasilitas", expected_facility, cand, st, sc, pno, note, doc_id, cand)
+    except Exception:
+        return None
+    return None
+
+
 def _functional(doc, app, ref):
     from src.extraction.functional_test import parse_functional_test
     from src.matching.functional_test_matcher import match_functional_test
@@ -63,6 +116,10 @@ def _functional(doc, app, ref):
     other_rows = [
         r for r in rows if r.get("field") not in ("Nama Fasilitas", "Alamat Fasilitas")
     ]
+    if (not fac_rows or all(r.get("status") != "MATCH" for r in fac_rows)) and form_ref.get("facility"):
+        rescued_fac = _rescue_scanned_front_facility(path, form_ref.get("facility"), doc["id"])
+        if rescued_fac is not None:
+            fac_rows = [rescued_fac]
     if not fac_rows:
         fac_rows.append(
             _row(
