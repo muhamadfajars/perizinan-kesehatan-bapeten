@@ -5,6 +5,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from .personnel_policy import (
+    format_personnel_doc_label,
     is_same_person_dual_role,
     person_role,
     resolve_expiry_range_end,
@@ -244,6 +245,14 @@ def permit_role_evidence(pages, owner_name):
             if not candidates:
                 continue
             value = compact(" ".join(candidates))
+            value = compact(
+                re.sub(
+                    r"\s*(?:a\.?\s*n\.?\s*(?:kepala\s*bapeten|head\s*of)|b\.?\s*p\.?\s*chairman|\bnip\.?\s*\d).*$",
+                    "",
+                    value,
+                    flags=re.I,
+                )
+            )
             if not (3 <= len(value) <= 240):
                 continue
             return {
@@ -724,7 +733,7 @@ def _multi_worker_dose_rows(parsed, rows, application, doc, records, holders):
         )
         row["detail"].update(
             type="personnel",
-            source_label=doc.get("subtype") or dtype,
+            source_label=format_personnel_doc_label(doc.get("subtype"), dtype),
             source_filename=doc["filename"],
             method="llm",
             ownership_verified=True,
@@ -790,7 +799,7 @@ def _multi_worker_assignment_rows(parsed, rows, application, doc, records, holde
         )
         name_row["detail"].update(
             type="personnel",
-            source_label=doc.get("subtype") or dtype,
+            source_label=format_personnel_doc_label(doc.get("subtype"), dtype),
             source_filename=doc["filename"],
             method="llm",
             ownership_verified=True,
@@ -822,7 +831,7 @@ def _multi_worker_assignment_rows(parsed, rows, application, doc, records, holde
             )
             role_row["detail"].update(
                 type="personnel",
-                source_label=doc.get("subtype") or dtype,
+                source_label=format_personnel_doc_label(doc.get("subtype"), dtype),
                 source_filename=doc["filename"],
                 method="llm",
                 ownership_verified=True,
@@ -1090,7 +1099,7 @@ def enrich(parsed, rows, application, doc, *, today=None):
         )
         row["detail"].update(
             type="personnel",
-            source_label=doc.get("subtype") or parsed.get("document_type"),
+            source_label=format_personnel_doc_label(doc.get("subtype"), parsed.get("document_type")),
             source_filename=doc["filename"],
             method="llm",
             ownership_verified=True,

@@ -253,45 +253,43 @@ def classify_document(
 
     patterns = {
         "SIP": [
-            (
-                "surat izin praktik",
-                10,
-            ),
-            (
-                "izin praktik",
-                6,
-            ),
-            (
-                "tempat praktik",
-                4,
-            ),
+            ("surat izin praktik", 10),
+            ("surat izin praktek", 10),
+            ("izin praktik", 6),
+            ("tempat praktik", 4),
+            ("sipr", 6),
+            ("sikr", 6),
         ],
         "SIB": [
-            (
-                "surat izin bekerja",
-                10,
-            ),
-            (
-                "izin bekerja",
-                6,
-            ),
-            (
-                "surat izin bekerja petugas",
-                5,
-            ),
+            ("surat izin bekerja", 10),
+            ("izin bekerja", 6),
+            ("surat izin bekerja petugas", 5),
         ],
         "COMPETENCE": [
             ("sertifikat kompetensi", 12),
             ("sertifikat keahlian", 9),
             ("dinyatakan kompeten", 5),
+            ("pelatihan proteksi radiasi", 6),
         ],
         "WORK_LETTER": [("surat keterangan kerja", 12), ("keterangan bekerja", 7)],
         "ASSIGNMENT": [
             ("surat penunjukan tugas", 12),
+            ("surat penunjukkan tugas", 12),
             ("surat penunjukan", 9),
+            ("surat penunjukkan", 9),
+            ("penunjukan dan pengangkatan", 10),
+            ("pengangkatan petugas proteksi radiasi", 10),
             ("ditunjuk sebagai", 5),
+            ("mengangkat", 4),
         ],
-        "DOSE": [("evaluasi dosis", 12), ("pemantauan dosis", 9), ("laporan dosis", 8)],
+        "DOSE": [
+            ("evaluasi dosis", 12),
+            ("pemantauan dosis", 9),
+            ("laporan dosis", 8),
+            ("zero check", 10),
+            ("zero cek", 10),
+            ("lencana tld", 8),
+        ],
         "SPRINT": [
             (
                 "surat perintah",
@@ -409,9 +407,9 @@ def parse_date_value(
     textual = re.search(
         r"\b"
         r"(\d{1,2})"
-        r"\s+"
+        r"\s*"
         r"([a-z]+)"
-        r"\s+"
+        r"\s*"
         r"(\d{4})"
         r"\b",
         value,
@@ -457,9 +455,9 @@ def find_all_dates(
         r"\b"
         r"\d{1,2}"
         r"(?:st|nd|rd|th)?"
-        r"\s+"
+        r"\s*"
         r"[A-Za-z]+"
-        r"\s+"
+        r"\s*"
         r"\d{4}"
         r"\b",
     ]

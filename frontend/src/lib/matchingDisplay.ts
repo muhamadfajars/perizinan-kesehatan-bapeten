@@ -65,12 +65,19 @@ export function extractUsagePeriods(row: MatchRow): { page?: number; value: stri
   const observed = row.observed?.trim() ?? '';
   if (!observed || observed === '—' || observed.startsWith('Belum')) return [];
 
+  const normalizePeriodKey = (val: string) =>
+    val
+      .toLocaleLowerCase('id-ID')
+      .replace(/\s*[-–—]\s*/g, '-')
+      .replace(/\s+/g, ' ')
+      .trim();
+
   const fromEvidence: { page?: number; value: string }[] = [];
   const seen = new Set<string>();
   for (const ev of row.detail?.evidence ?? []) {
     const val = ev.value?.trim();
     if (!val) continue;
-    const dedupeKey = `${ev.page ?? ''}::${val.toLocaleLowerCase('id-ID')}`;
+    const dedupeKey = normalizePeriodKey(val);
     if (seen.has(dedupeKey)) continue;
     seen.add(dedupeKey);
     fromEvidence.push({ page: ev.page, value: val });
@@ -82,8 +89,15 @@ export function extractUsagePeriods(row: MatchRow): { page?: number; value: stri
     .map((part) => part.trim())
     .filter(Boolean);
   const pages = [...new Set(row.detail?.pages ?? (row.page != null ? [row.page] : []))];
-  return parts.map((value, idx) => ({
-    page: pages.length === parts.length ? pages[idx] : pages.length === 1 ? pages[0] : undefined,
-    value,
-  }));
+  const dedupedParts: { page?: number; value: string }[] = [];
+  parts.forEach((value, idx) => {
+    const dedupeKey = normalizePeriodKey(value);
+    if (seen.has(dedupeKey)) return;
+    seen.add(dedupeKey);
+    dedupedParts.push({
+      page: pages.length === parts.length ? pages[idx] : pages.length === 1 ? pages[0] : undefined,
+      value,
+    });
+  });
+  return dedupedParts;
 }

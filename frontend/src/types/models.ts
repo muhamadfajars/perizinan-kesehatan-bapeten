@@ -89,11 +89,22 @@ export type MatchRow = {
   } | null;
 };
 
+export type PersonnelRosterEntry = {
+  person_id: string;
+  name: string;
+  roles: string[];
+  group: 'ppr' | 'other';
+  expected_docs: string[];
+  present_docs: string[];
+  missing_docs: string[];
+};
+
 export type MatchSection = {
   id: string;
   category: CategoryId;
   name: string;
   rows: MatchRow[];
+  personnel_roster?: PersonnelRosterEntry[];
   info?: string;
 };
 

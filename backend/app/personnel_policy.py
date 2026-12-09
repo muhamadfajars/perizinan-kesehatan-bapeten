@@ -56,7 +56,7 @@ def person_role(person):
     return next(
         (
             compact(person.get(k))
-            for k in ("keahlian", "keahlian_klasifikasi", "profesi", "jabatan")
+            for k in ("keahlian", "keahlian_klasifikasi", "profesi", "jabatan", "role")
             if compact(person.get(k))
         ),
         "",
@@ -202,6 +202,32 @@ def _extract_practice_address(pages, expected_addr=""):
     return max(candidates, key=_rank)
 
 
+_DOC_TYPE_LABELS = {
+    "SIB": "Surat Izin Bekerja (SIB)",
+    "SIP": "SIP / SIPR / SIKR",
+    "ASSIGNMENT": "Surat Penugasan / Keterangan Kerja",
+    "WORK_LETTER": "Surat Penugasan / Keterangan Kerja",
+    "SPRINT": "Surat Penugasan / Keterangan Kerja",
+    "COMPETENCE": "Sertifikat Kompetensi PPR",
+    "DOSE": "Evaluasi Dosis / Zero Check",
+    "OTHER": "Dokumen Personel",
+    "UNKNOWN": "Dokumen Personel",
+}
+
+
+def format_personnel_doc_label(subtype: str | None, doc_type: str | None) -> str:
+    """Return a clean human-readable Indonesian label for a personnel document."""
+    sub = compact(subtype or "")
+    if sub:
+        mapped = _DOC_TYPE_LABELS.get(sub.upper())
+        return mapped or sub
+    dt = compact(doc_type or "")
+    if dt:
+        mapped = _DOC_TYPE_LABELS.get(dt.upper())
+        return mapped or dt
+    return "Dokumen Personel"
+
+
 def conditional_rows(parsed, original, application, doc, *, today=None):
     """Adapt extracted personnel fields without inferring missing expiry or profession."""
     from src.extraction.personnel_document import get_page_text, find_all_dates
@@ -217,7 +243,7 @@ def conditional_rows(parsed, original, application, doc, *, today=None):
     if not names:
         names = [{"expected": "", "observed": "", "status": "REVIEW"}]
     rows = []
-    kind = doc.get("subtype") or parsed.get("document_type") or "Belum teridentifikasi"
+    kind = format_personnel_doc_label(doc.get("subtype"), parsed.get("document_type"))
 
     def add(field, expected, observed, evidence, note="", **kwargs):
         result = make_row(doc["id"], field, expected, observed, evidence, note, **kwargs)
@@ -474,7 +500,95 @@ def conditional_rows(parsed, original, application, doc, *, today=None):
     return rows
 
 
-def group_sections(sections):
+_PPR_ROLE_RE = re.compile(r"\b(?:ppr|petugas\s+proteksi\s+radiasi)\b", re.I)
+
+
+def _doc_matches_expected(source_label: str, expected_doc: str) -> bool:
+    low = (source_label or "").casefold()
+    if expected_doc == "SIB / Sertifikat PPR":
+        return "sib" in low or "sertifikat kompetensi" in low or "competence" in low
+    if expected_doc == "Surat Penugasan / Penunjukan PPR":
+        return any(
+            k in low
+            for k in ("surat penugasan", "surat perintah", "surat keterangan", "surat penunjukan", "assignment", "sprint")
+        )
+    if expected_doc == "SIP / SIPR / SIKR":
+        return "sip" in low
+    if expected_doc == "Evaluasi Dosis / Zero Check":
+        return "evaluasi dosis" in low or "zero check" in low or "dose" in low
+    return False
+
+
+def build_personnel_roster(personnel, merged_rows):
+    """Build merged person-level roster (dual-role merged) with expected/missing doc checklists."""
+    by_pid: dict[str, dict] = {}
+    order: list[str] = []
+    for p in personnel or []:
+        if not isinstance(p, dict):
+            continue
+        name = compact(
+            next((p.get(k) for k in ("nama", "nama_petugas", "name", "nama_personel") if p.get(k)), "")
+        )
+        if not name:
+            continue
+        pid = person_key(name)
+        if not pid:
+            continue
+        role = person_role(p)
+        if pid not in by_pid:
+            by_pid[pid] = {"person_id": pid, "name": name, "roles": []}
+            order.append(pid)
+        if role and role not in by_pid[pid]["roles"]:
+            by_pid[pid]["roles"].append(role)
+
+    present_by_pid: dict[str, set[str]] = {}
+    for r in merged_rows or []:
+        detail = r.get("detail")
+        if not isinstance(detail, dict):
+            continue
+        pid = detail.get("person_id") or person_key(detail.get("person_name") or "")
+        lbl = compact(detail.get("source_label") or "")
+        if pid and lbl:
+            present_by_pid.setdefault(pid, set()).add(lbl)
+
+    roster = []
+    for pid in order:
+        entry = by_pid[pid]
+        roles = entry["roles"]
+        has_ppr = any(_PPR_ROLE_RE.search(r) for r in roles)
+        has_clinical = any(not _PPR_ROLE_RE.search(r) for r in roles) or not roles
+        expected_docs: list[str] = []
+        if has_ppr:
+            for d in (
+                "SIB / Sertifikat PPR",
+                "Surat Penugasan / Penunjukan PPR",
+                "Evaluasi Dosis / Zero Check",
+            ):
+                if d not in expected_docs:
+                    expected_docs.append(d)
+        if has_clinical:
+            for d in ("SIP / SIPR / SIKR", "Evaluasi Dosis / Zero Check"):
+                if d not in expected_docs:
+                    expected_docs.append(d)
+        present_labels = sorted(present_by_pid.get(pid, set()))
+        missing_docs = [
+            exp for exp in expected_docs if not any(_doc_matches_expected(lbl, exp) for lbl in present_labels)
+        ]
+        roster.append(
+            {
+                "person_id": pid,
+                "name": entry["name"],
+                "roles": roles,
+                "group": "ppr" if has_ppr else "other",
+                "expected_docs": expected_docs,
+                "present_docs": present_labels,
+                "missing_docs": missing_docs,
+            }
+        )
+    return roster
+
+
+def group_sections(sections, personnel=None):
     """Merge all personnel documents into one section; tag collective multi-person files."""
     # 1. Normalize document metadata and detect multi-person collective documents
     doc_people = {}
@@ -503,6 +617,10 @@ def group_sections(sections):
                     detail.setdefault("source_filename", filename_by_id[doc_id])
                 p_id = detail.get("person_id")
                 p_name = detail.get("person_name")
+                if not p_id and p_name:
+                    p_id = person_key(p_name)
+                    if p_id:
+                        detail["person_id"] = p_id
                 if p_id and p_name and doc_id:
                     owner_key = (doc_id, detail.get("source_label") or sec_label or "")
                     doc_people.setdefault(owner_key, set()).add((p_id, p_name))
@@ -552,14 +670,16 @@ def group_sections(sections):
     first = personnel_sections[0]
     merged_source_docs = list(merged_docs_map.values())
     doc_count = len(personnel_sections)
+    roster = build_personnel_roster(personnel, merged_rows)
     merged_section = {
         "id": first.get("id"),
         "category": "personel",
         "name": f"Dokumen Personel · {doc_count} Dokumen",
         "document_id": first.get("document_id") or first.get("id"),
         "source_documents": merged_source_docs,
+        "personnel_roster": roster,
         "rows": merged_rows,
-        "info": "Hasil evaluasi seluruh dokumen personel per berkas",
+        "info": "Hasil evaluasi seluruh dokumen personel dikelompokkan berdasarkan nama personel",
     }
 
     result = []

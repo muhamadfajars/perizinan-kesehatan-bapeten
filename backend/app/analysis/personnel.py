@@ -358,6 +358,13 @@ def _personnel(doc, app, ref):
             if isinstance(p, dict)
         ]
     subtype = _text(doc.get("subtype"))
+    if not subtype:
+        from ..classifier import classify_document
+
+        inferred = classify_document(doc.get("filename") or "")
+        if inferred.get("category") == "personel" and inferred.get("subtype"):
+            subtype = _text(inferred.get("subtype"))
+            doc["subtype"] = subtype
     is_multi_personnel = bool(doc.get("_virtual_extra")) or any(
         isinstance(e, dict) and e.get("category") == "personel"
         for e in (doc.get("extra_categories") or [])

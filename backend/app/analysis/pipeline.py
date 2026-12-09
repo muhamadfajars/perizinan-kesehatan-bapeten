@@ -324,7 +324,7 @@ def analyze_application(aid, progress):
     sections = [completed[i] for i in sorted(completed)]
     from ..personnel_policy import group_sections
 
-    sections = group_sections(sections)
+    sections = group_sections(sections, personnel=application.get("personnel") or [])
     duration = round(time.perf_counter() - started, 3)
     return {
         "application_id": aid,

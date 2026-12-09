@@ -483,7 +483,7 @@ def _execute_batch(
             else:
                 os.environ["BAPETEN_OCR_PAGE_CACHE"] = prev_ocr_cache
 
-    sections = _group_personnel_sections(sections)
+    sections = _group_personnel_sections(sections, personnel=form.get("personnel") or [])
     return {
         "batch": batch,
         "form_reference": form,
