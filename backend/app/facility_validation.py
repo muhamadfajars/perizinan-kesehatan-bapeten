@@ -46,6 +46,7 @@ def _tokens(value):
     s = re.sub(r"\brumkit\b", " rumah sakit ", s)
     s = re.sub(r"\brs\s*\.\s*", " rumah sakit ", s)
     s = re.sub(r"\brs\b", " rumah sakit ", s)
+    s = re.sub(r"\btk\s*\.?\s*", " tingkat ", s)
     return tuple(re.findall(r"[a-z0-9]+", s))
 
 
@@ -65,7 +66,7 @@ def _valid_strong_partial(reference, value):
     'Rumah Sakit Jiwa Aceh' vs 'RS Aceh' as complete identities.
     """
     a, b = set(_distinct(reference)), set(_distinct(value))
-    if len(b) < 2 or not b.issubset(a):
+    if not ((len(b) >= 2 and b.issubset(a)) or (len(a) >= 2 and a.issubset(b))):
         return False
     # Require consistent facility type if both contain an explicit type.
     left, right = _tokens(reference), _tokens(value)
