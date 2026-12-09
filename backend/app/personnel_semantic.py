@@ -469,7 +469,7 @@ def recover(pages):
                 output_limit=600,
             )
         except Exception as exc:
-            warnings.append(f"Pembacaan LLM personel belum selesai ({type(exc).__name__}).")
+            warnings.append("Pembacaan otomatis dokumen belum optimal.")
             break
         expanded = []
         for record in records:
@@ -904,7 +904,7 @@ def enrich(parsed, rows, application, doc, *, today=None):
     pages = [p for p in pages if p["text"].strip()]
     candidate_pages = _select_candidate_pages(pages, application)
     records, warnings = recover(candidate_pages)
-    llm_failed_candidate = any("Pembacaan LLM personel belum selesai" in w for w in warnings)
+    llm_failed_candidate = any("Pembacaan otomatis dokumen belum optimal" in w for w in warnings)
     if (
         len(candidate_pages) < len(pages)
         and not llm_failed_candidate
@@ -924,7 +924,7 @@ def enrich(parsed, rows, application, doc, *, today=None):
     nip_signer_rejected = "NIP_SIGNER_REJECTED" in warnings
     if nip_signer_rejected:
         warnings = [w for w in warnings if w != "NIP_SIGNER_REJECTED"]
-    llm_failed = any("Pembacaan LLM personel belum selesai" in w for w in warnings)
+    llm_failed = any("Pembacaan otomatis dokumen belum optimal" in w for w in warnings)
     if not llm_failed and dtype in ("SIB", "SIP", "COMPETENCE"):
         unmatched_single = (
             len(holders) == 1
