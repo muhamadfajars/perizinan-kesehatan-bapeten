@@ -191,7 +191,7 @@ class TestBapetenApi(unittest.TestCase):
                 jid,
                 status=status,
                 progress=progress,
-                result={"job_id": jid, "application_id": aid},
+                result={"job_id": jid, "application_id": aid, "document_fingerprint": []},
             )
             latest = self.client.get(base + "/jobs/latest", headers=self.headers)
             self.assertEqual(latest.status_code, 200)
@@ -403,6 +403,10 @@ class TestBapetenApi(unittest.TestCase):
         res_res = self.client.get(f"/api/v1/applications/{aid}/results", headers=self.headers)
         self.assertEqual(res_res.status_code, 200)
         result_data = res_res.json()
+        self.assertEqual(
+            result_data["document_snapshot"],
+            self.storage.document_snapshot(self.storage.documents(aid)),
+        )
         self.assertIn("matching_sections", result_data)
         self.assertIn("form_reference", result_data)
         self.assertEqual(

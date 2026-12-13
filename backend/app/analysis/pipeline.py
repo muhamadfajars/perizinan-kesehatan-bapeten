@@ -338,6 +338,7 @@ def analyze_application(aid, progress):
         "total_documents": len(docs),
         "finished_at": time.time(),
         "document_fingerprint": sorted((d["id"], d["sha256"]) for d in docs),
+        "document_snapshot": storage.document_snapshot(docs),
         "performance": {
             "wall_seconds": duration,
             "form_seconds": form_seconds,

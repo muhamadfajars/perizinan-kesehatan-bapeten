@@ -132,10 +132,14 @@ async def upload(
             raise HTTPException(422, "Pilih subjenis dokumen personel")
         normalized_extras = _normalize_extra_categories(category, subtype, parsed_extras)
 
-        # Do not deduplicate different categories or uploads silently.
-        did = storage.add_document(
-            aid, category, subtype, filename, size, digest.hexdigest(), temp_name, normalized_extras
-        )
+        with SUBMIT_LOCK:
+            if storage.get_job_latest_running(aid):
+                raise HTTPException(409, "Tidak dapat mengunggah saat analisis aktif")
+            if len(storage.documents(aid)) >= MAX_DOCS:
+                raise HTTPException(413, "Batas jumlah dokumen tercapai")
+            did = storage.add_document(
+                aid, category, subtype, filename, size, digest.hexdigest(), temp_name, normalized_extras
+            )
         return {"document": next(d for d in storage.documents(aid) if d["id"] == did)}
     except BaseException:
         target.unlink(missing_ok=True)
@@ -170,11 +174,11 @@ def update_document_category(aid: str, did: str, payload: DocumentCategoryUpdate
 @router.delete("/api/v1/applications/{aid}/documents/{did}", dependencies=[Depends(authorize)])
 def remove_document(aid: str, did: str):
     must_app(aid)
-    j = storage.get_job_latest_running(aid) if hasattr(storage, "get_job_latest_running") else None
-    if j:
-        raise HTTPException(409, "Tidak dapat menghapus saat analisis aktif")
-    if not storage.delete_document(did, aid):
-        raise HTTPException(404, "Berkas tidak ditemukan")
+    with SUBMIT_LOCK:
+        if storage.get_job_latest_running(aid):
+            raise HTTPException(409, "Tidak dapat menghapus saat analisis aktif")
+        if not storage.delete_document(did, aid):
+            raise HTTPException(404, "Berkas tidak ditemukan")
     return {"deleted": True}
 
 

@@ -6,7 +6,16 @@ import { dateLabel, sizeLabel } from '../lib/presentation';
 
 type Props = Pick<
   EvaluationWorkspace,
-  'active' | 'items' | 'docSearch' | 'setDocSearch' | 'visibleDocuments' | 'goTo' | 'removeFile' | 'viewFile'
+  | 'active'
+  | 'items'
+  | 'docSearch'
+  | 'setDocSearch'
+  | 'visibleDocuments'
+  | 'goTo'
+  | 'removeFile'
+  | 'viewFile'
+  | 'working'
+  | 'savingCategory'
 >;
 
 export function DocumentsPage({
@@ -18,6 +27,8 @@ export function DocumentsPage({
   goTo,
   removeFile,
   viewFile,
+  working,
+  savingCategory,
 }: Props) {
   return (
     <section className="page-section documents-section" id="dokumen" hidden={active !== 'dokumen'}>
@@ -58,6 +69,7 @@ export function DocumentsPage({
                       aria-label={`Hapus ${item.name}`}
                       title="Hapus dari daftar sementara"
                       onClick={() => removeFile(item.id)}
+                      disabled={working || savingCategory}
                     >
                       <Trash2 size={17} />
                     </button>

@@ -120,9 +120,7 @@ def documents(aid):
 
 def document(did, aid):
     with db() as con:
-        return _hydrate_doc(
-            row(con, "SELECT * FROM documents WHERE id=? AND app_id=?", (did, aid))
-        )
+        return _hydrate_doc(row(con, "SELECT * FROM documents WHERE id=? AND app_id=?", (did, aid)))
 
 
 def add_document(aid, category, subtype, name, size, sha, disk_filename, extra_categories=None):
@@ -135,6 +133,7 @@ def add_document(aid, category, subtype, name, size, sha, disk_filename, extra_c
             (did, aid, category, subtype, name, disk_filename, size, sha, now, extras_json),
         )
         con.execute("UPDATE applications SET updated=? WHERE id=?", (now, aid))
+        con.execute("UPDATE jobs SET result=NULL WHERE app_id=? AND status='completed'", (aid,))
     return did
 
 
@@ -157,6 +156,8 @@ def delete_document(did, aid):
         return False
     with _LOCK, db() as con:
         con.execute("DELETE FROM documents WHERE id=? AND app_id=?", (did, aid))
+        con.execute("UPDATE applications SET updated=? WHERE id=?", (time.time(), aid))
+        con.execute("UPDATE jobs SET result=NULL WHERE app_id=? AND status='completed'", (aid,))
     (ROOT / "uploads" / aid / d["disk_filename"]).unlink(missing_ok=True)
     # A deleted sensitive document must not remain in extraction cache.
     # A label cache can include evidence from several uploaded documents.
@@ -208,14 +209,60 @@ def get_job(jid, aid=None):
     return j
 
 
-def latest_result(aid):
-    with db() as con:
+def document_snapshot(docs):
+    return sorted(
+        [
+            d["id"],
+            d["sha256"],
+            d["category"],
+            d.get("subtype"),
+            sorted(
+                [
+                    [e["category"], e.get("subtype")]
+                    for e in _parse_extra_categories(d.get("extra_categories"))
+                ],
+                key=lambda e: (e[0], e[1] or ""),
+            ),
+        ]
+        for d in docs
+    )
+
+
+def current_result(aid, jid=None):
+    with _LOCK, db() as con:
+        con.execute("BEGIN")
         j = row(
             con,
-            "SELECT * FROM jobs WHERE app_id=? AND status='completed' ORDER BY updated DESC LIMIT 1",
-            (aid,),
+            "SELECT * FROM jobs WHERE app_id=? AND status='completed'"
+            + (" AND id=?" if jid else "")
+            + " ORDER BY updated DESC, rowid DESC LIMIT 1",
+            (aid, jid) if jid else (aid,),
         )
-    return json.loads(j["result"]) if j and j.get("result") else None
+        if not j or not j.get("result"):
+            return None
+        try:
+            result = json.loads(j["result"])
+            docs = rows(con, "SELECT * FROM documents WHERE app_id=? ORDER BY id", (aid,))
+            fingerprint = sorted([[d["id"], d["sha256"]] for d in docs])
+            valid = (
+                isinstance(result, dict)
+                and sorted(result.get("document_fingerprint", [])) == fingerprint
+                and "document_fingerprint" in result
+                and (
+                    "document_snapshot" not in result
+                    or result["document_snapshot"] == document_snapshot(docs)
+                )
+            )
+        except (ValueError, TypeError):
+            valid = False
+        if not valid:
+            con.execute("UPDATE jobs SET result=NULL WHERE id=?", (j["id"],))
+            return None
+        return result
+
+
+def latest_result(aid):
+    return current_result(aid)
 
 
 def get_job_latest_running(aid):
