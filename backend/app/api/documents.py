@@ -15,6 +15,7 @@ from ..config import CATEGORIES, EXT, MAX_FILE, MAX_DOCS
 from .. import storage, classifier
 from ..schemas import DocumentCategoryUpdate
 from ..services.jobs import SUBMIT_LOCK
+from ..services.document_preview import raster_preview
 from .dependencies import authorize, must_app
 
 router = APIRouter()
@@ -255,6 +256,23 @@ def preview_document(aid: str, did: str, background_tasks: BackgroundTasks):
     if not path.is_file():
         raise HTTPException(404, "Berkas fisik tidak ditemukan")
     ext = path.suffix.lower()
+    if ext in {".bmp", ".tif", ".tiff"}:
+        from PIL import Image, UnidentifiedImageError
+
+        try:
+            converted, media_type = raster_preview(path)
+        except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError) as exc:
+            raise HTTPException(422, "Gambar tidak dapat dibaca untuk pratinjau") from exc
+        background_tasks.add_task(converted.unlink, missing_ok=True)
+        return FileResponse(
+            converted,
+            media_type=media_type,
+            content_disposition_type="inline",
+            headers={
+                "Cache-Control": "private, no-store",
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
     if ext == ".docx":
         import sys
 
