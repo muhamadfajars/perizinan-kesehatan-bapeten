@@ -181,4 +181,83 @@ test('manual intake uses content identity and clearing cancels a pending read', 
   }
 });
 
+test('search ignores delayed responses after editing, closing, or replacing the query and recovers from errors', async () => {
+  const routes = new Map();
+  const waiters = new Map();
+  const receive = (query) =>
+    new Promise((resolve) => {
+      if (routes.has(query)) resolve(routes.get(query));
+      else waiters.set(query, resolve);
+    });
+  const { context, page } = await fixture({
+    result: true,
+    search: (route) => {
+      const query = new URL(route.request().url()).searchParams.get('q');
+      routes.set(query, route);
+      waiters.get(query)?.(route);
+    },
+  });
+  try {
+    // Keep transport running to exercise stale-response guards independently of abort support.
+    await page.evaluate(() => {
+      const fetch = window.fetch;
+      window.fetch = (input, options) =>
+        fetch(input, String(input).includes('/search?') ? { ...options, signal: undefined } : options);
+    });
+    await page.getByRole('button', { name: 'Lihat detail Nomor Seri Unit', exact: true }).click();
+    await page.getByRole('button', { name: 'Lihat dokumen sumber', exact: true }).click();
+    await page.keyboard.press('Control+f');
+    const input = page.getByRole('searchbox', { name: 'Cari teks dalam dokumen sumber' });
+    const firstQuery = randomUUID();
+    const secondQuery = randomUUID();
+    await input.fill(firstQuery);
+    await input.press('Enter');
+    const first = await receive(firstQuery);
+    await input.fill(secondQuery);
+    await input.press('Enter');
+    const second = await receive(secondQuery);
+    await second.fulfill({
+      json: {
+        matches: [
+          { page: 2, snippet: secondQuery },
+          { page: 3, snippet: secondQuery },
+        ],
+      },
+    });
+    await page.getByRole('status').filter({ hasText: '1/2 · Hal. 2' }).waitFor();
+    await first.fulfill({ json: { matches: [{ page: 9, snippet: firstQuery }] } });
+    await page.waitForFunction(
+      () => document.querySelector('.source-viewer-search button[type="submit"]')?.disabled === false,
+    );
+    assert.equal(await input.inputValue(), secondQuery);
+    assert.equal(await page.locator('.source-viewer-search-status').innerText(), '1/2 · Hal. 2');
+    await page.getByRole('button', { name: 'Hasil berikutnya', exact: true }).click();
+    assert.equal(await page.locator('.source-viewer-search-status').innerText(), '2/2 · Hal. 3');
+    const closingQuery = randomUUID();
+    await input.fill(closingQuery);
+    await input.press('Enter');
+    const closing = await receive(closingQuery);
+    await page.getByRole('button', { name: 'Tutup pencarian', exact: true }).click();
+    await closing.fulfill({ json: { matches: [{ page: 8, snippet: closingQuery }] } });
+    await page.getByRole('button', { name: 'Cari (Ctrl+F)', exact: true }).click();
+    assert.equal(await input.inputValue(), '');
+    assert.equal(await page.locator('.source-viewer-search-status').count(), 0);
+    const failedQuery = randomUUID();
+    await input.fill(failedQuery);
+    await input.press('Enter');
+    const failed = await receive(failedQuery);
+    await failed.fulfill({ status: 503, json: { detail: 'Synthetic failure' } });
+    await page.getByRole('alert').filter({ hasText: 'Pencarian gagal. Coba kembali.' }).waitFor();
+    await input.fill('NO-MATCH-' + randomUUID());
+    const retryQuery = await input.inputValue();
+    await input.press('Enter');
+    const retry = await receive(retryQuery);
+    await retry.fulfill({ json: { matches: [] } });
+    await page.getByRole('status').filter({ hasText: 'Tidak ditemukan' }).waitFor();
+    assert.equal(await page.getByRole('alert').filter({ hasText: 'Pencarian gagal' }).count(), 0);
+  } finally {
+    await context.close();
+  }
+});
+
 test('document flows have no uncaught browser errors', () => assert.deepEqual(errors, []));
