@@ -110,6 +110,18 @@ npm run test:static
 npm run build
 ```
 
+Untuk pemeriksaan interaksi aksesibilitas di Chromium:
+
+```bash
+cd frontend
+npx playwright install chromium
+npm run test:a11y
+```
+
+Pemeriksaan ini membangun frontend ke folder sementara, memakai respons API
+sintetis, dan tidak menghubungi backend operasional. Hasil serta cakupan
+perbaikannya dicatat di `anti-slop/audit-001-followup-2026-12-14.md`.
+
 Runner backend memakai penyimpanan sementara, token pengujian, dan proses
 terpisah untuk setiap modul pengujian OCR. Ia tetap mengembalikan kegagalan
 untuk regresi lama yang belum terselesaikan; lihat `docs/CLEANUP.md`.

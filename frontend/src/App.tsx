@@ -41,6 +41,9 @@ export default function App() {
               className="mobile-menu icon-button"
               onClick={() => setMobileNav(true)}
               aria-label="Buka menu"
+              aria-controls="workspace-navigation"
+              aria-expanded={mobileNav}
+              aria-haspopup="dialog"
             >
               <Menu size={20} />
             </button>

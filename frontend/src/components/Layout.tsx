@@ -6,7 +6,10 @@ import {
   Home,
   LayoutDashboard,
   LoaderCircle,
+  X,
 } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { useModalDialog } from '../hooks/useModalDialog';
 import bapetenLogo from '../assets/bapeten-logo.png';
 import { PageId } from '../types/workspace';
 
@@ -43,43 +46,96 @@ export function Sidebar({
   close: () => void;
   working: boolean;
 }) {
-  return (
+  const [mobile, setMobile] = useState(() => window.matchMedia('(max-width: 720px)').matches);
+  const closeRef = useRef(close);
+  closeRef.current = close;
+  const dialog = useModalDialog(mobile && open);
+
+  useEffect(() => {
+    const media = window.matchMedia('(max-width: 720px)');
+    const update = () => {
+      setMobile(media.matches);
+      closeRef.current();
+    };
+    media.addEventListener('change', update);
+    return () => media.removeEventListener('change', update);
+  }, []);
+
+  const content = (
     <>
-      {open && <button className="sidebar-mask" onClick={close} aria-label="Tutup menu" />}
-      <aside className={`sidebar ${open ? 'mobile-open' : ''}`}>
-        <Brand />
-        <div className="sidebar-label">WORKSPACE</div>
-        <nav aria-label="Navigasi utama" className="nav-list">
-          {NAV.map(({ id, label, icon: Icon }) => (
-            <button
-              key={id}
-              className={`nav-link ${active === id ? 'active' : ''}`}
-              aria-current={active === id ? 'page' : undefined}
-              onClick={() => {
-                navigate(id);
-                close();
-              }}
-            >
-              <Icon size={19} strokeWidth={1.9} />
-              <span>{label}</span>
-              {id === 'matching' && working && (
-                <span className="nav-progress" title="Analisis sedang berjalan">
-                  <LoaderCircle className="analysis-spinner" size={16} aria-hidden="true" />
-                  <span className="sr-only"> — Analisis sedang berjalan</span>
-                </span>
-              )}
-              {active === id && <span className="active-marker" />}
-            </button>
-          ))}
-        </nav>
-        <div className="sidebar-foot">
-          <div className="sidebar-copyright">
-            © 2026 BAPETEN · Asisten Evaluator Perizinan
-            <br />
-            Bidang Kesehatan
-          </div>
+      {mobile && (
+        <button
+          className="icon-button mobile-nav-close"
+          type="button"
+          onClick={close}
+          aria-label="Tutup menu"
+          autoFocus
+        >
+          <X size={20} aria-hidden="true" />
+        </button>
+      )}
+      <Brand />
+      <div className="sidebar-label">WORKSPACE</div>
+      <nav aria-label="Navigasi utama" className="nav-list">
+        {NAV.map(({ id, label, icon: Icon }) => (
+          <button
+            key={id}
+            className={`nav-link ${active === id ? 'active' : ''}`}
+            aria-current={active === id ? 'page' : undefined}
+            onClick={() => {
+              navigate(id);
+              close();
+            }}
+          >
+            <Icon size={19} strokeWidth={1.9} />
+            <span>{label}</span>
+            {id === 'matching' && working && (
+              <span className="nav-progress" title="Analisis sedang berjalan">
+                <LoaderCircle className="analysis-spinner" size={16} aria-hidden="true" />
+                <span className="sr-only"> — Analisis sedang berjalan</span>
+              </span>
+            )}
+            {active === id && <span className="active-marker" />}
+          </button>
+        ))}
+      </nav>
+      <div className="sidebar-foot">
+        <div className="sidebar-copyright">
+          © 2026 BAPETEN · Asisten Evaluator Perizinan
+          <br />
+          Bidang Kesehatan
         </div>
-      </aside>
+      </div>
     </>
+  );
+
+  return mobile ? (
+    <dialog
+      id="workspace-navigation"
+      ref={dialog}
+      className={`sidebar ${open ? 'mobile-open' : ''}`}
+      aria-label="Menu navigasi"
+      onCancel={(event) => {
+        event.preventDefault();
+        close();
+      }}
+      onClick={(event) => {
+        if (event.target !== event.currentTarget) return;
+        const bounds = event.currentTarget.getBoundingClientRect();
+        if (
+          event.clientX < bounds.left ||
+          event.clientX > bounds.right ||
+          event.clientY < bounds.top ||
+          event.clientY > bounds.bottom
+        )
+          close();
+      }}
+    >
+      {content}
+    </dialog>
+  ) : (
+    <aside id="workspace-navigation" className="sidebar">
+      {content}
+    </aside>
   );
 }

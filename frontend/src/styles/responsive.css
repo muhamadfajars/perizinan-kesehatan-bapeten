@@ -80,13 +80,17 @@
     transform: translateX(0);
   }
 
-  .sidebar-mask {
-    display: block;
-    position: fixed;
-    inset: 0;
-    background: rgba(19, 27, 45, 0.35);
-    z-index: 59;
+  dialog.sidebar {
+    margin: 0;
     border: 0;
+    max-width: calc(100% - 24px);
+    height: 100dvh;
+    max-height: 100dvh;
+    color: inherit;
+  }
+
+  dialog.sidebar::backdrop {
+    background: rgba(19, 27, 45, 0.35);
   }
 
   .main-area {
@@ -259,4 +263,8 @@
   }
 }
 
-/* v0.2: separate screens and real workflow */
+@media (prefers-reduced-motion: reduce) {
+  .sidebar {
+    transition: none;
+  }
+}

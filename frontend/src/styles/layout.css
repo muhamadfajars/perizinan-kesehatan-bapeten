@@ -213,8 +213,27 @@
   letter-spacing: -0.2px;
 }
 
-.sidebar-mask {
+dialog.sidebar:not([open]) {
   display: none;
+}
+
+.sidebar :focus-visible {
+  outline-color: #fff;
+}
+
+.sidebar .mobile-nav-close {
+  align-self: flex-end;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  margin-bottom: 8px;
+  color: #fff;
+}
+
+.sidebar .mobile-nav-close:hover,
+.sidebar .mobile-nav-close:active {
+  color: #fff;
+  background: rgba(255, 255, 255, 0.15);
 }
 
 .main-area {
