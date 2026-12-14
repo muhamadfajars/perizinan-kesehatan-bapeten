@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { mkdir } from 'node:fs/promises';
+import { resolve } from 'node:path';
 import { createServer } from 'vite';
 import { chromium } from 'playwright';
 
@@ -156,7 +158,9 @@ test('manual intake uses content identity and clearing cancels a pending read', 
     assert.equal(await page.getByRole('button', { name: 'Hapus manual.bmp', exact: true }).count(), 2);
     await page.evaluate(() => {
       const read = File.prototype.arrayBuffer;
+      window.fileReads = [];
       File.prototype.arrayBuffer = async function () {
+        window.fileReads.push(this.name);
         if (this.name === 'delayed.bmp')
           await new Promise((resolve) => {
             window.releaseFileRead = resolve;
@@ -167,7 +171,10 @@ test('manual intake uses content identity and clearing cancels a pending read', 
     await page
       .locator('#upload input[type="file"]')
       .first()
-      .setInputFiles({ name: 'delayed.bmp', mimeType: 'image/bmp', buffer: randomBytes(65) });
+      .setInputFiles([
+        { name: 'delayed.bmp', mimeType: 'image/bmp', buffer: randomBytes(65) },
+        { name: 'cancelled.bmp', mimeType: 'image/bmp', buffer: randomBytes(66) },
+      ]);
     await page.waitForFunction(() => typeof window.releaseFileRead === 'function');
     assert.equal(await page.getByRole('button', { name: 'Mulai Analisis', exact: true }).isDisabled(), true);
     page.once('dialog', (dialog) => dialog.accept());
@@ -176,6 +183,7 @@ test('manual intake uses content identity and clearing cancels a pending read', 
     await page.getByText('Sedang memeriksa isi berkas. Tunggu hingga selesai.').waitFor({ state: 'hidden' });
     assert.equal(await page.getByRole('button', { name: 'Hapus delayed.bmp', exact: true }).count(), 0);
     assert.equal(await page.getByRole('button', { name: 'Hapus manual.bmp', exact: true }).count(), 0);
+    assert.deepEqual(await page.evaluate(() => window.fileReads), ['delayed.bmp']);
   } finally {
     await context.close();
   }
@@ -226,6 +234,9 @@ test('search ignores delayed responses after editing, closing, or replacing the 
     });
     await page.getByRole('status').filter({ hasText: '1/2 · Hal. 2' }).waitFor();
     await first.fulfill({ json: { matches: [{ page: 9, snippet: firstQuery }] } });
+    await page.evaluate(
+      () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+    );
     await page.waitForFunction(
       () => document.querySelector('.source-viewer-search button[type="submit"]')?.disabled === false,
     );
@@ -239,6 +250,9 @@ test('search ignores delayed responses after editing, closing, or replacing the 
     const closing = await receive(closingQuery);
     await page.getByRole('button', { name: 'Tutup pencarian', exact: true }).click();
     await closing.fulfill({ json: { matches: [{ page: 8, snippet: closingQuery }] } });
+    await page.evaluate(
+      () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+    );
     await page.getByRole('button', { name: 'Cari (Ctrl+F)', exact: true }).click();
     assert.equal(await input.inputValue(), '');
     assert.equal(await page.locator('.source-viewer-search-status').count(), 0);
@@ -255,6 +269,119 @@ test('search ignores delayed responses after editing, closing, or replacing the 
     await retry.fulfill({ json: { matches: [] } });
     await page.getByRole('status').filter({ hasText: 'Tidak ditemukan' }).waitFor();
     assert.equal(await page.getByRole('alert').filter({ hasText: 'Pencarian gagal' }).count(), 0);
+  } finally {
+    await context.close();
+  }
+});
+
+test('minimized source releases its parent panel and remains usable on narrow screens', async () => {
+  for (const width of [320, 390, 1280]) {
+    const { context, page } = await fixture({ result: true });
+    try {
+      await page.setViewportSize({ width, height: 900 });
+      const trigger = page.getByRole('button', { name: 'Lihat detail Nomor Seri Unit', exact: true });
+      await trigger.click();
+      const parent = page.locator('.detail-panel');
+      const opener = page.getByRole('button', { name: 'Lihat dokumen sumber', exact: true });
+      await opener.click();
+      const viewer = page.locator('.source-viewer');
+      assert.equal(await viewer.evaluate((el) => el.matches(':modal')), true);
+      for (let cycle = 0; cycle < 2; cycle++) {
+        await viewer.getByRole('button', { name: 'Perkecil dokumen sumber', exact: true }).click();
+        await page.waitForFunction(
+          () =>
+            document.querySelector('.source-viewer')?.open &&
+            !document.querySelector('.source-viewer').matches(':modal'),
+        );
+        assert.equal(await viewer.getAttribute('aria-modal'), 'false');
+        await parent.getByRole('button', { name: 'Tutup detail', exact: true }).focus();
+        assert.equal(
+          await parent
+            .getByRole('button', { name: 'Tutup detail', exact: true })
+            .evaluate((el) => el === document.activeElement),
+          true,
+        );
+        const bounds = await viewer.boundingBox();
+        assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= width + 1, JSON.stringify(bounds));
+        const enlarge = viewer.getByRole('button', { name: 'Perbesar dokumen sumber', exact: true });
+        const button = await enlarge.boundingBox();
+        assert.ok(button.width >= 44 && button.height >= 44);
+        assert.ok(button.y >= bounds.y && button.y + button.height <= bounds.y + bounds.height + 1);
+        if (!cycle) {
+          const directory = fileURLToPath(new URL('../../../logs/checks/documents/', import.meta.url));
+          await mkdir(directory, { recursive: true });
+          await page.screenshot({ path: resolve(directory, `minimized-${width}.png`) });
+        }
+        await enlarge.click();
+        assert.equal(await viewer.evaluate((el) => el.matches(':modal')), true);
+        for (const key of ['Tab', 'Tab', 'Shift+Tab']) {
+          await page.keyboard.press(key);
+          assert.equal(
+            await viewer.evaluate(
+              (el) => el.contains(document.activeElement) || document.activeElement === document.body,
+            ),
+            true,
+          );
+        }
+      }
+      await page.keyboard.press('Escape');
+      await viewer.waitFor({ state: 'hidden' });
+      assert.equal(await parent.isVisible(), true);
+      assert.equal(await opener.evaluate((el) => el === document.activeElement), true);
+      await opener.click();
+      await viewer.getByRole('button', { name: 'Perkecil dokumen sumber', exact: true }).click();
+      await parent.getByRole('button', { name: 'Tutup detail', exact: true }).click();
+      await parent.waitFor({ state: 'hidden' });
+      assert.equal(await viewer.count(), 0);
+      assert.equal(await page.evaluate(() => document.body.style.overflow), '');
+    } finally {
+      await context.close();
+    }
+  }
+});
+
+test('standalone source restores page interaction, focus, and scroll after minimizing and closing', async () => {
+  const { context, page } = await fixture();
+  try {
+    const html = await server.transformIndexHtml(
+      '/source-test',
+      `<!doctype html><html lang="id"><head><title>Source viewer test</title></head><body><div id="root"></div><script type="module">
+      import React from 'react';
+      import ReactDOM from 'react-dom/client';
+      import { SourceDocumentViewer } from '/src/components/SourceDocumentViewer.tsx';
+      import '/src/styles/index.css';
+      function Test() {
+        const [open, setOpen] = React.useState(false);
+        return React.createElement(React.Fragment, null,
+          React.createElement('button', { id: 'opener', onClick: () => setOpen(true) }, 'Open source'),
+          React.createElement('button', { id: 'background' }, 'Background action'),
+          open && React.createElement(SourceDocumentViewer, {
+            documentId: 'standalone', title: 'Synthetic source',
+            loadDocument: async () => new Blob(['<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"/>'], { type: 'image/svg+xml' }),
+            openExternal: () => {}, close: () => setOpen(false)
+          }));
+      }
+      ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(Test));
+      </script></body></html>`,
+    );
+    await page.route('**/source-test', (route) => route.fulfill({ contentType: 'text/html', body: html }));
+    await page.goto(base + 'source-test');
+    const opener = page.getByRole('button', { name: 'Open source', exact: true });
+    const viewer = page.locator('.source-viewer');
+    await opener.click();
+    assert.equal(await page.evaluate(() => document.body.style.overflow), 'hidden');
+    await viewer.getByRole('button', { name: 'Perkecil dokumen sumber', exact: true }).click();
+    await page.getByRole('button', { name: 'Background action', exact: true }).click();
+    assert.equal(await page.evaluate(() => document.body.style.overflow), '');
+    assert.equal(await viewer.evaluate((el) => el.matches(':modal')), false);
+    await viewer.getByRole('button', { name: 'Tutup dokumen sumber', exact: true }).focus();
+    await page.keyboard.press('Escape');
+    await viewer.waitFor({ state: 'hidden' });
+    assert.equal(await opener.evaluate((el) => el === document.activeElement), true);
+    await opener.click();
+    await viewer.getByRole('button', { name: 'Tutup dokumen sumber', exact: true }).click();
+    assert.equal(await page.evaluate(() => document.body.style.overflow), '');
+    assert.equal(await opener.evaluate((el) => el === document.activeElement), true);
   } finally {
     await context.close();
   }

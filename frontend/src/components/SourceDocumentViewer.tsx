@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { InlineSourcePreview } from './Evidence';
 import { searchDocumentText, type DocumentSearchMatch } from '../api';
 import { ChevronDown, ChevronUp, ExternalLink, Maximize2, Minimize2, Search, X } from 'lucide-react';
@@ -27,6 +27,9 @@ export function SourceDocumentViewer({
   close: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
+  const previousFocus = useRef<HTMLElement | null>(null);
+  const minimizeButton = useRef<HTMLButtonElement>(null);
   const searchInput = useRef<HTMLInputElement>(null);
   const searchToggle = useRef<HTMLButtonElement>(null);
   const searchRequest = useRef<AbortController | null>(null);
@@ -78,17 +81,32 @@ export function SourceDocumentViewer({
   }, [page, documentId]);
 
   useEffect(() => {
-    const previousFocus = document.activeElement as HTMLElement | null;
-    const previousOverflow = document.body.style.overflow;
-    if (!minimized) {
-      document.body.style.overflow = 'hidden';
-    } else {
-      document.body.style.overflow = previousOverflow;
-    }
-    dialog.current?.showModal();
+    const element = dialog.current;
+    previousFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     return () => {
+      element?.close();
+      const target = previousFocus.current;
+      if (target?.isConnected && target.getClientRects().length) target.focus({ preventScroll: true });
+    };
+  }, []);
+
+  useEffect(() => {
+    const element = dialog.current;
+    if (!element) return;
+    const previousOverflow = document.body.style.overflow;
+    element.close();
+    if (minimized) {
+      element.show();
+      const target = previousFocus.current;
+      if (target?.isConnected && target.getClientRects().length) target.focus({ preventScroll: true });
+    } else {
+      element.showModal();
+      document.body.style.overflow = 'hidden';
+      minimizeButton.current?.focus({ preventScroll: true });
+    }
+    return () => {
+      element.close();
       document.body.style.overflow = previousOverflow;
-      previousFocus?.focus();
     };
   }, [minimized]);
 
@@ -188,13 +206,21 @@ export function SourceDocumentViewer({
     <dialog
       ref={dialog}
       className={`source-viewer ${minimized ? 'source-viewer-minimized' : ''}`}
-      aria-labelledby="source-viewer-title"
+      aria-labelledby={titleId}
+      aria-modal={!minimized}
       onCancel={close}
+      onKeyDown={(event) => {
+        if (minimized && event.key === 'Escape') {
+          event.preventDefault();
+          event.stopPropagation();
+          close();
+        }
+      }}
     >
       <div className="source-viewer-layout">
         <header className="source-viewer-header">
           <div className="source-viewer-caption">
-            <h3 id="source-viewer-title" title={title}>
+            <h3 id={titleId} title={title}>
               {title}
             </h3>
             {showSubtitle && <span>Dokumen sumber{activePage ? ` — Halaman ${activePage}` : ''}</span>}
@@ -225,6 +251,7 @@ export function SourceDocumentViewer({
               <button
                 className="icon-button"
                 type="button"
+                ref={minimizeButton}
                 aria-label={minimized ? 'Perbesar dokumen sumber' : 'Perkecil dokumen sumber'}
                 title={minimized ? 'Perbesar' : 'Perkecil (Minimize)'}
                 onClick={() => setMinimized(!minimized)}
