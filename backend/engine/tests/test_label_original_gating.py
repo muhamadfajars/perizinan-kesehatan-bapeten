@@ -1,19 +1,9 @@
-import sys, types
-
-for name in (
-    "src.extraction.label_document",
-    "src.extraction.label_ocr",
-    "src.extraction.image_preprocess",
-):
-    m = types.ModuleType(name)
-    if name.endswith(".label_document"):
-        m.prepare_label_document = lambda *a, **k: []
-    if name.endswith(".label_ocr"):
-        m.extract_ocr = lambda *a, **k: []
-    if name.endswith(".image_preprocess"):
-        m.label_roi_variants = lambda *a, **k: []
-    sys.modules[name] = m
 import unittest
+from unittest.mock import patch
+
+import numpy as np
+
+from src.extraction import label_document_ocr as pipeline
 from src.extraction.label_document_ocr import _original_exact_hit, _original_match_count
 from src.matching.guided_label_matcher import (
     equipment_to_expected,
@@ -80,80 +70,78 @@ class TestV11(unittest.TestCase):
         self.assertGreater(_original_match_count(p, [self.alerio]), 0)
 
 
+class TestPipeline(unittest.TestCase):
+    def setUp(self):
+        self.equipment = {
+            "merk_unit": "ExampleUnit",
+            "tipe_unit": "UNIT-2468",
+            "nomor_seri_unit": "SN728496",
+            "merk_tabung": "ExampleTube",
+            "tipe_tabung": "TUBE-8642",
+            "nomor_seri_tabung": "TSN638294",
+        }
+
+    def run_pipeline(self, original, secondary=None):
+        image = np.full((32, 40, 3), 255, dtype=np.uint8)
+        with (
+            patch.object(
+                pipeline,
+                "prepare_label_document",
+                return_value=[
+                    {
+                        "image": image,
+                        "source_type": "pdf",
+                        "page": 1,
+                        "width": 40,
+                        "height": 32,
+                    }
+                ],
+            ),
+            patch.object(pipeline, "_extract_pdf_page_embedded_photos", return_value={}),
+            patch.object(pipeline, "_hpc_settings", return_value=(False, 1)),
+            patch("src.extraction.label_ocr.create_ocr", return_value=(None, "tesseract")),
+            patch.dict("os.environ", {"BAPETEN_LABEL_FULL_RETRIES": "0"}),
+            patch(
+                "src.extraction.label_ocr.extract_ocr",
+                side_effect=[original] + ([] if secondary is None else [secondary]),
+            ) as ocr,
+        ):
+            pages = pipeline.ocr_label_documents(
+                [{"path": "synthetic.pdf", "name": "synthetic.pdf"}],
+                equipment_list=[self.equipment],
+            )
+        self.assertNotIn("_image", pages[0])
+        return pages, ocr.call_count
+
+    def test_zero_original_hits_retry_without_declaring_mismatch(self):
+        original = [{"text": "UNREADABLE LABEL", "confidence": 0.4}]
+        pages, calls = self.run_pipeline(original, [{"text": "SN728496", "confidence": 0.98}])
+        self.assertEqual(calls, 2)
+        self.assertNotIn("original_zero_match", pages[0])
+        self.assertEqual(pages[0]["ocr"][0]["text"], original[0]["text"])
+        self.assertEqual(pages[0]["ocr"][0]["variant"], "original")
+        self.assertEqual(pages[0]["ocr"][1]["text"], "SN728496")
+        self.assertTrue(pages[0]["ocr"][1]["rescanned"])
+
+    def test_partial_original_hits_preserve_original_evidence_on_retry(self):
+        original = [
+            {"text": "ExampleUnit", "confidence": 0.98},
+            {"text": "MODEL: UNIT-2468", "confidence": 0.98},
+        ]
+        pages, calls = self.run_pipeline(
+            original, [{"text": "SER NO: SN728496", "confidence": 0.9}]
+        )
+        self.assertEqual(calls, 2)
+        self.assertEqual([r["text"] for r in pages[0]["ocr"][:2]], [r["text"] for r in original])
+        self.assertTrue(all(r["variant"] == "original" for r in pages[0]["ocr"][:2]))
+
+    def test_six_exact_fields_skip_secondary_ocr(self):
+        original = [{"text": value, "confidence": 0.99} for value in self.equipment.values()]
+        pages, calls = self.run_pipeline(original)
+        self.assertEqual(calls, 1)
+        self.assertEqual(len(pages[0]["ocr"]), 6)
+        self.assertTrue(all(r["variant"] == "original" for r in pages[0]["ocr"]))
+
+
 if __name__ == "__main__":
     unittest.main()
-
-
-class TestPipeline(unittest.TestCase):
-    def test_zero_gate_skips_variants(self):
-        from unittest.mock import patch
-        from src.extraction import label_document_ocr as m
-
-        f = {
-            "merk_unit": "Fujifilm",
-            "tipe_unit": "DR-XD 1000",
-            "nomor_seri_unit": "56153901",
-            "merk_tabung": "Canon",
-            "tipe_tabung": "D125-SB",
-            "nomor_seri_tabung": "B124125",
-        }
-        with (
-            patch.object(
-                m,
-                "prepare_label_document",
-                return_value=[
-                    {
-                        "image": "mock",
-                        "source_type": "pdf",
-                        "page": 1,
-                        "width": 800,
-                        "height": 600,
-                    }
-                ],
-            ),
-            patch.object(m, "extract_ocr", return_value=[{"text": "ALERIO", "confidence": 0.98}]),
-            patch.object(
-                m,
-                "_full_page_ocr_variants",
-                side_effect=AssertionError("secondary OCR called"),
-            ),
-        ):
-            got = m.ocr_label_documents([{"path": "a.pdf", "name": "a.pdf"}], equipment_list=[f])
-        self.assertTrue(got[0]["original_zero_match"])
-        self.assertEqual(len(got[0]["ocr"]), 1)
-
-    def test_positive_gate_keeps_original(self):
-        from unittest.mock import patch
-        from src.extraction import label_document_ocr as m
-
-        a = {
-            "merk_unit": "Alerio",
-            "tipe_unit": "Smart 4000",
-            "nomor_seri_unit": "S04KC0425475",
-            "merk_tabung": "Kailong",
-            "tipe_tabung": "KL10-0.6 / 1.8-125",
-            "nomor_seri_tabung": "NI04912",
-        }
-        with (
-            patch.object(
-                m,
-                "prepare_label_document",
-                return_value=[
-                    {
-                        "image": "mock",
-                        "source_type": "pdf",
-                        "page": 1,
-                        "width": 800,
-                        "height": 600,
-                    }
-                ],
-            ),
-            patch.object(m, "extract_ocr", return_value=[{"text": "ALERIO", "confidence": 0.98}]),
-            patch.object(
-                m,
-                "_full_page_ocr_variants",
-                return_value=[{"text": "ALERIO", "variant": "original"}],
-            ),
-        ):
-            got = m.ocr_label_documents([{"path": "a.pdf", "name": "a.pdf"}], equipment_list=[a])
-        self.assertNotIn("original_zero_match", got[0])
