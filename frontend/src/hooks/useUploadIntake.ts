@@ -51,10 +51,14 @@ export function useUploadIntake(options: Options) {
         const accepted: UploadItem[] = [];
         let duplicates = 0;
         for (const file of valid) {
+          if (version !== generation.current) return [];
           const sha256 = await fileDigest(file);
+          if (version !== generation.current) return [];
           let duplicate = false;
           for (const item of [...latest.current.items, ...accepted]) {
-            if (await hasSameContent(file, sha256, item)) {
+            const same = await hasSameContent(file, sha256, item);
+            if (version !== generation.current) return [];
+            if (same) {
               if (accepted.includes(item) || latest.current.items.some((current) => current.id === item.id)) {
                 duplicate = true;
                 break;
