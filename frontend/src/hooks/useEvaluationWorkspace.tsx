@@ -139,7 +139,6 @@ export function useEvaluationWorkspace() {
     }
     return categories.size;
   }, [items]);
-  const analysisMessage = analysisBlocker(items);
   const unclassifiedCount = items.filter((item) => item.category === 'unknown' && !item.isClassifying).length;
   const recognizingCount = items.filter((item) => item.isClassifying).length;
   const reviewItems = useMemo(() => {
@@ -192,6 +191,10 @@ export function useEvaluationWorkspace() {
     if (toastRef.current !== null) window.clearTimeout(toastRef.current);
     toastRef.current = window.setTimeout(() => setToast(null), 4600);
   }, []);
+  const { addFiles, handleBatchFiles, intaking, intakeBusyRef, cancelIntake } = useUploadIntake({
+    items, working, categorySaveLock, setItems, setResult, announce,
+  });
+  const analysisMessage = intaking ? 'Sedang memeriksa isi berkas. Tunggu hingga selesai.' : analysisBlocker(items);
 
   const goTo = useCallback((id: PageId) => {
     setActive(id);
@@ -274,7 +277,7 @@ export function useEvaluationWorkspace() {
   }, [applicationId, followAnalysis, goTo]);
 
   const runAnalysis = async () => {
-    if (working || submitting.current || categorySaveLock.current) return;
+    if (working || submitting.current || categorySaveLock.current || intakeBusyRef.current) return;
     if (analysisMessage) {
       announce('warning', analysisMessage);
       goTo('upload');
@@ -361,6 +364,7 @@ export function useEvaluationWorkspace() {
   };
   const resetApplication = () => {
     if (working || categorySaveLock.current) return;
+    cancelIntake();
     resetDialog.current?.close();
     sessionStorage.removeItem('bapeten_application_id');
     setApplicationId(null);
@@ -378,15 +382,6 @@ export function useEvaluationWorkspace() {
     setSelectedDetail(null);
     setToast(null);
   };
-  const { addFiles, handleBatchFiles } = useUploadIntake({
-    items,
-    working,
-    categorySaveLock,
-    setItems,
-    setResult,
-    announce,
-  });
-
   const updateItemCategory = async (
     id: string,
     category: CategoryId,
@@ -438,8 +433,9 @@ export function useEvaluationWorkspace() {
   };
 
   const clearAllFiles = () => {
-    if (working || categorySaveLock.current || !items.length) return;
+    if (working || categorySaveLock.current || (!items.length && !intakeBusyRef.current)) return;
     if (!window.confirm(`Hapus semua ${items.length} dokumen dari permohonan ini?`)) return;
+    cancelIntake();
     items.forEach((item) => {
       if (item.serverId && applicationId) {
         deleteFile(applicationId, item.serverId).catch(() => {});

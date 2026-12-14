@@ -1,8 +1,9 @@
-import { useCallback } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
 import type { AnalysisResult } from '../api';
 import { categoryById } from '../data/categories';
 import { classifyFile } from '../lib/classifier';
+import { fileDigest, hasSameContent } from '../lib/fileIdentity';
 import { ID, MAX_FILE, SUPPORTED_EXTENSIONS } from '../lib/presentation';
 import { applyClassification } from '../lib/uploadState';
 import type { CategoryId, UploadItem } from '../types/models';
@@ -17,126 +18,133 @@ type Options = {
   announce: (tone: NonNullable<Toast>['tone'], message: string) => void;
 };
 
-export function useUploadIntake({
-  items,
-  working,
-  categorySaveLock,
-  setItems,
-  setResult,
-  announce,
-}: Options) {
-  const addFiles = useCallback(
-    (category: CategoryId, files: FileList | File[] | null, subtype?: string) => {
-      if (working || categorySaveLock.current || !files || !files.length) return;
-      const incoming = Array.from(files);
-      const valid = incoming.filter(
-        (f) =>
-          SUPPORTED_EXTENSIONS.has(f.name.split('.').pop()?.toLowerCase() ?? '') &&
-          f.size <= MAX_FILE &&
-          f.size > 0,
-      );
-      const invalid = incoming.length - valid.length;
-      if (!valid.length) {
-        announce('warning', `${invalid} file ditolak. Gunakan PDF/gambar/DOCX, maksimal 40 MB per file.`);
-        return;
+export function useUploadIntake(options: Options) {
+  const latest = useRef(options);
+  latest.current = options;
+  const queue = useRef(Promise.resolve());
+  const generation = useRef(0);
+  const intakeBusyRef = useRef(0);
+  const [intaking, setIntaking] = useState(false);
+  const cancelIntake = useCallback(() => {
+    generation.current++;
+  }, []);
+  useEffect(() => cancelIntake, [cancelIntake]);
+
+  const acceptFiles = useCallback(
+    (files: FileList | File[] | null, category?: CategoryId, subtype?: string) => {
+      const incoming = Array.from(files ?? []);
+      if (!incoming.length || latest.current.working || latest.current.categorySaveLock.current) {
+        return Promise.resolve([] as UploadItem[]);
       }
-      if (valid.every((file) => items.some((item) => item.name === file.name && item.size === file.size))) {
-        announce(
-          'warning',
-          'Berkas sudah ada dalam daftar. Ubah kategori melalui daftar dokumen jika diperlukan.',
+      const version = generation.current;
+      intakeBusyRef.current++;
+      setIntaking(true);
+      const task = queue.current.then(async () => {
+        if (version !== generation.current) return [];
+        const valid = incoming.filter(
+          (file) =>
+            SUPPORTED_EXTENSIONS.has(file.name.split('.').pop()?.toLowerCase() ?? '') &&
+            file.size > 0 &&
+            file.size <= MAX_FILE,
         );
-        return;
-      }
-      setResult(null);
-      setItems((old) => {
-        const next = [...old];
+        const invalid = incoming.length - valid.length;
+        const accepted: UploadItem[] = [];
+        let duplicates = 0;
         for (const file of valid) {
-          const duplicate = next.some((item) => item.name === file.name && item.size === file.size);
-          if (!duplicate) {
-            next.push({
-              id: ID(),
-              name: file.name,
-              size: file.size,
-              category,
-              subtype,
-              detectedLayer: 1,
-              detectionReason: 'Ditambahkan manual ke kategori',
-              addedAt: new Date().toISOString(),
-              file,
-            });
+          const sha256 = await fileDigest(file);
+          let duplicate = false;
+          for (const item of [...latest.current.items, ...accepted]) {
+            if (await hasSameContent(file, sha256, item)) {
+              if (accepted.includes(item) || latest.current.items.some((current) => current.id === item.id)) {
+                duplicate = true;
+                break;
+              }
+            }
           }
+          if (duplicate) {
+            duplicates++;
+            continue;
+          }
+          accepted.push({
+            id: ID(),
+            name: file.name,
+            size: file.size,
+            file,
+            sha256,
+            category: category ?? 'unknown',
+            subtype,
+            detectedLayer: category ? 1 : 0,
+            detectionReason: category
+              ? 'Ditambahkan manual ke kategori'
+              : 'Sedang memeriksa nama dan isi dokumen…',
+            isClassifying: !category,
+            addedAt: new Date().toISOString(),
+          });
         }
-        return next;
+        if (version !== generation.current) return [];
+        const { working, categorySaveLock, setItems, setResult, announce } = latest.current;
+        if (working || categorySaveLock.current) {
+          announce(
+            'warning',
+            'Penambahan berkas tertunda karena operasi lain berjalan. Pilih kembali berkas setelah selesai.',
+          );
+          return [];
+        }
+        if (accepted.length) {
+          latest.current = { ...latest.current, items: [...latest.current.items, ...accepted] };
+          setItems((current) => [...current, ...accepted]);
+          setResult(null);
+        }
+        const notes = [
+          `${accepted.length} berkas ditambahkan${category ? ` untuk kategori ${categoryById(category)?.name}` : ''}.`,
+          invalid ? `${invalid} berkas ditolak. Gunakan PDF/gambar/DOCX, maksimal 40 MB per berkas.` : '',
+          duplicates
+            ? `${duplicates} berkas dengan isi yang sama sudah ada dalam daftar. Ubah kategori melalui daftar dokumen jika diperlukan.`
+            : '',
+          !category && accepted.length ? 'Pengenalan isi dokumen sedang berjalan.' : '',
+        ]
+          .filter(Boolean)
+          .join(' ');
+        announce(invalid || duplicates ? 'warning' : category ? 'success' : 'info', notes);
+        return accepted;
       });
-      if (invalid)
-        announce('warning', `${invalid} file ditolak. Gunakan PDF/gambar/DOCX, maksimal 40 MB per file.`);
-      else announce('success', `File ditambahkan untuk kategori ${categoryById(category)?.name}.`);
+      // Serialize intake only; classification keeps its existing two-worker limit.
+      queue.current = task.then(
+        () => undefined,
+        () => undefined,
+      );
+      return task.finally(() => {
+        intakeBusyRef.current--;
+        setIntaking(intakeBusyRef.current > 0);
+      });
     },
-    [announce, working, items],
+    [],
+  );
+
+  const addFiles = useCallback(
+    async (category: CategoryId, files: FileList | File[] | null, subtype?: string) => {
+      await acceptFiles(files, category, subtype);
+    },
+    [acceptFiles],
   );
 
   const handleBatchFiles = useCallback(
     async (files: FileList | File[] | null) => {
-      if (working || categorySaveLock.current || !files || !files.length) return;
-      const incoming = Array.from(files);
-      const valid = incoming.filter(
-        (f) =>
-          SUPPORTED_EXTENSIONS.has(f.name.split('.').pop()?.toLowerCase() ?? '') &&
-          f.size <= MAX_FILE &&
-          f.size > 0,
-      );
-      const invalid = incoming.length - valid.length;
-      setResult(null);
-
-      const newItems: UploadItem[] = [];
-      const pendingLayer2: { item: UploadItem; file: File }[] = [];
-
-      for (const file of valid) {
-        const duplicate = [...items, ...newItems].some(
-          (item) => item.name === file.name && item.size === file.size,
-        );
-        if (duplicate) continue;
-
-        const item: UploadItem = {
-          id: ID(),
-          name: file.name,
-          size: file.size,
-          category: 'unknown',
-          detectedLayer: 0,
-          detectionReason: 'Sedang memeriksa nama dan isi dokumen…',
-          isClassifying: true,
-          addedAt: new Date().toISOString(),
-          file,
-        };
-        newItems.push(item);
-        pendingLayer2.push({ item, file });
-      }
-
-      if (!newItems.length) {
-        if (invalid)
-          announce('warning', `${invalid} file ditolak. Format tidak didukung atau melebihi 40 MB.`);
-        return;
-      }
-
-      setItems((old) => [...old, ...newItems]);
-      announce(
-        invalid ? 'warning' : 'info',
-        `${newItems.length} berkas ditambahkan.${invalid ? ` ${invalid} file ditolak karena format atau ukuran tidak sesuai.` : ''}${pendingLayer2.length ? ' Pengenalan isi dokumen sedang berjalan.' : ''}`,
-      );
-
-      // Two workers bound upload/OCR pressure on the shared development node.
+      const pending = await acceptFiles(files);
       let cursor = 0;
       const worker = async () => {
-        while (cursor < pendingLayer2.length) {
-          const { item, file } = pendingLayer2[cursor++];
-          const res = await classifyFile(file);
-          setItems((current) => current.map((it) => (it.id === item.id ? applyClassification(it, res) : it)));
+        while (cursor < pending.length) {
+          const item = pending[cursor++];
+          const res = await classifyFile(item.file!);
+          latest.current.setItems((current) =>
+            current.map((it) => (it.id === item.id ? applyClassification(it, res) : it)),
+          );
         }
       };
       await Promise.all([worker(), worker()]);
     },
-    [items, announce, working],
+    [acceptFiles],
   );
 
-  return { addFiles, handleBatchFiles };
+  return { addFiles, handleBatchFiles, intaking, intakeBusyRef, cancelIntake };
 }
