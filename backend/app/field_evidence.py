@@ -157,19 +157,17 @@ def repair_unit_brand(rows, pages):
         _, pg, val, quote = nearest[0]
         if not row.get("expected"):
             continue
-        same = _tok(val) == _tok(row["expected"])
+        from .exposure_hybrid import evaluate_exposure_field
+
+        status, score, note = evaluate_exposure_field("merk_unit", row["expected"], val)
         row.update(
             observed=val,
             page=pg,
             quote=quote,
-            status="MATCH" if same else "MISMATCH",
-            score=100.0
-            if same
-            else round(
-                100 * SequenceMatcher(None, _simple(row["expected"]), _simple(val)).ratio(),
-                1,
-            ),
-            note="Merek dari field berlabel pada halaman alat yang dibuktikan oleh model dan nomor seri.",
+            status=status,
+            score=score,
+            note=note
+            or "Merek dari field berlabel pada halaman alat yang dibuktikan oleh model dan nomor seri.",
         )
     return rows
 

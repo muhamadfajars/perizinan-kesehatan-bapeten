@@ -203,6 +203,35 @@ def _ocr_serial_key(value: str) -> str:
 _MODEL_LABEL_RE = re.compile(r"\b(?:model|tipe|type)\s*[:=]\s*", re.I)
 
 
+_CORP_SUFFIX_RE = re.compile(
+    r"(?:,\s*|\s+)(?:co\.?\s*,?\s*ltd\.?|ltd\.?|inc\.?|corp(?:oration)?\.?|gmbh|s\.?a\.?|llc|tbk\.?)\s*$",
+    re.I,
+)
+_TEXT_DASH_DESCRIPTOR_RE = re.compile(r"\s+[–—-]\s+([^0-9]+)$")
+_TEXT_PAREN_DESCRIPTOR_RE = re.compile(r"\s*[\(\[]\s*([^0-9()\[\]]+)\s*[\)\]]\s*$")
+
+
+def _strip_corp_suffix(value: str) -> str:
+    s = re.sub(r"^(?:PT|CV)\.?\s+", "", _space(value), flags=re.I).strip(" ,.")
+    for _ in range(3):
+        nxt = _CORP_SUFFIX_RE.sub("", s).strip(" ,.")
+        if nxt == s or not nxt:
+            break
+        s = nxt
+    return s
+
+
+def _strip_textual_model_descriptors(value: str) -> str:
+    s = _space(value)
+    for _ in range(3):
+        nxt = _TEXT_PAREN_DESCRIPTOR_RE.sub("", s).strip()
+        nxt = _TEXT_DASH_DESCRIPTOR_RE.sub("", nxt).strip()
+        if nxt == s or not nxt:
+            break
+        s = nxt
+    return s
+
+
 def evaluate_exposure_field(field_key: str, expected: str, observed: str, *, brand: str = ""):
     """Compare expected vs observed equipment field conservatively without hardcoding."""
     if _absent(expected) or _absent(observed):
@@ -219,6 +248,18 @@ def evaluate_exposure_field(field_key: str, expected: str, observed: str, *, bra
     if field_key.startswith("merk"):
         if exp_norm == obs_norm or _same_brand(exp, obs):
             return ("MATCH", 100.0, "")
+        exp_corp = norm(_strip_corp_suffix(exp))
+        obs_corp = norm(_strip_corp_suffix(obs))
+        if exp_corp and exp_corp == obs_corp:
+            return ("MATCH", 98.0, "Merek sesuai setelah normalisasi badan hukum pabrikan.")
+        if (
+            len(exp_corp) >= 6
+            and len(obs_corp) >= 6
+            and (exp_corp in obs_corp or obs_corp in exp_corp)
+            and len(_tokens(_strip_corp_suffix(exp))) >= 2
+            and len(_tokens(_strip_corp_suffix(obs))) >= 2
+        ):
+            return ("MATCH", 95.0, "Merek inti sama; dokumen mencantumkan nama lengkap pabrikan.")
         if seq_score >= 90.0:
             return ("MATCH", seq_score, "Merek sesuai setelah toleransi ejaan.")
         exp_set, obs_set = set(_tokens(exp)), set(_tokens(obs))
@@ -245,6 +286,14 @@ def evaluate_exposure_field(field_key: str, expected: str, observed: str, *, bra
                 "MATCH",
                 100.0,
                 "Tipe alat sesuai setelah mengabaikan label penanda 'Model/Tipe'.",
+            )
+        exp_desc = norm(_strip_textual_model_descriptors(_MODEL_LABEL_RE.sub("", exp)))
+        obs_desc = norm(_strip_textual_model_descriptors(_MODEL_LABEL_RE.sub("", obs)))
+        if exp_desc and exp_desc == obs_desc:
+            return (
+                "MATCH",
+                100.0,
+                "Model alat identik setelah mengabaikan keterangan deskriptif.",
             )
         brand_norm = norm(brand) if brand else ""
         if len(brand_norm) >= 2 and obs_norm == brand_norm + exp_norm:

@@ -238,19 +238,23 @@ def refine_equipment(rows, pages):
         row["observed"] = brand
         row["page"] = p
         row["quote"] = quote
-        expected = _simple(row.get("expected"))
+        expected_raw = _text(row.get("expected"))
+        expected = _simple(expected_raw)
         actual = _simple(brand)
-        if expected and expected == actual:
-            row["status"], row["score"] = "MATCH", 100.0
-            row["note"] = (
-                "Merek unit ditemukan dalam blok alat yang sama dengan model dan nomor seri."
-            )
-        elif expected and actual:
-            row["status"] = "MISMATCH"
-            row["score"] = round(100 * SequenceMatcher(None, expected, actual).ratio(), 1)
-            row["note"] = (
-                "Merek unit berbeda pada blok alat yang terverifikasi oleh model dan nomor seri; periksa sumber."
-            )
+        if expected and actual:
+            from .exposure_hybrid import evaluate_exposure_field
+
+            status, score, note = evaluate_exposure_field("merk_unit", expected_raw, brand)
+            row["status"] = status
+            row["score"] = score
+            if status == "MATCH":
+                row["note"] = note or (
+                    "Merek unit ditemukan dalam blok alat yang sama dengan model dan nomor seri."
+                )
+            else:
+                row["note"] = note or (
+                    "Merek unit berbeda pada blok alat yang terverifikasi oleh model dan nomor seri; periksa sumber."
+                )
     return rows
 
 
