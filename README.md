@@ -101,6 +101,7 @@ untuk aturan responsif dan penimpaan gaya. Metadata warna browser pada
 ```bash
 backend/.venv/bin/python -m pip install -r backend/requirements-dev.txt
 backend/.venv/bin/python backend/scripts/run_checks.py
+backend/.venv/bin/python backend/scripts/run_checks.py --module test_check_runner.py
 backend/.venv/bin/ruff check backend/app backend/engine/src
 backend/.venv/bin/ruff format --check backend/app backend/engine/src
 
@@ -122,10 +123,11 @@ Pemeriksaan ini membangun frontend ke folder sementara, memakai respons API
 sintetis, dan tidak menghubungi backend operasional. Hasil serta cakupan
 perbaikannya dicatat di `anti-slop/audit-001-followup-2026-12-14.md`.
 
-Runner backend memakai penyimpanan sementara, token pengujian, dan proses
-terpisah untuk setiap modul pengujian OCR. Ia tetap mengembalikan kegagalan
-untuk regresi lama yang belum terselesaikan; lihat `docs/CLEANUP.md`.
-Pengujian dengan dokumen lokal yang tidak tersedia dilewati secara eksplisit.
+Runner backend memakai pytest untuk menjalankan kelas unittest maupun fungsi tes,
+dengan penyimpanan sementara dan proses terpisah untuk setiap modul. Kegagalan
+tetap menghasilkan exit code bukan nol; tes yang dilewati dilaporkan beserta
+alasannya. Lihat `docs/TESTING.md` untuk konfigurasi, laporan JSON, batas waktu,
+dan daftar kegagalan yang masih memerlukan pemeriksaan.
 
 Aturan klasifikasi nama berkas berasal dari
 `backend/app/classification_rules.json`, digunakan bersama oleh Python dan
