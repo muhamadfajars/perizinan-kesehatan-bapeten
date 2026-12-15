@@ -155,24 +155,6 @@
   gap: 8px;
 }
 
-.detail-meta-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.detail-meta-chip {
-  display: inline-flex;
-  align-items: center;
-  padding: 2px 8px;
-  border-radius: 6px;
-  font-size: 11.5px;
-  font-weight: 600;
-  background: #f1f5f9;
-  color: #334155;
-  border: 1px solid #e2e8f0;
-}
-
 .detail-compare-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

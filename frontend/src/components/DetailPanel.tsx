@@ -9,7 +9,6 @@ import {
   fieldThresholdLabel,
   fieldStatusCriteria,
   fieldGuardNotice,
-  fieldSourceQuote,
 } from '../lib/protectionDisplay';
 import { isPersonnelInformation } from '../lib/matching';
 import { useModalDialog } from '../hooks/useModalDialog';
@@ -32,8 +31,6 @@ export function DetailPanel({
   const thresholdLabel = fieldThresholdLabel(row);
   const statusCriteria = fieldStatusCriteria(row);
   const guardNotice = fieldGuardNotice(row);
-  const sourceQuote = fieldSourceQuote(row);
-  const pages = [...new Set(row.detail?.pages?.length ? row.detail.pages : row.page ? [row.page] : [])];
   const personName =
     row.detail?.person_name ??
     (section.name.startsWith('Dokumen Personel — ')
@@ -80,11 +77,6 @@ export function DetailPanel({
       </p>
       <div className="detail-status-strip">
         <ScoreBadge status={row.status} />
-        {pages.length > 0 && (
-          <div className="detail-meta-chips">
-            <span className="detail-meta-chip">Halaman {pages.join(', ')}</span>
-          </div>
-        )}
       </div>
       {personnelInformation ? (
         <DataPair label="Informasi dokumen" value={row.observed || 'Tidak tersedia'} />
@@ -100,12 +92,6 @@ export function DetailPanel({
               <span className="detail-compare-value">{row.observed || 'Tidak tersedia'}</span>
             </div>
           </div>
-          {sourceQuote && (
-            <div className="detail-quote-box" aria-label="Kutipan teks sumber">
-              <span className="detail-quote-label">Kutipan teks pada dokumen</span>
-              <blockquote className="detail-quote-text">{sourceQuote}</blockquote>
-            </div>
-          )}
           <div className="detail-metrics-grid">
             <DataPair
               label="Skor kemiripan"
