@@ -401,3 +401,77 @@ export function fieldThresholdLabel(row: MatchRow): string | null {
   }
   return null;
 }
+
+export interface FieldStatusCriteria {
+  tierLabel: string;
+  match: string;
+  review: string;
+  mismatch: string;
+}
+
+export function fieldStatusCriteria(row: MatchRow): FieldStatusCriteria | null {
+  const threshold = fieldThresholdLabel(row);
+  if (!threshold) return null;
+  if (threshold === '100%') {
+    return {
+      tierLabel: 'Tier I',
+      match: '100% (identik setelah penyesuaian format)',
+      review:
+        'Awalan nomor dokumen sama namun akhiran berbeda, tipe alat tertulis sebagian, perbedaan karakter pindaian (0/O, 1/I), atau belum terbaca',
+      mismatch: '< 100% (perbedaan huruf/angka di luar pengecualian di atas)',
+    };
+  }
+  if (threshold === '≥ 90%') {
+    return {
+      tierLabel: 'Tier II',
+      match: '≥ 90% (atau setara sesuai aturan gelar/profesi)',
+      review: '65% – 89,9% (atau bila ada aturan verifikasi khusus yang terpicu)',
+      mismatch: '< 65%',
+    };
+  }
+  if (threshold === '≥ 85%') {
+    return {
+      tierLabel: 'Tier III',
+      match: '≥ 85% (dan identitas utama sesuai)',
+      review: '60% – 84,9% (atau bila ada aturan verifikasi khusus yang terpicu)',
+      mismatch: '< 60%',
+    };
+  }
+  return null;
+}
+
+export function fieldGuardNotice(row: MatchRow): string | null {
+  if (row.status !== 'REVIEW') return null;
+  const threshold = fieldThresholdLabel(row);
+  if (
+    row.score != null &&
+    ((threshold === '≥ 85%' && row.score >= 85) || (threshold === '≥ 90%' && row.score >= 90))
+  ) {
+    return 'Status ditahan ke REVIEW meskipun skor tinggi karena terdapat aturan verifikasi khusus (misalnya perbedaan huruf pada kata identitas atau karakter rawan pindaian) yang perlu dipastikan di dokumen asli.';
+  }
+  if (
+    row.score == null &&
+    /identitas|generik|spesifik|homoglyph|0\/o|1\/i/i.test(row.note || '')
+  ) {
+    return 'Status ditahan oleh penjaga (guard) verifikasi agar identitas spesifik dipastikan langsung pada dokumen sumber.';
+  }
+  return null;
+}
+
+export function fieldSourceMethodLabel(row: MatchRow): string | null {
+  const method = String(row.detail?.method ?? '').toLowerCase();
+  if (!method) return null;
+  if (method.includes('ocr') || method.includes('vision')) return 'Pindaian Gambar (OCR)';
+  if (method.includes('llm')) return 'Pembacaan Cerdas';
+  if (method.includes('layout') || method.includes('rule') || method.includes('deterministic')) {
+    return 'Teks Dokumen';
+  }
+  return 'Pembacaan Otomatis';
+}
+
+export function fieldSourceQuote(row: MatchRow): string | null {
+  const direct = (row.quote ?? '').trim();
+  if (direct && direct !== '—') return direct;
+  const evQuote = row.detail?.evidence?.find((e) => e.quote && e.quote.trim() !== '—')?.quote?.trim();
+  return evQuote || null;
+}

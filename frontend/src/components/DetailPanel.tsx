@@ -3,7 +3,14 @@ import { matchingSectionTitle } from '../lib/matchingDisplay';
 import type { MatchRow, MatchSection } from '../types/models';
 import { FieldSourceEvidence } from './FieldSourceEvidence';
 import { DataPair, ScoreBadge } from './Common';
-import { protectionFieldLabel, fieldExplanation, fieldThresholdLabel } from '../lib/protectionDisplay';
+import {
+  protectionFieldLabel,
+  fieldExplanation,
+  fieldThresholdLabel,
+  fieldStatusCriteria,
+  fieldGuardNotice,
+  fieldSourceQuote,
+} from '../lib/protectionDisplay';
 import { isPersonnelInformation } from '../lib/matching';
 import { useModalDialog } from '../hooks/useModalDialog';
 
@@ -23,6 +30,10 @@ export function DetailPanel({
   const { row, section } = selected;
   const personnelInformation = row.detail?.type === 'personnel' && isPersonnelInformation(row);
   const thresholdLabel = fieldThresholdLabel(row);
+  const statusCriteria = fieldStatusCriteria(row);
+  const guardNotice = fieldGuardNotice(row);
+  const sourceQuote = fieldSourceQuote(row);
+  const pages = [...new Set(row.detail?.pages?.length ? row.detail.pages : row.page ? [row.page] : [])];
   const personName =
     row.detail?.person_name ??
     (section.name.startsWith('Dokumen Personel — ')
@@ -51,7 +62,7 @@ export function DetailPanel({
       }}
     >
       <div className="detail-panel-header">
-        <span className="eyebrow">DETAIL BUKTI</span>
+        <span className="eyebrow">RINCIAN EVALUASI FIELD</span>
         <button className="icon-button" type="button" onClick={close} aria-label="Tutup detail" autoFocus>
           <X size={20} />
         </button>
@@ -67,24 +78,71 @@ export function DetailPanel({
         {[row.detail?.source_label, row.detail?.source_filename].filter(Boolean).join(' · ') ||
           matchingSectionTitle(section)}
       </p>
-      <ScoreBadge status={row.status} />
+      <div className="detail-status-strip">
+        <ScoreBadge status={row.status} />
+        {pages.length > 0 && (
+          <div className="detail-meta-chips">
+            <span className="detail-meta-chip">Halaman {pages.join(', ')}</span>
+          </div>
+        )}
+      </div>
       {personnelInformation ? (
         <DataPair label="Informasi dokumen" value={row.observed || 'Tidak tersedia'} />
       ) : (
         <>
-          <DataPair label="Acuan dari formulir" value={row.expected || 'Tidak tersedia'} />
-          <DataPair label="Hasil pembacaan dokumen" value={row.observed || 'Tidak tersedia'} />
-          <DataPair
-            label="Kemiripan karakter / skor field"
-            value={row.score == null ? 'Tidak tersedia' : `${row.score}%`}
-          />
-          {thresholdLabel && <DataPair label="Ambang batas (threshold)" value={thresholdLabel} />}
+          <div className="detail-compare-grid" aria-label="Perbandingan nilai formulir dan dokumen">
+            <div className="detail-compare-card">
+              <span className="detail-compare-label">Acuan Formulir</span>
+              <span className="detail-compare-value">{row.expected || 'Tidak tersedia'}</span>
+            </div>
+            <div className="detail-compare-card">
+              <span className="detail-compare-label">Hasil Dokumen</span>
+              <span className="detail-compare-value">{row.observed || 'Tidak tersedia'}</span>
+            </div>
+          </div>
+          {sourceQuote && (
+            <div className="detail-quote-box" aria-label="Kutipan teks sumber">
+              <span className="detail-quote-label">Kutipan teks pada dokumen</span>
+              <blockquote className="detail-quote-text">{sourceQuote}</blockquote>
+            </div>
+          )}
+          <div className="detail-metrics-grid">
+            <DataPair
+              label="Skor kemiripan"
+              value={row.score == null ? 'Tidak tersedia' : `${row.score}%`}
+            />
+            {thresholdLabel && <DataPair label="Ambang batas (threshold)" value={thresholdLabel} />}
+          </div>
         </>
       )}
       <div className="detail-note" aria-label="Alasan hasil">
         <Info size={17} />
-        {fieldExplanation(row)}
+        <div className="detail-note-body">
+          <span>{fieldExplanation(row)}</span>
+          {guardNotice && <span className="detail-guard-notice">{guardNotice}</span>}
+        </div>
       </div>
+      {statusCriteria && (
+        <div className="detail-criteria" aria-label="Kriteria status field">
+          <div className="detail-criteria-title">
+            Kriteria Status Field ({statusCriteria.tierLabel})
+          </div>
+          <ul className="detail-criteria-list">
+            <li>
+              <span className="detail-criteria-badge is-match">MATCH</span>
+              <span>{statusCriteria.match}</span>
+            </li>
+            <li>
+              <span className="detail-criteria-badge is-review">REVIEW</span>
+              <span>{statusCriteria.review}</span>
+            </li>
+            <li>
+              <span className="detail-criteria-badge is-mismatch">MISMATCH</span>
+              <span>{statusCriteria.mismatch}</span>
+            </li>
+          </ul>
+        </div>
+      )}
       <div className="detail-divider" />
       <FieldSourceEvidence
         key={row.id}

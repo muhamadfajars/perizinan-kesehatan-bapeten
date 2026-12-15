@@ -82,6 +82,7 @@ export type MatchRow = {
     pages?: number[];
     heading?: string;
     threshold?: string;
+    method?: string;
     frequencies?: string[];
     parameters?: string[];
     shared_document?: boolean;

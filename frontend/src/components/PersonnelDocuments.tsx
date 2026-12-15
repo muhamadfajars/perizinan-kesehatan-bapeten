@@ -129,7 +129,7 @@ export function PersonnelDocuments({
 
   const visibleRows = rows.filter((r) => r.field !== 'Jenis Dokumen');
 
-  // Collect document-level info rows (e.g. Periode Pemakaian, Pengesahan) and known owners per doc key
+  // Collect known owners per doc key from ALL section rows (so filtering doesn't orphan collective docs)
   const sharedDocInfoByDocKey = new Map<string, MatchRow[]>();
   const docOwnersByDocKey = new Map<string, Set<string>>();
   const getDocKey = (row: MatchRow) => {
@@ -141,7 +141,8 @@ export function PersonnelDocuments({
     row.detail?.person_id ||
     normalizePersonKey(row.detail?.person_name || (row.field === 'Nama' ? row.observed : ''));
 
-  for (const row of visibleRows) {
+  for (const row of section.rows) {
+    if (row.field === 'Jenis Dokumen' || row.field === 'Catatan pembacaan') continue;
     const key = getDocKey(row);
     const pid = getRowPid(row);
     if (pid) {
@@ -149,17 +150,25 @@ export function PersonnelDocuments({
       owners.add(pid);
       docOwnersByDocKey.set(key, owners);
     }
+  }
+
+  for (const row of visibleRows) {
     if (!isPersonnelInformation(row)) continue;
-    if (row.field === 'Periode Pemakaian') {
+    const key = getDocKey(row);
+    if (
+      row.field === 'Periode Pemakaian' ||
+      row.field === 'Pengesahan' ||
+      row.detail?.group === 'Pengesahan'
+    ) {
       sharedDocInfoByDocKey.set(key, [...(sharedDocInfoByDocKey.get(key) ?? []), row]);
     }
   }
 
   const roster: PersonnelRosterEntry[] = section.personnel_roster ?? [];
+  const rosterIds = new Set(roster.map((p) => p.person_id));
   const rowsByPersonId = new Map<string, MatchRow[]>();
   const unmappedRows: MatchRow[] = [];
 
-  const rosterIds = new Set(roster.map((p) => p.person_id));
   for (const row of visibleRows) {
     const pid = getRowPid(row);
     if (pid) {
@@ -170,9 +179,15 @@ export function PersonnelDocuments({
     const docOwners = docOwnersByDocKey.get(key);
     if (docOwners && docOwners.size > 0) {
       if (isPersonnelInformation(row)) {
-        // Already attached to each owner via sharedDocInfoByDocKey; ensure it's present there
         if (!sharedDocInfoByDocKey.has(key)) {
           sharedDocInfoByDocKey.set(key, [row]);
+        }
+        // Ensure filtered views still attach this shared info row to each mapped owner
+        for (const ownerPid of docOwners) {
+          const existing = rowsByPersonId.get(ownerPid) ?? [];
+          if (!existing.some((r) => getDocKey(r) === key)) {
+            rowsByPersonId.set(ownerPid, [...existing, row]);
+          }
         }
         continue;
       }
