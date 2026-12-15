@@ -27,12 +27,13 @@ _ELECTRICAL_RATING_SUFFIX_RE = re.compile(
 
 _HOUSING_SCOPE_RE = re.compile(
     r"(?:TU[BD]E\s*(?:HOUSING|CONTAINER)|HOUSING\s+ASSEMBLY|WADAH\s+TABUNG|"
-    r"ASSEMBLY\s+SERIAL|UNIT\s*#|UNIT\s+MODEL|X[- ]?RAY\s+TU[BD]E\s+ASSEMBLY)",
+    r"ASSEMBLY\s+SERIAL|UNIT\s*[#:]|UNIT\s+MODEL|X[- ]?RAY\s+TU[BD]E\s+ASSEMBLY|"
+    r"^\s*UNIT(?:\s+[A-Z0-9\-]{3,})?\s*$)",
     re.IGNORECASE,
 )
 _INSERT_SCOPE_RE = re.compile(
-    r"(?:INSERT(?:ION)?\s*TU[BD][EI]|INSERT\s*#|INSERT\s+(?:MODEL|TYPE|SERIAL|NO)|"
-    r"TABUNG\s+INSERSI|管芯|\bINSERT\s+[A-Z]\d{2,})",
+    r"(?:INSERT(?:ION)?\s*TU[BD][EI]|INSERT\s*[#:]|INSERT\s+(?:MODEL|TYPE|SERIAL|NO)|"
+    r"TABUNG\s+INSERSI|管芯|\bINSERT\s+[A-Z0-9\-]{3,}\b|^\s*INSERT\s*$)",
     re.IGNORECASE,
 )
 _BARE_SERIAL_TOKEN_RE = re.compile(r"\b([A-Z0-9]{2,}[0-9][A-Z0-9\-]{2,})\b")
@@ -194,9 +195,11 @@ def _detect_tube_housing_vs_insert_serial(expected, page_data):
 
     if not (has_insert_marker and has_housing_marker):
         return None
-    if expected_compact in insert_serials or expected_compact in ambiguous_column_serials:
+    if expected_compact in insert_serials:
         return None
     if expected_compact not in housing_serials:
+        return None
+    if expected_compact in ambiguous_column_serials and expected_compact not in housing_serials:
         return None
 
     metadata = get_source_metadata(page_data)

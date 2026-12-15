@@ -147,6 +147,7 @@ def _label_group(documents, app, ref, prefetched_pages=None):
                 if not eq_for_vis or (
                     (eq_for_vis.get(fk) or "").strip()
                     and ((cur_after.get(sec) or {}).get(k) or {}).get("status") != "MATCH"
+                    and not ((cur_after.get(sec) or {}).get(k) or {}).get("housing_conflict")
                 )
             }
             before_vis = sum(len(p.get("ocr") or []) for p in pages)
@@ -157,7 +158,11 @@ def _label_group(documents, app, ref, prefetched_pages=None):
                 vis_res = auto_match_equipment(pages, equipments)
                 vis_cur = vis_res.get("match") or vis_res.get("suggested_match") or {}
                 vis_matches = (vis_cur.get("summary") or {}).get("match", 0)
-                if (
+                cur_tube_conflict = bool(((cur_after.get("tabung") or {}).get("serial_number") or {}).get("housing_conflict"))
+                vis_tube_sn = ((vis_cur.get("tabung") or {}).get("serial_number") or {})
+                if cur_tube_conflict and vis_tube_sn.get("status") == "MATCH" and not vis_tube_sn.get("housing_conflict"):
+                    pass
+                elif (
                     vis_res.get("status") == "AUTO_SELECTED",
                     vis_matches,
                     vis_res.get("best_score", 0),
