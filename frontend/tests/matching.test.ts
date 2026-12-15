@@ -61,10 +61,11 @@ test('personnel expiry reviews do not reduce identity matching percentage', () =
   const totals = matchingTotals([data]);
   assert.equal(totals.percentage, 100);
   assert.equal(totals.compared, 1);
-  assert.equal(totals.info, 2);
+  assert.equal(totals.review, 1);
+  assert.equal(totals.info, 1);
   assert.equal(totals.total, 3);
   data.rows[0].status = 'REVIEW';
-  assert.equal(matchingTotals([data]).review, 1);
+  assert.equal(matchingTotals([data]).review, 2);
   assert.equal(matchingTotals([data]).percentage, 0);
 });
 
