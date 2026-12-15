@@ -23,10 +23,13 @@ export function useUploadIntake(options: Options) {
   latest.current = options;
   const queue = useRef(Promise.resolve());
   const generation = useRef(0);
+  const classifications = useRef(new Set<AbortController>());
   const intakeBusyRef = useRef(0);
   const [intaking, setIntaking] = useState(false);
   const cancelIntake = useCallback(() => {
     generation.current++;
+    for (const controller of classifications.current) controller.abort();
+    classifications.current.clear();
   }, []);
   useEffect(() => cancelIntake, [cancelIntake]);
 
@@ -134,18 +137,32 @@ export function useUploadIntake(options: Options) {
 
   const handleBatchFiles = useCallback(
     async (files: FileList | File[] | null) => {
+      const version = generation.current;
       const pending = await acceptFiles(files);
+      if (version !== generation.current || !pending.length) return;
+      const controller = new AbortController();
+      classifications.current.add(controller);
+      const active = () => version === generation.current && !controller.signal.aborted;
       let cursor = 0;
       const worker = async () => {
-        while (cursor < pending.length) {
+        while (active() && cursor < pending.length) {
           const item = pending[cursor++];
-          const res = await classifyFile(item.file!);
+          if (!latest.current.items.some((current) => current.id === item.id && current.isClassifying))
+            continue;
+          const res = await classifyFile(item.file!, controller.signal);
+          if (!active()) return;
           latest.current.setItems((current) =>
-            current.map((it) => (it.id === item.id ? applyClassification(it, res) : it)),
+            active() ? current.map((it) => (it.id === item.id ? applyClassification(it, res) : it)) : current,
           );
         }
       };
-      await Promise.all([worker(), worker()]);
+      try {
+        await Promise.all([worker(), worker()]);
+      } catch (error) {
+        if (!controller.signal.aborted) throw error;
+      } finally {
+        classifications.current.delete(controller);
+      }
     },
     [acceptFiles],
   );

@@ -122,14 +122,27 @@ export type ClassifyResponse = {
   reason: string;
   confidence: number;
 };
-export function classifyFile(file: File) {
+export async function classifyFile(file: File, signal?: AbortSignal) {
+  const controller = new AbortController();
+  const abort = () => controller.abort(signal?.reason);
+  if (signal?.aborted) abort();
+  else signal?.addEventListener('abort', abort, { once: true });
+  const timer = window.setTimeout(
+    () => controller.abort(new DOMException('signal timed out', 'TimeoutError')),
+    90000,
+  );
   const data = new FormData();
   data.append('file', file);
-  return request<ClassifyResponse>('/api/v1/classify', {
-    method: 'POST',
-    body: data,
-    signal: AbortSignal.timeout(90000),
-  });
+  try {
+    return await request<ClassifyResponse>('/api/v1/classify', {
+      method: 'POST',
+      body: data,
+      signal: controller.signal,
+    });
+  } finally {
+    window.clearTimeout(timer);
+    signal?.removeEventListener('abort', abort);
+  }
 }
 export function deleteFile(aid: string, did: string) {
   return request<{ deleted: boolean }>(`/api/v1/applications/${aid}/documents/${did}`, { method: 'DELETE' });

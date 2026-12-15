@@ -23,7 +23,7 @@ after(async () => {
   await server?.close();
 });
 
-async function fixture({ insecure = false, result = false, search } = {}) {
+async function fixture({ insecure = false, result = false, search, classify } = {}) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   const aid = randomUUID();
   if (insecure) await context.addInitScript(() => Object.defineProperty(window, 'crypto', { value: {} }));
@@ -33,6 +33,7 @@ async function fixture({ insecure = false, result = false, search } = {}) {
   page.on('pageerror', (error) => errors.push(error.message));
   await page.route('**/api/v1/**', async (route) => {
     const path = new URL(route.request().url()).pathname;
+    if (path.endsWith('/classify') && classify) return classify(route);
     if (path.endsWith('/classify'))
       return route.fulfill({
         json: { category: 'label', layer: 2, confidence: 1, reason: 'Synthetic classification' },
@@ -188,6 +189,263 @@ test('manual intake uses content identity and clearing cancels a pending read', 
     await context.close();
   }
 });
+
+async function recordClassifications(page, ignoreAbort = false) {
+  await page.evaluate((ignoreAbort) => {
+    const fetch = window.fetch;
+    window.classifications = [];
+    window.fetch = (input, options) => {
+      if (String(input).endsWith('/classify')) {
+        window.classifications.push({ filename: options.body.get('file').name, signal: options.signal });
+        if (ignoreAbort) return fetch(input, { ...options, signal: undefined });
+      }
+      return fetch(input, options);
+    };
+  }, ignoreAbort);
+}
+
+async function classificationSnapshot(page) {
+  await page.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+  );
+  return page.evaluate(() =>
+    window.classifications.map(({ filename, signal }) => ({ filename, aborted: signal.aborted })),
+  );
+}
+
+test(
+  'clearing cancels active classification requests and a new batch still completes',
+  { timeout: 30000 },
+  async () => {
+    const requests = [];
+    const { context, page } = await fixture({
+      classify: (route) => {
+        requests.push(route);
+      },
+    });
+    try {
+      await recordClassifications(page);
+      await page
+        .getByRole('navigation', { name: 'Navigasi utama' })
+        .getByRole('button', { name: 'Upload Dokumen', exact: true })
+        .click();
+      const input = page.locator('#upload input[type="file"]').first();
+      const prefix = randomUUID();
+      await input.setInputFiles(
+        Array.from({ length: 5 }, (_, index) => ({
+          name: `${prefix}-${index}.bmp`,
+          mimeType: 'image/bmp',
+          buffer: randomBytes(64 + index),
+        })),
+      );
+      await page.waitForFunction(() => window.classifications.length === 2);
+      page.once('dialog', (dialog) => dialog.accept());
+      await page.getByRole('button', { name: 'Kosongkan', exact: true }).click();
+      await page.waitForFunction(() => window.classifications.every(({ signal }) => signal.aborted));
+      const fresh = randomUUID() + '.bmp';
+      const response = page.waitForRequest(
+        (request) => request.url().endsWith('/classify') && request.postData()?.includes(fresh),
+      );
+      await input.setInputFiles({ name: fresh, mimeType: 'image/bmp', buffer: randomBytes(80) });
+      await response;
+      await page.waitForFunction(() => window.classifications.length === 3);
+      await requests[2].fulfill({
+        json: { category: 'label', layer: 2, confidence: 1, reason: 'Verified new batch' },
+      });
+      await page.getByText('Mengenali 1 dokumen…', { exact: true }).waitFor({ state: 'hidden' });
+      assert.deepEqual(await classificationSnapshot(page), [
+        { filename: `${prefix}-0.bmp`, aborted: true },
+        { filename: `${prefix}-1.bmp`, aborted: true },
+        { filename: fresh, aborted: false },
+      ]);
+      assert.equal(await page.locator('#upload .delete-icon').count(), 1);
+      assert.equal(await page.getByRole('button', { name: `Hapus ${fresh}`, exact: true }).count(), 1);
+      assert.match(
+        await page.locator('#upload .table-category-select').first().innerText(),
+        /Label Unit dan Tabung/,
+      );
+    } finally {
+      await context.close();
+    }
+  },
+);
+
+test(
+  'late classification responses cannot restart a cleared or reset batch',
+  { timeout: 45000 },
+  async () => {
+    for (const action of ['clear', 'reset']) {
+      const requests = [];
+      const { context, page } = await fixture({
+        classify: (route) => {
+          requests.push(route);
+        },
+      });
+      try {
+        await recordClassifications(page, true);
+        const nav = page.getByRole('navigation', { name: 'Navigasi utama' });
+        await nav.getByRole('button', { name: 'Upload Dokumen', exact: true }).click();
+        const prefix = randomUUID();
+        const input = page.locator('#upload input[type="file"]').first();
+        await input.setInputFiles(
+          Array.from({ length: 4 }, (_, index) => ({
+            name: `${prefix}-${index}.bmp`,
+            mimeType: 'image/bmp',
+            buffer: randomBytes(91 + index),
+          })),
+        );
+        await page.waitForFunction(() => window.classifications.length === 2);
+        if (action === 'clear') {
+          page.once('dialog', (dialog) => dialog.accept());
+          await page.getByRole('button', { name: 'Kosongkan', exact: true }).click();
+        } else {
+          await nav.getByRole('button', { name: 'Dashboard', exact: true }).click();
+          await page.getByRole('button', { name: 'Mulai Evaluasi Baru', exact: true }).click();
+          await page
+            .getByRole('dialog', { name: 'Mulai evaluasi baru?', exact: true })
+            .getByRole('button', { name: 'Mulai Evaluasi Baru', exact: true })
+            .click();
+        }
+        const fresh = randomUUID() + '.bmp';
+        const sent = page.waitForRequest(
+          (request) => request.url().endsWith('/classify') && request.postData()?.includes(fresh),
+        );
+        await input.setInputFiles({ name: fresh, mimeType: 'image/bmp', buffer: randomBytes(120) });
+        await sent;
+        await page.waitForFunction(() => window.classifications.length === 3);
+        await requests[2].fulfill({
+          json: { category: 'label', layer: 2, confidence: 1, reason: 'New batch' },
+        });
+        await requests[0].fulfill({
+          json: { category: 'proteksi', layer: 2, confidence: 1, reason: 'Late old batch' },
+        });
+        await requests[1].fulfill({
+          json: { category: 'unknown', layer: 0, confidence: 0, reason: 'Late old failure' },
+        });
+        const snapshot = await classificationSnapshot(page);
+        assert.equal(snapshot.length, 3);
+        assert.equal(
+          snapshot.slice(0, 2).every((item) => item.aborted),
+          true,
+        );
+        assert.equal(await page.locator('#upload .delete-icon').count(), 1);
+        assert.match(
+          await page.locator('#upload .table-category-select').first().innerText(),
+          /Label Unit dan Tabung/,
+        );
+      } finally {
+        await context.close();
+      }
+    }
+  },
+);
+
+test(
+  'dismissing clear preserves work; removed queued items are skipped and server failures still require review',
+  { timeout: 30000 },
+  async () => {
+    const requests = [];
+    const { context, page } = await fixture({
+      classify: (route) => {
+        requests.push(route);
+      },
+    });
+    try {
+      await recordClassifications(page);
+      await page
+        .getByRole('navigation', { name: 'Navigasi utama' })
+        .getByRole('button', { name: 'Upload Dokumen', exact: true })
+        .click();
+      const names = Array.from({ length: 4 }, () => randomUUID() + '.bmp');
+      await page
+        .locator('#upload input[type="file"]')
+        .first()
+        .setInputFiles(
+          names.map((name, index) => ({ name, mimeType: 'image/bmp', buffer: randomBytes(141 + index) })),
+        );
+      await page.waitForFunction(() => window.classifications.length === 2);
+      page.once('dialog', (dialog) => dialog.dismiss());
+      await page.getByRole('button', { name: 'Kosongkan', exact: true }).click();
+      assert.equal(
+        (await classificationSnapshot(page)).every((item) => !item.aborted),
+        true,
+      );
+      await page.getByRole('button', { name: `Hapus ${names[2]}`, exact: true }).click();
+      const sent = page.waitForRequest(
+        (request) => request.url().endsWith('/classify') && request.postData()?.includes(names[3]),
+      );
+      await requests[0].fulfill({
+        json: {
+          category: 'label',
+          layer: 2,
+          confidence: 1,
+          extra_categories: [{ category: 'fungsi' }],
+          reason: 'Verified content',
+        },
+      });
+      await sent;
+      await requests[1].fulfill({ status: 503, json: { detail: 'Synthetic classification failure' } });
+      await requests[2].fulfill({
+        json: { category: 'paparan', layer: 2, confidence: 1, reason: 'Verified content' },
+      });
+      await page.waitForFunction(() => !document.querySelector('#upload .tiny-counter'));
+      const snapshot = await classificationSnapshot(page);
+      assert.deepEqual(
+        snapshot.map((item) => item.filename),
+        [names[0], names[1], names[3]],
+      );
+      assert.equal(
+        snapshot.every((item) => !item.aborted),
+        true,
+      );
+      assert.equal(await page.locator('#upload .delete-icon').count(), 3);
+      const rows = page.locator('#upload tbody tr');
+      assert.match(await rows.filter({ hasText: names[0] }).innerText(), /Label Unit dan Tabung/);
+      assert.match(await rows.filter({ hasText: names[0] }).innerText(), /Uji Fungsi/);
+      assert.match(await rows.filter({ hasText: names[1] }).innerText(), /Perlu Pilih Kategori/);
+      assert.match(await rows.filter({ hasText: names[3] }).innerText(), /Paparan/);
+    } finally {
+      await context.close();
+    }
+  },
+);
+
+test(
+  'classification timeout still aborts transport and leaves the file available for manual categorization',
+  { timeout: 30000 },
+  async () => {
+    const { context, page } = await fixture({ classify: () => {} });
+    try {
+      await recordClassifications(page);
+      await page.evaluate(() => {
+        const schedule = window.setTimeout;
+        window.setTimeout = (callback, delay, ...args) =>
+          schedule(callback, delay === 90000 ? 0 : delay, ...args);
+      });
+      await page
+        .getByRole('navigation', { name: 'Navigasi utama' })
+        .getByRole('button', { name: 'Upload Dokumen', exact: true })
+        .click();
+      const filename = randomUUID() + '.bmp';
+      await page
+        .locator('#upload input[type="file"]')
+        .first()
+        .setInputFiles({ name: filename, mimeType: 'image/bmp', buffer: randomBytes(161) });
+      await page.waitForFunction(
+        () => window.classifications.length === 1 && window.classifications[0].signal.aborted,
+      );
+      await page.waitForFunction(() => !document.querySelector('#upload .tiny-counter'));
+      assert.equal(await page.evaluate(() => window.classifications[0].signal.reason.name), 'TimeoutError');
+      assert.equal(await page.getByRole('button', { name: `Hapus ${filename}`, exact: true }).count(), 1);
+      assert.match(
+        await page.locator('#upload .table-category-select').first().innerText(),
+        /Perlu Pilih Kategori/,
+      );
+    } finally {
+      await context.close();
+    }
+  },
+);
 
 test('search ignores delayed responses after editing, closing, or replacing the query and recovers from errors', async () => {
   const routes = new Map();

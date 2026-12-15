@@ -55,10 +55,10 @@ export function classifyByFilename(filename: string): ClassificationResult | nul
     : null;
 }
 
-export async function classifyFile(file: File): Promise<ClassificationResult> {
+export async function classifyFile(file: File, signal?: AbortSignal): Promise<ClassificationResult> {
   // Filename hints are provisional: verify every automatic upload against content.
   try {
-    const res = await apiClassifyFile(file);
+    const res = await apiClassifyFile(file, signal);
     return {
       category: (res.category as CategoryId) || 'unknown',
       subtype: res.subtype,
@@ -71,6 +71,7 @@ export async function classifyFile(file: File): Promise<ClassificationResult> {
       confidence: res.confidence ?? 0,
     };
   } catch (err) {
+    if (signal?.aborted) throw err;
     return {
       category: 'unknown',
       layer: 0,
