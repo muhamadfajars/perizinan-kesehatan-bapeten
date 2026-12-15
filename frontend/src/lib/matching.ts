@@ -42,17 +42,27 @@ export function sortMatchingSections(sections: readonly MatchSection[]): MatchSe
 
 export function matchingTotals(sections: MatchSection[]) {
   const allRows = sections.flatMap((x) =>
-    x.rows.filter((r) => x.category !== 'personel' || r.field !== 'Jenis Dokumen'),
+    x.rows.filter(
+      (r) =>
+        r.field !== 'Catatan pembacaan' &&
+        (x.category !== 'personel' || r.field !== 'Jenis Dokumen'),
+    ),
   );
-  const rows = sections.flatMap((x) =>
-    x.rows.filter((r) => x.category !== 'personel' || !isPersonnelInformation(r)),
+  const comparedRows = sections.flatMap((x) =>
+    x.rows.filter(
+      (r) =>
+        r.field !== 'Catatan pembacaan' &&
+        (x.category !== 'personel' || !isPersonnelInformation(r)),
+    ),
   );
-  const match = rows.filter((x) => x.status === 'MATCH').length;
-  const review = rows.filter((x) => x.status === 'REVIEW').length;
-  const mismatch = rows.filter((x) => x.status === 'MISMATCH').length;
-  const missing = rows.filter((x) => x.status === 'MISSING').length;
-  const info = allRows.length - rows.filter((x) => x.status !== 'INFO').length;
-  const compared = rows.filter((x) => x.status !== 'INFO').length;
+  const match = comparedRows.filter((x) => x.status === 'MATCH').length;
+  const review = allRows.filter((x) => x.status === 'REVIEW').length;
+  const extraInfoReviews = review - comparedRows.filter((x) => x.status === 'REVIEW').length;
+  const mismatch = comparedRows.filter((x) => x.status === 'MISMATCH').length;
+  const missing = comparedRows.filter((x) => x.status === 'MISSING').length;
+  const info =
+    allRows.length - comparedRows.filter((x) => x.status !== 'INFO').length - extraInfoReviews;
+  const compared = comparedRows.filter((x) => x.status !== 'INFO').length;
   return {
     match,
     review,
