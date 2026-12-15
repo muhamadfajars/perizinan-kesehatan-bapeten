@@ -21,7 +21,7 @@ export const CATEGORIES: DocumentCategory[] = [
   },
   {
     id: 'perawatan',
-    name: 'Program Perawatan',
+    name: 'Dokumen Program Perawatan',
     icon: 'wrench',
     description: 'Program perawatan pesawat sinar-X',
   },
@@ -79,6 +79,12 @@ export const CATEGORIES: DocumentCategory[] = [
     name: 'Uji Kebocoran Tabung',
     icon: 'activity',
     description: 'Fasilitas, alamat, peralatan, pengesahan',
+  },
+  {
+    id: 'kalibrasi',
+    name: 'Sertifikat Kalibrasi Alat Ukur Radiasi',
+    icon: 'filecheck',
+    description: 'Identitas alat ukur radiasi, instansi, dan alamat',
   },
 ];
 

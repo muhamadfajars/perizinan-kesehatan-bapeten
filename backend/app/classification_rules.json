@@ -73,6 +73,11 @@
       "subtype": null
     },
     {
+      "pattern": "sertifikat[\\s_-]*kalibrasi|kalibrasi[\\s_-]*(?:alat[\\s_-]*ukur|dosimeter|surveymeter)|calibration[\\s_-]*certificate",
+      "category": "kalibrasi",
+      "subtype": null
+    },
+    {
       "pattern": "uji[\\s_-]*fungsi|ujifungsi|acceptance[\\s_-]*test|accepatance|caf\\b|bauf\\b|bast\\b|service[\\s_-]*report|installation.*record|installation.*verification",
       "category": "fungsi",
       "subtype": null

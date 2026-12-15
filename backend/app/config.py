@@ -28,6 +28,7 @@ CATEGORIES = {
     "kesesuaian",
     "paparan",
     "kebocoran",
+    "kalibrasi",
 }
 EXT = {".pdf", ".png", ".jpg", ".jpeg", ".bmp", ".webp", ".tif", ".tiff", ".docx"}
 MAX_FILE = int(os.environ.get("BAPETEN_MAX_FILE_MB", "40")) * 1024 * 1024

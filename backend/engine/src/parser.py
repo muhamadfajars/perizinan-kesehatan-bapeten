@@ -12,6 +12,8 @@ from .extraction.technical_tables import (
     parse_equipment_table,
     is_equipment_continuation_table,
     parse_equipment_continuation_table,
+    is_radiation_instrument_table,
+    parse_radiation_instrument_table,
 )
 
 
@@ -28,6 +30,7 @@ def parse_application(pdf_path):
         "general": extract_general_info(full_text),
         "personnel": [],
         "equipment": [],
+        "radiation_instruments": [],
     }
     from .extraction.form_administration import (
         extract_administration,
@@ -74,6 +77,11 @@ def parse_application(pdf_path):
 
                 if is_equipment_continuation_table(table):
                     result["equipment"].extend(parse_equipment_continuation_table(table))
+
+                    continue
+
+                if is_radiation_instrument_table(table):
+                    result["radiation_instruments"].extend(parse_radiation_instrument_table(table))
 
                     continue
 

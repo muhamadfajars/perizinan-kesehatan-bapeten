@@ -36,7 +36,7 @@ export function SectionTopicSplitView({
       ? 'Program Proteksi'
       : category === 'manajemen'
         ? 'Sistem Manajemen'
-        : 'Program Perawatan';
+        : 'Dokumen Program Perawatan';
   const comparisonTabs = tabs.filter((tab) => (tab.group ?? (tab.key === 'perbandingan' ? 'comparison' : 'content')) === 'comparison');
   const contentTabs = tabs.filter((tab) => (tab.group ?? (tab.key === 'perbandingan' ? 'comparison' : 'content')) === 'content');
 

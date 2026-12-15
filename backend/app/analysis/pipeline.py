@@ -93,6 +93,8 @@ def analyze_application(aid, progress):
     label_pass_timings = []
     label_documents = [d for d in supports if d["category"] == "label"]
     label_index = next((i for i, d in enumerate(supports) if d["category"] == "label"), None)
+    kalibrasi_documents = [d for d in supports if d["category"] == "kalibrasi"]
+    kalibrasi_index = next((i for i, d in enumerate(supports) if d["category"] == "kalibrasi"), None)
     label_key = None
     label_cached = None
     if label_documents:
@@ -116,6 +118,8 @@ def analyze_application(aid, progress):
         if d["category"] == "label":
             if label_cached is None and index == label_index:
                 label_futures[label_parallel_future] = (index, d)
+            continue
+        if d["category"] == "kalibrasi":
             continue
         key = performance.cache_key(d, r_digest, source_digest)
         fut = pool.submit(performance.process_support, d, application, reference, key)
@@ -321,6 +325,41 @@ def analyze_application(aid, progress):
             )
     if label_coordinator is not None:
         label_coordinator.shutdown(wait=True)
+    if kalibrasi_documents and kalibrasi_index is not None:
+        kal_started = time.perf_counter()
+        try:
+            from .calibration import _kalibrasi_group
+
+            kal_rows = _kalibrasi_group(kalibrasi_documents, application, reference)
+            completed[kalibrasi_index] = {
+                "id": kalibrasi_documents[0]["id"],
+                "category": "kalibrasi",
+                "name": NAMES["kalibrasi"]
+                + (f" · {len(kalibrasi_documents)} file" if len(kalibrasi_documents) > 1 else ""),
+                "document_id": kalibrasi_documents[0]["id"],
+                "source_documents": [
+                    {"id": d["id"], "filename": d["filename"]} for d in kalibrasi_documents
+                ],
+                "rows": kal_rows,
+                "info": "Matching gabungan Sertifikat Kalibrasi Alat Ukur Radiasi",
+            }
+            timings.append(
+                {
+                    "category": "kalibrasi",
+                    "filename": " + ".join(d["filename"] for d in kalibrasi_documents),
+                    "seconds": round(time.perf_counter() - kal_started, 2),
+                    "cache_hit": False,
+                }
+            )
+        except Exception as exc:
+            errors.append(
+                {
+                    "document_id": kalibrasi_documents[0]["id"],
+                    "category": "kalibrasi",
+                    "filename": " + ".join(d["filename"] for d in kalibrasi_documents),
+                    "error": _friendly_error(exc),
+                }
+            )
     sections = [completed[i] for i in sorted(completed)]
     from ..personnel_policy import group_sections
 

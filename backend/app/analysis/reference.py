@@ -21,6 +21,7 @@ def _to_form(app):
     g = app.get("general") or {}
     persons = app.get("personnel") or []
     tools = app.get("equipment") or []
+    rad_tools = app.get("radiation_instruments") or []
     personnel = []
     for p in persons:
         if isinstance(p, dict):
@@ -60,6 +61,18 @@ def _to_form(app):
             equipment.append(
                 {"label": f"Peralatan {i + 1}", **{k: _text(t.get(k)) for k in FIELDS}}
             )
+    radiation_instruments = []
+    for i, t in enumerate(rad_tools):
+        if isinstance(t, dict):
+            radiation_instruments.append(
+                {
+                    "label": f"Alat Ukur {i + 1}",
+                    "jenis": _text(t.get("jenis")),
+                    "merk": _text(t.get("merk")),
+                    "tipe": _text(t.get("tipe")),
+                    "nomor_seri": _text(t.get("nomor_seri")),
+                }
+            )
     admin = app.get("administration") or {}
     admin_docs = [
         {
@@ -96,4 +109,5 @@ def _to_form(app):
         "administrationDocuments": admin_docs,
         "personnel": personnel,
         "equipment": equipment,
+        "radiationInstruments": radiation_instruments,
     }
