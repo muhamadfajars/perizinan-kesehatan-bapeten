@@ -781,6 +781,101 @@ def _match_field_key(field_name: str) -> str | None:
     return None
 
 
+_GENERIC_FACILITIES = {
+    "rumah sakit",
+    "rumah sakit umum",
+    "rumah sakit umum daerah",
+    "rs",
+    "rsu",
+    "rsud",
+    "rsia",
+    "rsj",
+    "klinik",
+    "puskesmas",
+    "balai",
+}
+_FACILITY_ADDR_CUE_RE = re.compile(
+    r"(?i)(?:\b(?:jl|jln|jalan)\b\.?\s+[A-Za-z]|\b(?:kabupaten|kota|kecamatan|kec\.?)\b)"
+)
+_FACILITY_ADDR_CONT_RE = re.compile(
+    r"(?i)\b(?:kabupaten|kab\.?|kota|kecamatan|kec\.?|provinsi|prov\.?|jawa|sumatera|kalimantan|sulawesi|bali|aceh|banten|riau)\b|\b\d{5}\b"
+)
+_VENDOR_FOOTER_RE = re.compile(
+    r"(?i)\b(?:philips|siemens|canon|shimadzu|ge\s+healthcare|cibis|simatupang|www\.|telp?:|fax:|made\s+in|laboratorium\s+penguji)\b"
+)
+
+
+def _is_generic_facility(value: str) -> bool:
+    return " ".join(re.findall(r"[a-z0-9]+", str(value or "").casefold())) in _GENERIC_FACILITIES
+
+
+def _extract_facility_address_from_pages(pages: list[dict]) -> tuple[str, int, str] | None:
+    """Recover colon-prefixed or stacked-table facility addresses on early pages."""
+    for p in pages or []:
+        if int(p.get("page") or 0) > 3:
+            continue
+        lines = [_space(ln) for ln in (p.get("text") or "").splitlines()]
+        for i, ln in enumerate(lines):
+            if not ln:
+                continue
+            m = re.match(
+                r"^(?::\s*|alamat(?:\s+(?:fasilitas|pelanggan|rumah\s*sakit))?\s*[:\-]\s*)(.+)$",
+                ln,
+                re.I,
+            )
+            if not m:
+                continue
+            cand = m.group(1).strip(" :-")
+            if not cand or len(cand) < 8 or not _FACILITY_ADDR_CUE_RE.search(cand):
+                continue
+            if _VENDOR_FOOTER_RE.search(cand):
+                continue
+            parts = [cand]
+            for j in range(i + 1, min(len(lines), i + 3)):
+                nxt = lines[j]
+                if not nxt or nxt.startswith(":") or _VENDOR_FOOTER_RE.search(nxt):
+                    break
+                if re.match(r"^(?:lokasi|device|nama|product|nomor|serial|2\.)", nxt, re.I):
+                    break
+                if _FACILITY_ADDR_CONT_RE.search(nxt):
+                    parts.append(nxt)
+                else:
+                    break
+            full = " ".join(parts).strip(" ,.")
+            return full, int(p.get("page") or 1), full
+    return None
+
+
+def _apply_det_facility_address(
+    rows: list[dict], det_addr: tuple[str, int, str] | None
+) -> None:
+    if not det_addr:
+        return
+    obs, pg, q = det_addr
+    for row in rows:
+        if "alamat fasilitas" in _space(row.get("field")).casefold() and _absent(row.get("observed")):
+            exp = row.get("expected") or ""
+            if not _absent(exp):
+                from .protection.matching import compare_address
+
+                addr_status, addr_score, addr_note = compare_address(exp, obs)
+                reason = f"Terbaca otomatis dari teks dokumen; {addr_note}"
+            else:
+                addr_status, addr_score = "REVIEW", None
+                reason = "Terbaca otomatis dari teks dokumen"
+            row.update(
+                {
+                    "observed": obs,
+                    "status": addr_status,
+                    "score": addr_score,
+                    "page": pg,
+                    "quote": q,
+                    "reason": reason,
+                    "evidence": [{"page": pg, "quote": q}],
+                }
+            )
+
+
 def _choose_record_and_form_idx(
     records: list[dict], equipments: list[dict]
 ) -> tuple[int, dict | None]:
@@ -855,7 +950,9 @@ def enrich_exposure_rows(doc: dict, app: dict, path: str, raw: dict) -> tuple[di
     if not doc.get("_virtual_extra") and "_observed_pages" not in doc:
         doc["_observed_pages"] = [(p["page"], p.get("text") or "") for p in pages]
     records, warning = extract_exposure_llm(pages, needed, equipments)
+    det_addr = _extract_facility_address_from_pages(pages) if "facility_address" in needed else None
     if not records:
+        _apply_det_facility_address(raw_rows, det_addr)
         from .equipment_ocr_retry import retry_handwritten_equipment_rows
 
         raw_rows = retry_handwritten_equipment_rows(doc, path, equipments, raw_rows)
@@ -888,7 +985,15 @@ def enrich_exposure_rows(doc: dict, app: dict, path: str, raw: dict) -> tuple[di
 
         for row in raw_rows:
             fname = _space(row.get("field")).casefold()
-            if "nama fasilitas" in fname and _absent(row.get("observed")) and chosen.get("facility_name"):
+            if (
+                "nama fasilitas" in fname
+                and (
+                    _absent(row.get("observed"))
+                    or (row.get("status") != "MATCH" and _is_generic_facility(row.get("observed") or ""))
+                )
+                and chosen.get("facility_name")
+                and not _is_generic_facility(chosen["facility_name"])
+            ):
                 obs = chosen["facility_name"]
                 exp = row.get("expected") or ""
                 comp = compare_institution(exp, obs) if exp else {"status": "REVIEW", "score": None}
@@ -905,11 +1010,21 @@ def enrich_exposure_rows(doc: dict, app: dict, path: str, raw: dict) -> tuple[di
                         "evidence": [{"page": pg, "quote": q}],
                     }
                 )
-            elif "alamat fasilitas" in fname and _absent(row.get("observed")) and chosen.get("facility_address"):
-                obs = chosen["facility_address"]
+            elif "alamat fasilitas" in fname and _absent(row.get("observed")) and (
+                chosen.get("facility_address") or det_addr
+            ):
+                obs = chosen.get("facility_address") or det_addr[0]
                 exp = row.get("expected") or ""
-                pg = chosen.get("facility_address_page") or chosen["page"]
-                q = chosen.get("facility_address_quote") or chosen.get("quote") or obs
+                pg = (
+                    chosen.get("facility_address_page") or chosen["page"]
+                    if chosen.get("facility_address")
+                    else det_addr[1]
+                )
+                q = (
+                    chosen.get("facility_address_quote") or chosen.get("quote") or obs
+                    if chosen.get("facility_address")
+                    else det_addr[2]
+                )
                 if not _absent(exp):
                     from .protection.matching import compare_address
 
@@ -929,6 +1044,9 @@ def enrich_exposure_rows(doc: dict, app: dict, path: str, raw: dict) -> tuple[di
                         "evidence": [{"page": pg, "quote": q}],
                     }
                 )
+
+    # Re-check deterministic address fallback even if chosen was None or lacked facility_address.
+    _apply_det_facility_address(raw_rows, det_addr)
 
     # Enrich equipment rows if a single device matched cleanly.
     if chosen and equipments:
@@ -1071,7 +1189,10 @@ def enrich_functional_rows(doc: dict, app: dict, path: str, rows: list[dict]) ->
     for row_idx, row in enumerate(rows):
         fname = _space(row.get("field")).casefold()
         obs_empty = _absent(row.get("observed")) or row.get("status") == "MISSING"
-        if "nama fasilitas" in fname and obs_empty and chosen.get("facility_name"):
+        if "nama fasilitas" in fname and (
+            obs_empty
+            or (row.get("status") != "MATCH" and _is_generic_facility(row.get("observed") or ""))
+        ) and chosen.get("facility_name") and not _is_generic_facility(chosen["facility_name"]):
             obs = chosen["facility_name"]
             exp = "" if _absent(row.get("expected")) else row["expected"]
             comp = compare_institution(exp, obs) if exp else {"status": "REVIEW", "score": None}

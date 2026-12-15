@@ -21,6 +21,7 @@ def _rescue_scanned_front_facility(path: str, expected_facility: str, doc_id: st
         import pymupdf
         from ..ocr_fallback import run_rapidocr_png
         from ..identity_policy import facility_decision
+        from src.matching.suitability_matcher import compare_institution
 
         if not os.path.isfile(path):
             return None
@@ -28,8 +29,22 @@ def _rescue_scanned_front_facility(path: str, expected_facility: str, doc_id: st
             r"(?i)\b(?:rumah\s+sakit(?:\s+umum(?:\s+daerah)?)?|rsud|rsia|rsj|rsu|rs|klinik|puskesmas|balai)\b"
         )
         prefix_re = re.compile(
-            r"(?i)^(?:customer\s+name|nama\s+pelanggan|nama\s+fasilitas|nama\s+instansi|instansi|ship\s+to)\s*[:\-]?\s*"
+            r"(?i)^(?:customer\s*name|nama\s*pelanggan|nama\s*fasilitas|nama\s*instansi|hospital\s*name|instansi|ship\s*to)\s*[:\-]?\s*"
         )
+        right_col_re = re.compile(
+            r"(?i)\s+(?:purchase\s*order(?:\s*number)?|no\.?\s*kontrak|contract\s*no|quotation|serial\s*number|service\s*case|order\s*#)\b.*$"
+        )
+        cont_reject_re = re.compile(
+            r"(?i)(?:\b(?:jl|jln|jalan|no\.?\s*kontrak|telp?|fax|warranty|date|page|http|www|if\s+applicable)\b|\(\d{3,}\))"
+        )
+
+        def _clean_fac_line(raw_line: str) -> str:
+            s = " ".join(raw_line.split()).strip()
+            s = re.sub(r"(?i)(umum)(daerah)", r"\1 \2", s)
+            s = right_col_re.sub("", s).strip()
+            s = prefix_re.sub("", s).strip(" :-|")
+            return s
+
         best = None
         with pymupdf.open(path) as pdf:
             for pno in range(1, min(3, len(pdf) + 1)):
@@ -41,14 +56,34 @@ def _rescue_scanned_front_facility(path: str, expected_facility: str, doc_id: st
                 txt = (run_rapidocr_png(pix.tobytes("png")) or "").strip()
                 if not txt:
                     continue
-                for raw_ln in txt.splitlines():
-                    ln = " ".join(raw_ln.split()).strip()
-                    if not ln or len(ln) < 4:
+                raw_lines = txt.splitlines()
+                for idx_ln, raw_ln in enumerate(raw_lines):
+                    cand = _clean_fac_line(raw_ln)
+                    if not cand or len(cand) < 4 or not inst_re.search(cand):
                         continue
-                    cand = prefix_re.sub("", ln).strip(" :-|")
-                    if not inst_re.search(cand):
-                        continue
-                    st, sc, note = facility_decision(expected_facility, cand, "REVIEW", None)
+                    if idx_ln + 1 < len(raw_lines):
+                        nxt = _clean_fac_line(raw_lines[idx_ln + 1])
+                        if (
+                            nxt
+                            and len(nxt) <= 40
+                            and len(nxt.split()) <= 4
+                            and not cont_reject_re.search(nxt)
+                            and (
+                                re.search(r"(?i)\b(?:ir|dr|h|hj|prof|kh)\.\s*$", cand)
+                                or re.fullmatch(
+                                    r"(?i)(?:rumah\s+sakit(?:\s+umum(?:\s+daerah)?)?|rsud|rsu|rs)",
+                                    cand,
+                                )
+                            )
+                        ):
+                            cand = f"{cand} {nxt}".strip()
+                    comp = compare_institution(expected_facility, cand)
+                    st, sc, note = facility_decision(
+                        expected_facility,
+                        cand,
+                        comp.get("status", "REVIEW"),
+                        comp.get("score"),
+                    )
                     rank = (1 if st == "MATCH" else 0, float(sc or 0.0), len(cand))
                     if best is None or rank > best[0]:
                         best = (rank, cand, st, sc, pno, note)
