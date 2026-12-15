@@ -31,8 +31,8 @@ function formatDoseClauseLines(statement: string): string[] {
       /^\s*(Tabel\s+\d+(?:\.\d+)?\s*[.:]?\s*(?:Nilai\s+)?(?:Pembatas(?:an)?|Batas|Kendala)\s+Dosis)\s+(?=\S)/i,
       '$1\n',
     )
-    // Separate flattened table prose from a following "Untuk anggota masyarakat / pekerja..." sentence
-    .replace(/\s+(?=Untuk\s+(?:anggota\s+masyarakat|masyarakat|pekerja\s+radiasi)\b)/gi, '\n')
+    // Separate flattened table prose from a following capitalized "Untuk anggota masyarakat / pekerja..." sentence
+    .replace(/\s+(?=Untuk\s+(?:anggota\s+masyarakat|masyarakat|pekerja(?:\s+radiasi)?)\b)/g, '\n')
     // Separate colon-introduced list header from its first enumerated item
     .replace(/:\s+(?=(?:[a-z]\.|[1-9]\.)\s+[A-Z])/g, ':\n')
     // Separate enumerated items ("a. ...; b. ...; dan c. ...") onto their own lines
