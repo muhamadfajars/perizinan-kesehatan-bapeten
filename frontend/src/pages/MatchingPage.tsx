@@ -168,7 +168,7 @@ export function MatchingPage({
           <div className="analysis-error" role="alert">
             <AlertCircle size={24} />
             <div>
-              <strong>Analisis belum berhasil diselesaikan</strong>
+              <strong>Hasil analisis belum tersedia</strong>
               <p>{backendError}</p>
               <button className="button button-soft" type="button" onClick={() => goTo('upload')}>
                 Kembali ke Upload

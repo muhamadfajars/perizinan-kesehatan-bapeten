@@ -274,9 +274,7 @@ export function UploadPage({
                               extraCategories={item.extraCategories}
                               isClassifying={item.isClassifying}
                               disabled={working || savingCategory}
-                              onChange={(cat, sub, extras) =>
-                                updateItemCategory(item.id, cat, sub, extras)
-                              }
+                              onChange={(cat, sub, extras) => updateItemCategory(item.id, cat, sub, extras)}
                             />
                           </td>
                           <td className="batch-td-action">
@@ -342,7 +340,7 @@ export function UploadPage({
                 {working
                   ? progressMessage
                   : savingCategory
-                    ? 'Menyimpan kategori…'
+                    ? 'Memperbarui dokumen…'
                     : analysisMessage || 'Dokumen siap dianalisis'}
               </strong>
               {!working && !analysisMessage && (

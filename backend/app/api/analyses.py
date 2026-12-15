@@ -1,4 +1,3 @@
-import json
 from fastapi import APIRouter, Depends, HTTPException
 from .. import storage
 from ..services.jobs import POOL, SUBMIT_LOCK, _run
@@ -42,12 +41,11 @@ def latest_job(aid: str):
 @router.get("/api/v1/applications/{aid}/jobs/{jid}/results", dependencies=[Depends(authorize)])
 def job_results(aid: str, jid: str):
     must_app(aid)
-    j = storage.get_job(jid, aid)
-    if not j or j["status"] != "completed" or not j.get("result"):
-        raise HTTPException(404, "Hasil analisis belum tersedia atau sudah tidak berlaku")
-    result = json.loads(j["result"])
+    result = storage.current_result(aid, jid)
     if result is None:
-        raise HTTPException(404, "Hasil analisis sudah tidak berlaku")
+        raise HTTPException(
+            404, "Hasil analisis belum tersedia atau sudah tidak berlaku. Jalankan analisis ulang."
+        )
     return result
 
 
@@ -65,5 +63,7 @@ def results(aid: str):
     must_app(aid)
     result = storage.latest_result(aid)
     if result is None:
-        raise HTTPException(404, "Belum ada analisis yang selesai")
+        raise HTTPException(
+            404, "Hasil analisis belum tersedia atau sudah tidak berlaku. Jalankan analisis ulang."
+        )
     return result

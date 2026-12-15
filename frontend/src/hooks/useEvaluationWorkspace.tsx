@@ -250,8 +250,12 @@ export function useEvaluationWorkspace() {
       setAnalysisStage('processing');
       setResult(null);
       const analyzed = await followAnalysis(aid, latest, signal).catch((error) => {
-        // An already completed result can be invalidated by a category correction.
-        if (latest.status === 'completed' && error?.status === 404) return null;
+        if (latest.status === 'completed' && error?.status === 404) {
+          setBackendError(
+            'Hasil sebelumnya sudah tidak berlaku. Jalankan analisis ulang untuk dokumen saat ini.',
+          );
+          return null;
+        }
         throw error;
       });
       if (!analyzed) return;
@@ -261,6 +265,8 @@ export function useEvaluationWorkspace() {
         fingerprint(analyzed.document_fingerprint) === fingerprint(r.documents.map((d) => [d.id, d.sha256]))
       ) {
         setResult(analyzed);
+      } else {
+        setBackendError('Dokumen berubah. Jalankan analisis ulang untuk memperbarui hasil.');
       }
     })()
       .catch((error) => {
@@ -317,13 +323,7 @@ export function useEvaluationWorkspace() {
         if (!item.file) throw new Error('File lokal telah hilang. Tambahkan ulang dokumen.');
         setSyncCount(i + 1);
         setAnalysisStage('uploading');
-        const uploaded = await uploadFile(
-          aid,
-          item.category,
-          item.file,
-          item.subtype,
-          item.extraCategories,
-        );
+        const uploaded = await uploadFile(aid, item.category, item.file, item.subtype, item.extraCategories);
         setItems((old) =>
           old.map((x) =>
             x.id === item.id ? { ...x, serverId: uploaded.document.id, sha256: uploaded.document.sha256 } : x,
@@ -432,18 +432,41 @@ export function useEvaluationWorkspace() {
     }
   };
 
-  const clearAllFiles = () => {
+  const clearAllFiles = async () => {
     if (working || categorySaveLock.current || (!items.length && !intakeBusyRef.current)) return;
     if (!window.confirm(`Hapus semua ${items.length} dokumen dari permohonan ini?`)) return;
     cancelIntake();
-    items.forEach((item) => {
-      if (item.serverId && applicationId) {
-        deleteFile(applicationId, item.serverId).catch(() => {});
+    categorySaveLock.current = true;
+    setSavingCategory(true);
+    try {
+      const outcomes = await Promise.allSettled(
+        items.map(async (item) => {
+          if (item.serverId) {
+            if (!applicationId) throw new Error('Permohonan tidak tersedia. Muat ulang halaman.');
+            await deleteFile(applicationId, item.serverId);
+          }
+          return item.id;
+        }),
+      );
+      const deleted = new Set(
+        outcomes.flatMap((outcome) => (outcome.status === 'fulfilled' ? [outcome.value] : [])),
+      );
+      setItems((previous) => previous.filter((item) => !deleted.has(item.id)));
+      if (deleted.size || !items.length) {
+        setResult(null);
+        setSelectedDetail(null);
       }
-    });
-    setItems([]);
-    setResult(null);
-    announce('info', 'Semua berkas dihapus dari permohonan.');
+      const failed = outcomes.length - deleted.size;
+      announce(
+        failed ? 'warning' : 'info',
+        failed
+          ? `${deleted.size} berkas dihapus; ${failed} gagal dihapus dan tetap ada dalam daftar. Coba hapus kembali.`
+          : 'Semua berkas dihapus dari permohonan. Analisis perlu dijalankan ulang.',
+      );
+    } finally {
+      categorySaveLock.current = false;
+      setSavingCategory(false);
+    }
   };
 
   const onDrop = (event: DragEvent<HTMLDivElement>) => {
@@ -451,14 +474,26 @@ export function useEvaluationWorkspace() {
     setDragged(false);
     handleBatchFiles(event.dataTransfer.files);
   };
-  const removeFile = (id: string) => {
+  const removeFile = async (id: string) => {
     const item = items.find((x) => x.id === id);
     if (!item || working || categorySaveLock.current) return;
-    if (item.serverId && applicationId)
-      deleteFile(applicationId, item.serverId).catch((e) => announce('warning', String(e)));
-    setItems((prev) => prev.filter((x) => x.id !== id));
-    setResult(null);
-    announce('info', 'File dihapus dari daftar. Analisis perlu dijalankan ulang.');
+    categorySaveLock.current = true;
+    setSavingCategory(true);
+    try {
+      if (item.serverId) {
+        if (!applicationId) throw new Error('Permohonan tidak tersedia. Muat ulang halaman.');
+        await deleteFile(applicationId, item.serverId);
+      }
+      setItems((prev) => prev.filter((x) => x.id !== id));
+      setResult(null);
+      setSelectedDetail(null);
+      announce('info', 'File dihapus dari daftar. Analisis perlu dijalankan ulang.');
+    } catch (error) {
+      announce('warning', `Berkas gagal dihapus: ${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+      categorySaveLock.current = false;
+      setSavingCategory(false);
+    }
   };
   const loadSourceDocument = useCallback(
     (documentId: string) => {
