@@ -230,10 +230,14 @@ def _extract_from_text(pages: list[dict]) -> dict:
                         continue
 
                 # Fallback when watermark garbles the 'Alamat' label itself inside IDENTITAS PEMILIK.
+                next_is_alamat = i + 1 < len(lines) and bool(
+                    re.match(r"^(?:alamat(?:\s*/\s*address)?)\b", lines[i + 1], re.I)
+                )
                 if (
                     in_owner
                     and out["facility_name"]
                     and not out["facility_address"]
+                    and not next_is_alamat
                     and re.match(r"^(?:\d\s+)?(?:jl|jln|ji|jalan)\b\.?\s*[a-z]", ln, re.I)
                 ):
                     parts = [_clean_addr_line(ln)]
