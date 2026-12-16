@@ -193,7 +193,22 @@ def address_decision(expected, observed, original_status, score):
             None,
             "Bukti nama jalan belum lengkap; skor teks tidak dapat memastikan alamat",
         )
-    intersection = len(st1 & st2) / max(1, min(len(st1), len(st2)))
+    def _fuzzy_street_matches(s1: set[str], s2: set[str]) -> int:
+        exact = s1 & s2
+        count = len(exact)
+        rem1 = [t for t in (s1 - exact) if len(t) >= 5 and t.isalpha()]
+        rem2 = [t for t in (s2 - exact) if len(t) >= 5 and t.isalpha()]
+        used2: set[str] = set()
+        for t1 in rem1:
+            for t2 in rem2:
+                if t2 not in used2 and SequenceMatcher(None, t1, t2).ratio() >= 0.85:
+                    count += 1
+                    used2.add(t2)
+                    break
+        return count
+
+    matched_street_cnt = _fuzzy_street_matches(st1, st2)
+    intersection = matched_street_cnt / max(1, min(len(st1), len(st2)))
     # Street anchor: one distinctive token is too weak when road has >1 tokens.
     score = (
         float(score) if isinstance(score, (int, float)) and not isinstance(score, bool) else None
@@ -217,7 +232,7 @@ def address_decision(expected, observed, original_status, score):
         "samarinda",
     }
     shared_location = bool(set(norm(left).split()) & set(norm(right).split()) & location_tokens)
-    weak_anchor = intersection < 0.50 or (len(st1 & st2) < 2 and max(len(st1), len(st2)) > 1)
+    weak_anchor = intersection < 0.50 or (matched_street_cnt < 2 and max(len(st1), len(st2)) > 1)
     if weak_anchor and not (
         intersection >= 0.50
         and street_similarity >= 0.70
@@ -229,8 +244,13 @@ def address_decision(expected, observed, original_status, score):
     # Same distinctive road AND explicit house number plus corroborating
     # locality can override an overly punitive raw-character score.
     # Never override explicit house/ZIP/city/RT-RW conflicts checked above.
-    if st1 == st2 and st1 and n1 is not None and n1 == n2 and shared_locality(left, right):
-        score = max(85.0, score or 0.0)
+    if (
+        (st1 == st2 or (addr_status == "MATCH" and intersection >= 0.99 and min(len(st1), len(st2)) >= 2))
+        and st1
+        and ((n1 is not None and n1 == n2) or (addr_status == "MATCH" and p1 is not None and p1 == p2))
+        and shared_locality(left, right)
+    ):
+        score = max(85.0, score or addr_score or 0.0)
     if score is None:
         # Comparable exact street (including aliases) and clear common location
         # can supply a validated score in the absence of a source matcher score.

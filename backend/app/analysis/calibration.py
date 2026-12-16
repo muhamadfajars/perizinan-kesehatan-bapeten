@@ -99,9 +99,26 @@ def _read_calibration_pages(path: str) -> list[dict]:
                 if len(re.sub(r"\s+", "", native)) >= 80:
                     pages.append({"page": idx + 1, "text": native, "source": "text"})
                 else:
+                    ocr_txt = ""
                     try:
-                        pix = pg.get_pixmap(dpi=200, alpha=False)
-                        ocr_txt = (run_rapidocr_png(pix.tobytes("png")) or "").strip()
+                        pix = pg.get_pixmap(dpi=250, alpha=False)
+                        png_bytes = pix.tobytes("png")
+                        try:
+                            import pytesseract
+                            from PIL import Image
+
+                            with Image.open(io.BytesIO(png_bytes)) as img:
+                                ocr_txt = (
+                                    pytesseract.image_to_string(img, lang="ind+eng", config="--psm 6") or ""
+                                ).strip()
+                        except Exception:
+                            ocr_txt = ""
+                        if len(re.sub(r"\s+", "", ocr_txt)) < 80 or not re.search(
+                            r"(?i)(?:nomor\s*seri|serial\s*number|identitas\s*alat)", ocr_txt
+                        ):
+                            rapid_txt = (run_rapidocr_png(png_bytes) or "").strip()
+                            if len(re.sub(r"\s+", "", rapid_txt)) > len(re.sub(r"\s+", "", ocr_txt)):
+                                ocr_txt = f"{ocr_txt}\n{rapid_txt}".strip() if ocr_txt else rapid_txt
                     except Exception:
                         ocr_txt = ""
                     merged = f"{native}\n{ocr_txt}".strip() if native and ocr_txt else (ocr_txt or native)
@@ -110,8 +127,21 @@ def _read_calibration_pages(path: str) -> list[dict]:
 
 
 def _strip_ocr_colon(val: str) -> str:
-    s = _clean(val).strip(" :").strip()
+    s = _clean(val).strip(' :;"\'`“”‘’>').strip()
     return re.sub(r"^(?:[1Il|]\s+)", "", s).strip()
+
+
+def _clean_addr_line(val: str) -> str:
+    s = _strip_ocr_colon(val)
+    # Strip stray OCR bullet/digit before street prefix or garbled label before locality token.
+    s = re.sub(r"^(?:\d\s+)(?=(?:jl|jln|ji|jalan)\b)", "", s, flags=re.I)
+    s = re.sub(
+        r'^[a-z]{3,10}\s*[:;"\'`“”‘’]\s*(?=(?:kec(?:amatan)?|kel(?:urahan)?|kota|kab(?:upaten)?|desa|prov(?:insi)?)\b)',
+        "",
+        s,
+        flags=re.I,
+    )
+    return s.strip()
 
 
 def _next_value(lines: list[str], idx: int, inline: str) -> tuple[str, int]:
@@ -170,7 +200,7 @@ def _extract_from_text(pages: list[dict]) -> dict:
                         out["facility_name"] = _restore_ocr_spacing(val)
                         continue
 
-                m_addr = re.match(r"^(?:alamat(?:\s*/\s*address)?)\s*(?::\s*|\s+)(.*)$", ln, re.I)
+                m_addr = re.match(r"^(?:alamat(?:\s*/\s*address)?)\s*(?:[:;\"'\s]+)(.*)$", ln, re.I)
                 if m_addr and not out["facility_address"]:
                     inline_addr = (m_addr.group(1) or "").strip()
                     parts = []
@@ -180,8 +210,9 @@ def _extract_from_text(pages: list[dict]) -> dict:
                         and re.search(r"(?i)(?:^|\b)(?:jl|jln|ji|jalan)\b\.?\s*[a-z]", lines[i - 1])
                         and not re.match(r"^(?:nama|pem[il1t]{2,3}k|name)\b", lines[i - 1], re.I)
                     ):
-                        parts.append(lines[i - 1])
+                        parts.append(_clean_addr_line(lines[i - 1]))
                     val, end_j = _next_value(lines, i, inline_addr)
+                    val = _clean_addr_line(val)
                     if val and val not in parts:
                         parts.append(val)
                     for k in range(end_j + 1, min(len(lines), end_j + 4)):
@@ -193,7 +224,31 @@ def _extract_from_text(pages: list[dict]) -> dict:
                             or re.match(r"^(?:address|request|diterima)\b", nxt, re.I)
                         ):
                             break
-                        parts.append(nxt)
+                        parts.append(_clean_addr_line(nxt))
+                    if parts:
+                        out["facility_address"] = _restore_ocr_spacing(" ".join(parts).strip(" ,."))
+                        continue
+
+                # Fallback when watermark garbles the 'Alamat' label itself inside IDENTITAS PEMILIK.
+                if (
+                    in_owner
+                    and out["facility_name"]
+                    and not out["facility_address"]
+                    and re.match(r"^(?:\d\s+)?(?:jl|jln|ji|jalan)\b\.?\s*[a-z]", ln, re.I)
+                ):
+                    parts = [_clean_addr_line(ln)]
+                    for k in range(i + 1, min(len(lines), i + 4)):
+                        nxt = lines[k]
+                        if (
+                            not nxt
+                            or _ADDR_STOP_RE.search(nxt)
+                            or ":" in nxt[:22]
+                            or re.match(r"^(?:address|request|diterima)\b", nxt, re.I)
+                        ):
+                            break
+                        cleaned_nxt = _clean_addr_line(re.sub(r"^(?:alamat(?:\s*/\s*address)?)\s*(?:[:;\"'\s]+)", "", nxt, flags=re.I))
+                        if cleaned_nxt:
+                            parts.append(cleaned_nxt)
                     if parts:
                         out["facility_address"] = _restore_ocr_spacing(" ".join(parts).strip(" ,."))
                         continue
@@ -432,10 +487,40 @@ def _match_cert_to_instrument(certs: list[dict], instruments: list[dict]) -> dic
     return assigned
 
 
+def _compare_kalibrasi_facility(
+    ref_facility: str, ref_parent_inst: str, obs_fac: str
+) -> tuple[str, str, float | None, str]:
+    """Match calibration owner against Alamat Proyek first, falling back to parent Instansi if it yields MATCH."""
+    from src.matching.suitability_matcher import compare_institution
+
+    comp = compare_institution(ref_facility, obs_fac) if (ref_facility and obs_fac) else {"status": "REVIEW", "score": None}
+    st, sc, note = facility_decision(ref_facility, obs_fac, comp.get("status", "REVIEW"), comp.get("score"))
+    if (
+        st != "MATCH"
+        and obs_fac
+        and ref_parent_inst
+        and norm(ref_parent_inst) != norm(ref_facility)
+    ):
+        comp_p = compare_institution(ref_parent_inst, obs_fac)
+        st_p, sc_p, note_p = facility_decision(
+            ref_parent_inst, obs_fac, comp_p.get("status", "REVIEW"), comp_p.get("score")
+        )
+        if st_p == "MATCH":
+            extra = (
+                f"Sesuai dengan nama Instansi pemohon pada formulir ({ref_parent_inst}); "
+                f"Alamat Proyek mencantumkan {ref_facility}."
+                if ref_facility
+                else note_p
+            )
+            return (ref_parent_inst, "MATCH", sc_p, extra)
+    return (ref_facility, st, sc, note)
+
+
 def _kalibrasi_group(documents: list[dict], app: dict, ref: dict) -> list[dict]:
     """Evaluate all calibration certificate documents together against Data Alat Ukur Radiasi + project identity."""
     instruments = app.get("radiation_instruments") or []
     ref_facility = _text(ref.get("nama_fasilitas") or ref.get("instansi"))
+    ref_parent_inst = _text((app.get("general") or {}).get("instansi_asli") or (ref.get("general") or {}).get("instansi_asli"))
     ref_address = _text(ref.get("alamat_proyek"))
 
     if not documents:
@@ -495,17 +580,14 @@ def _kalibrasi_group(documents: list[dict], app: dict, ref: dict) -> list[dict]:
         did = cert["doc_id"]
         pg = cert.get("page") or 1
 
-        # Facility Name & Address (matching against Alamat Proyek / Nama Fasilitas)
+        # Facility Name & Address (matching against Alamat Proyek / Nama Fasilitas, fallback to parent Instansi)
         obs_fac = cert.get("facility_name") or ""
-        if ref_facility or obs_fac:
-            from src.matching.suitability_matcher import compare_institution
-
-            comp = compare_institution(ref_facility, obs_fac) if (ref_facility and obs_fac) else {"status": "REVIEW", "score": None}
-            st, sc, note = facility_decision(ref_facility, obs_fac, comp.get("status", "REVIEW"), comp.get("score"))
+        if ref_facility or ref_parent_inst or obs_fac:
+            exp_fac, st, sc, note = _compare_kalibrasi_facility(ref_facility, ref_parent_inst, obs_fac)
             rows.append(
                 _row(
                     f"{prefix}: Nama Instansi",
-                    ref_facility,
+                    exp_fac,
                     obs_fac,
                     st,
                     sc,

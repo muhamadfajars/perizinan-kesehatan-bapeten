@@ -396,7 +396,7 @@ def address_tokens(value):
         text,
     )
     for short, full in (
-        (r"jl[n]?", "jalan"),
+        (r"jl[n]?|ji(?=\.)", "jalan"),
         ("kab", "kabupaten"),
         ("kec", "kecamatan"),
         ("kel", "kelurahan"),
@@ -469,7 +469,7 @@ def compare_address(expected, observed):
         cleaned = re.sub(r"([a-z])no[,.:]?(\d)", r"\1 No. \2", cleaned, flags=re.I)
         normalized = re.sub(r"\bkomp(?:lek[s]?)?\b\.?", "komplek", cleaned, flags=re.I)
         normalized = re.sub(r"\b(?:gdg|gd)\b\.?", "gedung", normalized, flags=re.I)
-        stop_tail = r"(?=,|\bno(?:mor)?\.?\s*(?::\s*)?\d|\b(?:rt|rw|kel(?:urahan)?|kec(?:amatan)?|kab(?:upaten)?|kota|prov(?:insi)?)\b|$)"
+        stop_tail = r"(?=,|(?:\b[il]{1,3}\s*)?/\s*no(?:mor)?\.?\s*(?::\s*)?\d|\bno(?:mor)?\.?\s*(?::\s*)?\d|\b(?:rt|rw|kel(?:urahan)?|kec(?:amatan)?|kab(?:upaten)?|kota|prov(?:insi)?)\b|$)"
         hit = re.search(
             r"\b(?:jln?(?:\.\s*|\s+)|ji\.\s*|jalan\s+)(.+?)" + stop_tail, normalized, re.I
         )
@@ -494,9 +494,21 @@ def compare_address(expected, observed):
         wa = [w for w in re.findall(r"[a-z0-9]+", a_raw.lower()) if w]
         wb = [w for w in re.findall(r"[a-z0-9]+", b_raw.lower()) if w]
         short_w, long_w, other_toks = (wa, wb, right) if len(wa) <= len(wb) else (wb, wa, left)
-        if len(short_w) >= 2 and long_w[: len(short_w)] == short_w:
+
+        def _street_tok_match(x: str, y: str) -> bool:
+            if x == y:
+                return True
+            return (
+                len(x) >= 5
+                and len(y) >= 5
+                and x.isalpha()
+                and y.isalpha()
+                and SequenceMatcher(None, x, y).ratio() >= 0.85
+            )
+
+        if len(short_w) >= 2 and all(_street_tok_match(x, y) for x, y in zip(short_w, long_w[: len(short_w)])):
             tail = [w for w in long_w[len(short_w) :] if w not in _ADDRESS_GENERIC_TOKENS and w not in _ROMAN_LOT]
-            if tail and all(w in other_toks for w in tail):
+            if not tail or all(w in other_toks for w in tail):
                 street_exact = True
 
     def _non_rtrw_numbers(value: str) -> set[str]:
