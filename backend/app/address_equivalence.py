@@ -55,7 +55,7 @@ def street_words(value):
         return None
     tail = value[m.end() :]
     tail = re.split(
-        r"(?i)(?<!\w)(?:no|nomor)\b[\s.:/-]*\d|\b(?:rt|rw|kelurahan|kel|kecamatan|kec|kota|kabupaten|kab|provinsi|kode\s+pos)\b|[,;]",
+        r"(?i)(?<!\w)(?:[il]{1,3}\s*/\s*)?(?:no|nomor)\b[\s.:/-]*\d|\s*/\s*\d|\b(?:rt|rw|kelurahan|kel|kecamatan|kec|kota|kabupaten|kab|provinsi|kode\s+pos)\b|[,;]",
         tail,
         maxsplit=1,
     )[0]

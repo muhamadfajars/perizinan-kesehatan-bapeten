@@ -79,6 +79,24 @@ def _next_page_dose_continuation(pages, idx: int) -> dict | None:
     return None
 
 
+_LIST_CONT_RE = re.compile(r"^\s*(?:dan\s+)?(?:\d{1,2}|[a-z])\.\s+[A-Z]")
+
+
+def _extend_list_items(text: str, start: int, end: int, ends: list[int]) -> int:
+    """Include consecutive numbered/lettered dose list items (e.g. '1. ... 2. ...') in the same quote."""
+    cur = end
+    while cur < len(text):
+        tail = text[cur:]
+        if not _LIST_CONT_RE.match(tail):
+            break
+        nxt = next((e for e in ends if e > cur), len(text))
+        item_text = text[cur:nxt]
+        if not _DOSE_UNIT_RE.search(item_text) or nxt - start > 1500:
+            break
+        cur = nxt
+    return cur
+
+
 def _has_constraint_dose(quote: str) -> bool:
     for unit_match in _DOSE_UNIT_RE.finditer(quote):
         before = quote[max(0, unit_match.start() - 100) : unit_match.start()]
@@ -104,6 +122,7 @@ def dose_statements(pages):
         for hit in _DOSE_CUE_RE.finditer(text):
             start = max((end for end in ends if end <= hit.start()), default=0)
             end = next((end for end in ends if end >= hit.end()), len(text))
+            end = _extend_list_items(text, start, end, ends)
             quote = text[start:end].strip()
             if not _DOSE_UNIT_RE.search(quote) and end < len(text):
                 tail = text[end : min(len(text), end + 380)]

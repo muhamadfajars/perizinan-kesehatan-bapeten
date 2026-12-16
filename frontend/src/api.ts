@@ -17,8 +17,45 @@ let authToken = (() => {
     return '';
   }
 })();
+const previewBlobCache = new Map<string, Promise<Blob>>();
+const evidencePageCache = new Map<string, Promise<Blob>>();
+
+function cachedBlobFetch(
+  cache: Map<string, Promise<Blob>>,
+  key: string,
+  maxEntries: number,
+  url: string,
+  errorMessage: string,
+): Promise<Blob> {
+  const existing = cache.get(key);
+  if (existing) {
+    // Refresh LRU order.
+    cache.delete(key);
+    cache.set(key, existing);
+    return existing;
+  }
+  const headers: HeadersInit = authToken ? { Authorization: `Bearer ${authToken}` } : {};
+  const pending = fetch(url, { headers, cache: 'no-store' })
+    .then((r) => {
+      if (!r.ok) throw new Error(errorMessage);
+      return r.blob();
+    })
+    .catch((err) => {
+      cache.delete(key);
+      throw err;
+    });
+  if (cache.size >= maxEntries) {
+    const oldestKey = cache.keys().next().value;
+    if (oldestKey !== undefined) cache.delete(oldestKey);
+  }
+  cache.set(key, pending);
+  return pending;
+}
+
 export function setApiToken(token: string) {
   authToken = token.trim();
+  previewBlobCache.clear();
+  evidencePageCache.clear();
 }
 export type StoredDocument = {
   id: string;
@@ -195,24 +232,24 @@ export async function fetchFile(aid: string, did: string) {
   return await r.blob();
 }
 
-export async function fetchPreviewFile(aid: string, did: string) {
-  const headers: HeadersInit = authToken ? { Authorization: `Bearer ${authToken}` } : {};
-  const r = await fetch(`${API_BASE}/api/v1/applications/${aid}/documents/${did}/preview`, {
-    headers,
-    cache: 'no-store',
-  });
-  if (!r.ok) throw new Error('Pratinjau bukti tidak dapat ditampilkan');
-  return await r.blob();
+export function fetchPreviewFile(aid: string, did: string) {
+  return cachedBlobFetch(
+    previewBlobCache,
+    `${aid}:${did}`,
+    24,
+    `${API_BASE}/api/v1/applications/${aid}/documents/${did}/preview`,
+    'Pratinjau bukti tidak dapat ditampilkan',
+  );
 }
 
-export async function fetchEvidencePage(aid: string, did: string, page: number) {
-  const headers: HeadersInit = authToken ? { Authorization: `Bearer ${authToken}` } : {};
-  const r = await fetch(`${API_BASE}/api/v1/applications/${aid}/documents/${did}/evidence-page/${page}`, {
-    headers,
-    cache: 'no-store',
-  });
-  if (!r.ok) throw new Error(`Halaman ${page} tidak bisa ditampilkan`);
-  return await r.blob();
+export function fetchEvidencePage(aid: string, did: string, page: number) {
+  return cachedBlobFetch(
+    evidencePageCache,
+    `${aid}:${did}:${page}`,
+    60,
+    `${API_BASE}/api/v1/applications/${aid}/documents/${did}/evidence-page/${page}`,
+    `Halaman ${page} tidak bisa ditampilkan`,
+  );
 }
 
 export type DocumentSearchMatch = { page: number; snippet: string };

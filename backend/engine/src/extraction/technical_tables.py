@@ -254,6 +254,57 @@ def parse_equipment_table(table):
     return results
 
 
+def _clean_cell_text(cell) -> str:
+    return " ".join(str(cell or "").split()).strip()
+
+
+def is_radiation_instrument_table(table) -> bool:
+    if not table or not table[0]:
+        return False
+    header = " ".join(_clean_cell_text(c).lower() for c in table[0])
+    return (
+        ("jenis alat" in header or "jenis" in header)
+        and ("merk" in header or "merek" in header)
+        and ("tipe" in header or "type" in header or "model" in header)
+        and ("seri" in header or "serial" in header)
+    )
+
+
+def parse_radiation_instrument_table(table) -> list[dict]:
+    if not table or len(table) < 2:
+        return []
+    headers = [_clean_cell_text(c).lower() for c in table[0]]
+    col_map = {}
+    for idx, h in enumerate(headers):
+        if "jenis" in h and "jenis" not in col_map:
+            col_map["jenis"] = idx
+        elif ("merk" in h or "merek" in h) and "merk" not in col_map:
+            col_map["merk"] = idx
+        elif ("tipe" in h or "type" in h or "model" in h) and "tipe" not in col_map:
+            col_map["tipe"] = idx
+        elif ("seri" in h or "serial" in h) and "nomor_seri" not in col_map:
+            col_map["nomor_seri"] = idx
+
+    results = []
+    for row in table[1:]:
+        if not row:
+            continue
+        item = {
+            key: _clean_cell_text(row[idx]) if idx < len(row) else ""
+            for key, idx in col_map.items()
+        }
+        if any(item.get(k) for k in ("jenis", "merk", "tipe", "nomor_seri")):
+            results.append(
+                {
+                    "jenis": item.get("jenis", ""),
+                    "merk": item.get("merk", ""),
+                    "tipe": item.get("tipe", ""),
+                    "nomor_seri": item.get("nomor_seri", ""),
+                }
+            )
+    return results
+
+
 def parse_equipment_continuation_table(table):
     results = []
 
@@ -299,4 +350,55 @@ def parse_equipment_continuation_table(table):
             }
         )
 
+    return results
+
+
+def _clean_cell_text(cell) -> str:
+    return " ".join(str(cell or "").split()).strip()
+
+
+def is_radiation_instrument_table(table) -> bool:
+    if not table or not table[0]:
+        return False
+    header = " ".join(_clean_cell_text(c).lower() for c in table[0])
+    return (
+        ("jenis alat" in header or "jenis" in header)
+        and ("merk" in header or "merek" in header)
+        and ("tipe" in header or "type" in header or "model" in header)
+        and ("seri" in header or "serial" in header)
+    )
+
+
+def parse_radiation_instrument_table(table) -> list[dict]:
+    if not table or len(table) < 2:
+        return []
+    headers = [_clean_cell_text(c).lower() for c in table[0]]
+    col_map = {}
+    for idx, h in enumerate(headers):
+        if "jenis" in h and "jenis" not in col_map:
+            col_map["jenis"] = idx
+        elif ("merk" in h or "merek" in h) and "merk" not in col_map:
+            col_map["merk"] = idx
+        elif ("tipe" in h or "type" in h or "model" in h) and "tipe" not in col_map:
+            col_map["tipe"] = idx
+        elif ("seri" in h or "serial" in h) and "nomor_seri" not in col_map:
+            col_map["nomor_seri"] = idx
+
+    results = []
+    for row in table[1:]:
+        if not row:
+            continue
+        item = {
+            key: _clean_cell_text(row[idx]) if idx < len(row) else ""
+            for key, idx in col_map.items()
+        }
+        if any(item.get(k) for k in ("jenis", "merk", "tipe", "nomor_seri")):
+            results.append(
+                {
+                    "jenis": item.get("jenis", ""),
+                    "merk": item.get("merk", ""),
+                    "tipe": item.get("tipe", ""),
+                    "nomor_seri": item.get("nomor_seri", ""),
+                }
+            )
     return results

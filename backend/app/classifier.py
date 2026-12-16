@@ -24,6 +24,7 @@ CATEGORIES = (
     "kesesuaian",
     "paparan",
     "kebocoran",
+    "kalibrasi",
 )
 
 # One source for browser and backend filename rules. Keep this JSON with the
@@ -251,6 +252,18 @@ def classify_by_content(
                 "Beberapa jenis dokumen personel ditemukan dalam satu file. Perlu Pilih Kategori.",
             )
         return first_result
+    if (
+        re.search(r"(?i)\b(?:sertifikat\s*kalibrasi|calibration\s*certificate)\b", text[:1500])
+        and re.search(
+            r"(?i)\b(?:alat\s*ukur\s*radiasi|dosimeter|surveymeter|elektrometer|detektor|ketelusuran|cs[-\s]*137|brin|bpafk|bpfk)\b",
+            text,
+        )
+    ):
+        return (
+            "kalibrasi",
+            None,
+            "Judul Sertifikat Kalibrasi Alat Ukur Radiasi terdeteksi",
+        )
     # Course syllabi list program/system titles; they are not those documents.
     if re.search(
         r"daftar\s+unit\s+kompetensi|mata\s+ajar|subjects\s+of\s+the\s+training", text[:1200], re.I

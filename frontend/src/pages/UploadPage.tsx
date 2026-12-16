@@ -365,7 +365,6 @@ export function UploadPage({
         <SourceDocumentViewer
           documentId={previewItem.serverId ?? previewItem.id}
           title={previewItem.name}
-          enableSearch={false}
           enableMinimize={false}
           showSubtitle={false}
           loadDocument={loadPreviewDocument}

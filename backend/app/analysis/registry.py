@@ -6,6 +6,7 @@ from .programs import _supp
 from .equipment import _functional, _import
 from .personnel import _personnel
 from .labels import _label
+from .calibration import _kalibrasi
 from .constants import SUPP
 from ..protection.service import evaluate as evaluate_protection
 
@@ -41,4 +42,5 @@ HANDLERS = {
     "label": _label,
     "proteksi": evaluate_protection,
     "manajemen": evaluate_management,
+    "kalibrasi": _kalibrasi,
 }

@@ -26,6 +26,7 @@ from .. import performance, storage
 from ..analysis.constants import NAMES
 from ..analysis.evidence import _personnel_title
 from ..analysis.labels import _label_group
+from ..analysis.calibration import _kalibrasi_group
 from ..analysis.pipeline import finalize_legacy_rows
 from ..analysis.reference import _to_form
 from ..analysis.registry import HANDLERS
@@ -356,7 +357,8 @@ def _execute_batch(
         os.environ["BAPETEN_OCR_PAGE_CACHE"] = "1"
         try:
             label_docs = [d for d in docs if d["category"] == "label"]
-            other_docs = [d for d in docs if d["category"] != "label"]
+            kalibrasi_docs = [d for d in docs if d["category"] == "kalibrasi"]
+            other_docs = [d for d in docs if d["category"] not in ("label", "kalibrasi")]
 
             if label_docs:
                 started = time.perf_counter()
@@ -389,6 +391,41 @@ def _execute_batch(
                             "document_id": label_docs[0]["id"],
                             "category": "label",
                             "filename": label_docs[0]["filename"],
+                            "error": str(exc),
+                        }
+                    )
+
+            if kalibrasi_docs:
+                started = time.perf_counter()
+                try:
+                    kal_rows = _kalibrasi_group(kalibrasi_docs, application, reference)
+                    sections.append(
+                        {
+                            "id": kalibrasi_docs[0]["id"],
+                            "category": "kalibrasi",
+                            "name": f"{NAMES['kalibrasi']} · {len(kalibrasi_docs)} file",
+                            "document_id": kalibrasi_docs[0]["id"],
+                            "source_documents": [
+                                {"id": d["id"], "filename": d["filename"]} for d in kalibrasi_docs
+                            ],
+                            "rows": kal_rows,
+                            "info": "Matching gabungan Sertifikat Kalibrasi Alat Ukur Radiasi (Dev Runner)",
+                        }
+                    )
+                    timings.append(
+                        {
+                            "category": "kalibrasi",
+                            "filename": " + ".join(d["filename"] for d in kalibrasi_docs),
+                            "seconds": round(time.perf_counter() - started, 3),
+                            "cache_hit": False,
+                        }
+                    )
+                except Exception as exc:
+                    errors.append(
+                        {
+                            "document_id": kalibrasi_docs[0]["id"],
+                            "category": "kalibrasi",
+                            "filename": " + ".join(d["filename"] for d in kalibrasi_docs),
                             "error": str(exc),
                         }
                     )

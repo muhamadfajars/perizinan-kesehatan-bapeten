@@ -160,6 +160,27 @@ export function FormPage({ active, displayForm, formNeedsReview, formOpen, toggl
               </article>
             ))}
           </div>
+          {(displayForm?.radiationInstruments?.length ?? 0) > 0 && (
+            <>
+              <h4 style={{ marginTop: 18, marginBottom: 10, fontSize: 13.5, color: '#334155' }}>
+                Data Alat Ukur Radiasi
+              </h4>
+              <div className="equipments-grid">
+                {(displayForm?.radiationInstruments ?? []).map((inst) => (
+                  <article key={inst.label} className="equipment-card">
+                    <div className="equipment-head">
+                      <strong>{inst.label}</strong>
+                      <span>{inst.tipe}</span>
+                    </div>
+                    <DataPair label="Jenis alat" value={inst.jenis} />
+                    <DataPair label="Merk" value={inst.merk} />
+                    <DataPair label="Tipe" value={inst.tipe} />
+                    <DataPair label="Nomor seri" value={inst.nomor_seri} />
+                  </article>
+                ))}
+              </div>
+            </>
+          )}
         </Accordion>
       </div>
     </section>

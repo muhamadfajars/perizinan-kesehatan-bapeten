@@ -332,6 +332,8 @@ _ADMIN_STOPWORDS = {
     "republic",
     "republik",
     "dki",
+    "diy",
+    "ibukota",
     "istimewa",
     "khusus",
 }
@@ -359,13 +361,42 @@ _ADDRESS_GENERIC_TOKENS = _ADMIN_STOPWORDS | {
 }
 
 
+_ROMAN_LOT = {
+    "i": "1",
+    "ii": "2",
+    "iii": "3",
+    "iv": "4",
+    "v": "5",
+    "vi": "6",
+    "vii": "7",
+    "viii": "8",
+    "ix": "9",
+    "x": "10",
+}
+
+
+def _normalize_roman_lot(m: re.Match) -> str:
+    prefix = m.group(1)
+    first = _ROMAN_LOT.get(m.group(2).lower(), m.group(2))
+    if m.group(3):
+        second = _ROMAN_LOT.get(m.group(3).lower(), m.group(3))
+        return f"{prefix} {first}-{second}"
+    return f"{prefix} {first}"
+
+
 def address_tokens(value):
     text = str(value or "").lower()
     # Normalize decimal quantities (e.g. "KM 5,2" vs "KM. 5.2") and hyphenated house numbers ("183-E" vs "183E").
     text = re.sub(r"(\d+)[,.](\d+)", r"\1.\2", text)
     text = re.sub(r"\b(\d+)\s*-\s*([a-z])\b", r"\1\2", text)
+    # Normalize Roman lot/unit numbers after Kav./No./Blok/Lt. (e.g. "Kav. II-IV" -> "kav 2-4").
+    text = re.sub(
+        r"\b(kav(?:ling)?|no(?:mor)?|blok|lt|lantai)\.?\s+(i{1,3}|iv|vi{0,3}|ix|x)(?:\s*[-–/]\s*(i{1,3}|iv|vi{0,3}|ix|x))?\b",
+        _normalize_roman_lot,
+        text,
+    )
     for short, full in (
-        (r"jl[n]?", "jalan"),
+        (r"jl[n]?|ji(?=\.)", "jalan"),
         ("kab", "kabupaten"),
         ("kec", "kecamatan"),
         ("kel", "kelurahan"),
@@ -419,7 +450,7 @@ def _same_street_with_initials(raw_a: str, raw_b: str) -> bool:
 def _extract_admin_city(value: str) -> str:
     m = re.search(
         r"\b(?:kota|kabupaten|kab)\b\.?\s*([a-z][a-z ]{1,30}?)"
-        r"(?=,|\.|;|\b(?:prov|provinsi|kalimantan|jawa|sumatera|sulawesi|papua|bali|nusa|maluku|riau|aceh|banten)\b|\d|$)",
+        r"(?=,|\.|;|\b(?:prov|provinsi|dki|diy|daerah|kalimantan|jawa|sumatera|sulawesi|papua|bali|nusa|maluku|riau|aceh|banten)\b|\d|$)",
         str(value or ""),
         re.I,
     )
@@ -438,7 +469,7 @@ def compare_address(expected, observed):
         cleaned = re.sub(r"([a-z])no[,.:]?(\d)", r"\1 No. \2", cleaned, flags=re.I)
         normalized = re.sub(r"\bkomp(?:lek[s]?)?\b\.?", "komplek", cleaned, flags=re.I)
         normalized = re.sub(r"\b(?:gdg|gd)\b\.?", "gedung", normalized, flags=re.I)
-        stop_tail = r"(?=,|\bno(?:mor)?\.?\s*(?::\s*)?\d|\b(?:rt|rw|kel(?:urahan)?|kec(?:amatan)?|kab(?:upaten)?|kota|prov(?:insi)?)\b|$)"
+        stop_tail = r"(?=,|(?:\b[il]{1,3}\s*)?/\s*no(?:mor)?\.?\s*(?::\s*)?\d|\bno(?:mor)?\.?\s*(?::\s*)?\d|\b(?:rt|rw|kel(?:urahan)?|kec(?:amatan)?|kab(?:upaten)?|kota|prov(?:insi)?)\b|$)"
         hit = re.search(
             r"\b(?:jln?(?:\.\s*|\s+)|ji\.\s*|jalan\s+)(.+?)" + stop_tail, normalized, re.I
         )
@@ -459,6 +490,26 @@ def compare_address(expected, observed):
         if a_np == b_np:
             a, b, b_raw = a_np, b_np, b_raw_np
     street_exact = bool(a and b and a_kind == b_kind and (a == b or _same_street_with_initials(a_raw, b_raw)))
+    if not street_exact and a_kind == "street" and b_kind == "street" and a and b:
+        wa = [w for w in re.findall(r"[a-z0-9]+", a_raw.lower()) if w]
+        wb = [w for w in re.findall(r"[a-z0-9]+", b_raw.lower()) if w]
+        short_w, long_w, other_toks = (wa, wb, right) if len(wa) <= len(wb) else (wb, wa, left)
+
+        def _street_tok_match(x: str, y: str) -> bool:
+            if x == y:
+                return True
+            return (
+                len(x) >= 5
+                and len(y) >= 5
+                and x.isalpha()
+                and y.isalpha()
+                and SequenceMatcher(None, x, y).ratio() >= 0.85
+            )
+
+        if len(short_w) >= 2 and all(_street_tok_match(x, y) for x, y in zip(short_w, long_w[: len(short_w)])):
+            tail = [w for w in long_w[len(short_w) :] if w not in _ADDRESS_GENERIC_TOKENS and w not in _ROMAN_LOT]
+            if not tail or all(w in other_toks for w in tail):
+                street_exact = True
 
     def _non_rtrw_numbers(value: str) -> set[str]:
         cleaned = re.sub(
@@ -482,7 +533,19 @@ def compare_address(expected, observed):
     content_a = left - _ADMIN_STOPWORDS - (postal_a if not postal_b else set())
     content_b = right - _ADMIN_STOPWORDS - (postal_b if not postal_a else set())
     min_content = min(len(content_a), len(content_b))
-    content_overlap = len(content_a & content_b) / max(1, min_content) if min_content else 0
+    matched_a = set(content_a & content_b)
+    # Count 1-char OCR/spelling typos on longer non-numeric tokens (e.g. "bussines" vs "buseness").
+    rem_a = [t for t in (content_a - matched_a) if len(t) >= 5 and t.isalpha()]
+    rem_b = [t for t in (content_b - matched_a) if len(t) >= 5 and t.isalpha()]
+    fuzzy_hits = 0
+    used_b: set[str] = set()
+    for ta in rem_a:
+        for tb in rem_b:
+            if tb not in used_b and SequenceMatcher(None, ta, tb).ratio() >= 0.85:
+                fuzzy_hits += 1
+                used_b.add(tb)
+                break
+    content_overlap = (len(matched_a) + fuzzy_hits) / max(1, min_content) if min_content else 0
 
     admin_a, admin_b = _extract_admin_city(expected), _extract_admin_city(observed)
     admin_conflict = bool(admin_a and admin_b and admin_a != admin_b)

@@ -28,6 +28,7 @@ const MATCHING_CATEGORY_ORDER: readonly CategoryId[] = [
   'kesesuaian',
   'paparan',
   'kebocoran',
+  'kalibrasi',
 ];
 const categoryRank = new Map(MATCHING_CATEGORY_ORDER.map((category, index) => [category, index]));
 

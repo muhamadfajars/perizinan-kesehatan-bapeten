@@ -13,7 +13,8 @@ export type CategoryId =
   | 'fungsi'
   | 'kesesuaian'
   | 'paparan'
-  | 'kebocoran';
+  | 'kebocoran'
+  | 'kalibrasi';
 
 export type DocumentCategory = {
   id: CategoryId;
@@ -119,6 +120,13 @@ export type Equipment = {
   tipe_tabung: string;
   nomor_seri_tabung: string;
 };
+export type RadiationInstrument = {
+  label: string;
+  jenis: string;
+  merk: string;
+  tipe: string;
+  nomor_seri: string;
+};
 export type AdministrationDocument = { document: string; number?: string; date?: string };
 
 export type FormReference = {
@@ -132,6 +140,7 @@ export type FormReference = {
   administrationDocuments?: AdministrationDocument[];
   personnel: Person[];
   equipment: Equipment[];
+  radiationInstruments?: RadiationInstrument[];
 };
 
 export const PERSONNEL_TYPES = [
