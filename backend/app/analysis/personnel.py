@@ -215,19 +215,43 @@ def _scope_personnel_pages(pages: list[dict], target_subtype: str) -> list[dict]
     from ..classifier import classify_by_content
 
     target = _SUBTYPE_CANONICAL.get(target_subtype, target_subtype)
-    current_sub: str | None = None
     tagged: list[tuple[str | None, dict]] = []
     observed_subtypes: set[str] = set()
     for page_data in pages:
-        cat, sub, _ = classify_by_content(_page_text_for_classification(page_data))
+        ptxt = _page_text_for_classification(page_data)
+        cat, sub, _ = classify_by_content(ptxt)
+        cur: str | None = None
         if cat == "personel" and sub:
-            current_sub = _SUBTYPE_CANONICAL.get(sub, sub)
-            observed_subtypes.add(current_sub)
-        tagged.append((current_sub, page_data))
-    if len(observed_subtypes) < 2:
-        return pages
-    scoped = [page_data for sub, page_data in tagged if sub == target]
-    return scoped or pages
+            cur = _SUBTYPE_CANONICAL.get(sub, sub)
+        elif re.search(
+            r"(?i)\b(?:surat\s+tanda\s+registrasi|konsil\s+(?:tenaga\s+)?kesehatan\s+indonesia|registration\s+certificate)\b",
+            ptxt,
+        ):
+            cur = "STR (Surat Tanda Registrasi)"
+        elif re.search(
+            r"(?i)\b(?:surat\s+izin\s+(?:praktik|kerja)|izin\s+praktik|tempat\s+praktik|\bsipr\b|\bsikr\b)\b",
+            ptxt,
+        ):
+            cur = "SIP / SIPR / SIKR"
+        if cur:
+            observed_subtypes.add(cur)
+        tagged.append((cur, page_data))
+    if len(observed_subtypes) >= 2:
+        # Propagate last known subtype for continuation pages of the same document.
+        propagated: list[tuple[str | None, dict]] = []
+        last_sub: str | None = None
+        for sub, page_data in tagged:
+            if sub:
+                last_sub = sub
+            propagated.append((last_sub, page_data))
+        scoped = [page_data for sub, page_data in propagated if sub == target]
+        return scoped or pages
+    if len(observed_subtypes) == 1 and target not in observed_subtypes and len(pages) >= 2:
+        other = next(iter(observed_subtypes))
+        unclaimed = [page_data for sub, page_data in tagged if sub != other]
+        if unclaimed:
+            return unclaimed
+    return pages
 
 
 def _is_ocr_page(p: dict) -> bool:
@@ -371,6 +395,15 @@ def _personnel(doc, app, ref):
     )
     if is_multi_personnel and subtype and len(pages) > 1:
         pages = _scope_personnel_pages(pages, subtype)
+
+    if subtype == "STR (Surat Tanda Registrasi)":
+        from .personnel_special import analyze_str_document
+
+        return analyze_str_document(doc, app, pages, file_path)
+    if subtype == "Sertifikat Pelatihan PPR":
+        from .personnel_special import analyze_ppr_training_document
+
+        return analyze_ppr_training_document(doc, app, pages, file_path)
 
     kinds = {
         "Surat Izin Bekerja (SIB)": "SIB",

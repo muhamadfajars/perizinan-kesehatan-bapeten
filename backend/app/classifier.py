@@ -71,7 +71,7 @@ CONTENT_PATTERNS: list[tuple[str, str, Optional[str]]] = [
         None,
     ),
     # Personel
-    (r"(?i)SURAT\s+KETERANGAN\s+KERJA", "personel", "Surat Penugasan / Keterangan Kerja"),
+    (r"(?i)SURAT\s+KETERANGAN\s+(?:BE)?KERJA", "personel", "Surat Penugasan / Keterangan Kerja"),
     (
         r"(?i)SURAT\s+PENUNJUK{1,2}AN\s+(?:TUGAS|(?:SEBAGAI\s+)?(?:PPR\b|PETUGAS\s+PROTEKSI(?:\s+RADIASI)?))|PENETAPAN\s+PEKERJA\s+RADIASI|PENUNJUKAN\s+(?:PPR\b|PETUGAS\s+PROTEKSI\s+RADIASI)|SURAT\s+KEPUTUSAN\s+PENUNJUKAN|PENGANGKATAN\s+PETUGAS\s+PROTEKSI",
         "personel",
@@ -88,6 +88,11 @@ CONTENT_PATTERNS: list[tuple[str, str, Optional[str]]] = [
         "Sertifikat Kompetensi PPR",
     ),
     (
+        r"(?i)SERTIFIKAT\s+PELATIHAN\s+(?:PETUGAS\s+PROTEKSI\s+RADIASI|PPR)\b",
+        "personel",
+        "Sertifikat Pelatihan PPR",
+    ),
+    (
         r"(?i)(?:SURAT\s+)?IZIN\s+BEKERJA\s+PETUGAS|SURAT\s+IZIN\s+BEKERJA\s+\(SIB\)|SIB\s+PPR",
         "personel",
         "Surat Izin Bekerja (SIB)",
@@ -96,6 +101,11 @@ CONTENT_PATTERNS: list[tuple[str, str, Optional[str]]] = [
         r"(?i)SURAT\s+IZIN\s+(?:PRAKTIK|KERJA)\s+(?:DOKTER|RADIOGRAFER|TENAGA\s+KESEHATAN)|SURAT\s+IZIN\s+PRAKTIK\s*\(SIP\)",
         "personel",
         "SIP / SIPR / SIKR",
+    ),
+    (
+        r"(?i)SURAT\s+TANDA\s+REGISTRASI(?:\s+(?:RADIOGRAFER|DOKTER|TENAGA\s+KESEHATAN|ELEKTROMEDIS|FISIKAWAN\s+MEDIK))?|REGISTRATION\s+CERTIFICATE\s+OF\s+(?:RADIOGRAPHER|DOCTOR|MEDICAL)",
+        "personel",
+        "STR (Surat Tanda Registrasi)",
     ),
     (
         r"(?i)ZERO\s+CHECK|ZERO\s+CEK|(?:LAPORAN\s+)?(?:HASIL\s+(?:UJI\s+)?)?(?:EVALUASI|PEMBACAAN|PEMANTAUAN)\s+DOSIS(?:\s+(?:PERORANGAN|PEKERJA|RADIASI))?|LAPORAN\s+DOSIS|DOSIS\s+AWAL|DOSIS\s+RADIASI\s+(?:TLD|OSL)|PERSONAL\s+DOSIMETRY\s+REPORT|DOSE\s+REPORT",
@@ -122,7 +132,7 @@ CONTENT_PATTERNS: list[tuple[str, str, Optional[str]]] = [
     ),
     # Uji Kesesuaian
     (
-        r"(?i)SERTIFIKAT\s+UJI\s+KESESUAIAN|LAPORAN\s+HASIL\s+UJI\s+KESESUAIAN|UJI\s+KESESUAIAN\s+PESAWAT\s+SINAR[- ]?X",
+        r"(?i)SERTIFIKAT\s+UJI\s+KESESUAIAN|LAPORAN\s+HASIL\s+UJI\s+KESESUAIAN|UJI\s+KESESUAIAN\s+PESAWAT\s+SINAR[- ]?X|FORM\s+PERMOHONAN\s+HASIL\s+UJI|DATA\s+PERMOHONAN\s+LHU",
         "kesesuaian",
         None,
     ),
@@ -269,11 +279,29 @@ def classify_by_content(
         r"daftar\s+unit\s+kompetensi|mata\s+ajar|subjects\s+of\s+the\s+training", text[:1200], re.I
     ):
         return None, None, None
+    # STR (Konsil Kesehatan Indonesia / KTKI) — handles new KKI PDFs where title may be graphic.
+    if (
+        re.search(r"(?i)\bkonsil\s+(?:tenaga\s+)?kesehatan\s+indonesia\b", text[:1500])
+        and re.search(
+            r"(?i)\b(?:surat\s+tanda\s+registrasi|nomor\s+registrasi|berlaku\s+seumur\s+hidup|registration\s+certificate)\b",
+            text,
+        )
+    ):
+        return (
+            "personel",
+            "STR (Surat Tanda Registrasi)",
+            "Struktur Surat Tanda Registrasi (KKI/KTKI) terdeteksi",
+        )
     if (
         re.search(
-            r"(?im)^\s*(?:SERTIFIKAT\s+PELATIHAN|TRAINING\s+CERTIFICATE|CERTIFICATE)\b", text[:1200]
+            r"(?im)^\s*(?:SERTIFIKAT(?:\s+PELATIHAN)?|TRAINING\s+CERTIFICATE|CERTIFICATE)\b",
+            text[:1200],
         )
-        and re.search(r"telah\s+mengikuti|has\s+participated|dengan\s+kualifikasi", text, re.I)
+        and re.search(
+            r"telah\s+(?:mengikuti|menyelesaikan)|has\s+participated|pelatihan\s+petugas\s+proteksi\s+radiasi|ktun\s+penunjukk?an\s+lpk|dengan\s+kualifikasi",
+            text,
+            re.I,
+        )
         and re.search(r"radiasi|radiation|\bPPR\b|\boperator\b", text, re.I)
     ):
         if re.search(r"(?im)^\s*(?:SURAT\s+)?IZIN\s+BEKERJA\s+PETUGAS", text):
@@ -282,10 +310,34 @@ def classify_by_content(
                 None,
                 "Sertifikat dan izin bekerja ditemukan bersama. Perlu Pilih Kategori.",
             )
+        is_training = bool(
+            re.search(
+                r"(?i)pelatihan\s+(?:petugas\s+proteksi\s+radiasi|ppr)|sertifikat\s+pelatihan|training\s+certificate|ktun\s+penunjukk?an\s+lpk|telah\s+menyelesaikan\s+pelatihan",
+                text,
+            )
+        )
+        if is_training and not re.search(r"(?i)ujian\s+sertifikasi\s+kompetensi|lulus\s+uji\s+kompetensi", text):
+            return (
+                "personel",
+                "Sertifikat Pelatihan PPR",
+                "Judul sertifikat dan keterangan pelatihan PPR terdeteksi",
+            )
         return (
             "personel",
             "Sertifikat Kompetensi PPR",
             "Judul sertifikat dan keterangan kompetensi personel ditemukan",
+        )
+    if (
+        re.search(r"(?im)^\s*SURAT\s+KETERANGAN\b", text[:1200])
+        and re.search(
+            r"(?i)\b(?:aktif\s+bekerja\s+sebagai|bekerja\s+sebagai\s+(?:radiografer|ppr|dokter|fisikawan|petugas)|keterangan\s+kerja)\b",
+            text,
+        )
+    ):
+        return (
+            "personel",
+            "Surat Penugasan / Keterangan Kerja",
+            "Surat keterangan aktif bekerja personel terdeteksi",
         )
     if (
         re.search(r"(?im)^\s*(?:LAPORAN\s+(?:HASIL\s+)?)?.*UJI\s+PAPARAN\s+RADIASI\b", text[:1200])
@@ -598,21 +650,44 @@ def classify_document(filename: str, file_bytes: Optional[bytes] = None) -> dict
         detected_cats = (
             {cat2, *(e["category"] for e in extra2 if e.get("category"))} if cat2 else set()
         )
-        name_cats = (
-            _filename_candidate_categories(clean_name) if (reason1 and not cat1) else set()
+        name_candidates = (
+            _filename_candidate_matches(clean_name) if (reason1 and not cat1) else []
         )
+        name_cats = {cat for cat, _, _, _ in name_candidates}
         name_multi_aligned = bool(
             cat2
             and name_cats
             and name_cats <= _BUNDLE_REPORT_CATS
             and cat2 in name_cats
         )
+        name_personnel_multi = bool(
+            name_cats == {"personel"}
+            and len({sub for _, sub, _, _ in name_candidates if sub}) >= 2
+            and (cat2 == "personel" or not cat2)
+        )
         if name_multi_aligned:
             for c in sorted(name_cats - detected_cats):
                 extra2.append({"category": c, "subtype": None})
                 detected_cats.add(c)
+        if name_personnel_multi:
+            ordered_subs: list[str] = []
+            if cat2 == "personel" and sub2:
+                ordered_subs.append(sub2)
+            for item in extra2:
+                if isinstance(item, dict) and item.get("category") == "personel" and item.get("subtype"):
+                    if item["subtype"] not in ordered_subs:
+                        ordered_subs.append(item["subtype"])
+            for _, sub, _, _ in name_candidates:
+                if sub and sub not in ordered_subs:
+                    ordered_subs.append(sub)
+            if ordered_subs:
+                cat2 = "personel"
+                sub2 = ordered_subs[0]
+                extra2 = [{"category": "personel", "subtype": s} for s in ordered_subs[1:]]
+                detected_cats.add("personel")
+                reason2 = reason2 or "Beberapa jenis dokumen personel terdeteksi dalam satu file (multi-kategori)"
         conflict = (
-            (bool(reason1 and not cat1) and not name_multi_aligned)
+            (bool(reason1 and not cat1) and not name_multi_aligned and not name_personnel_multi)
             or bool(reason2 and not cat2)
             or bool(cat1 and cat2 and cat1 != cat2 and not weak1 and cat1 not in detected_cats)
         )

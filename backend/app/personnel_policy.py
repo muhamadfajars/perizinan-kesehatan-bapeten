@@ -80,7 +80,12 @@ def select_person_for_role(candidates, observed_role="", fallback_text=""):
         return {}
     if len(candidates) == 1:
         return candidates[0]
-    if observed_role:
+    if isinstance(observed_role, (list, tuple, set)):
+        role_list = [str(r).strip() for r in observed_role if str(r or "").strip()]
+    else:
+        s = str(observed_role or "").strip()
+        role_list = [s] if s else []
+    if role_list:
         from .protection.matching import compare, similarity
 
         best = None
@@ -89,11 +94,15 @@ def select_person_for_role(candidates, observed_role="", fallback_text=""):
             cand_role = person_role(cand)
             if not cand_role:
                 continue
-            status, score, _ = compare(cand_role, observed_role, "role")
-            rank = (1 if status == "MATCH" else 0, float(score or 0) if score is not None else similarity(cand_role, observed_role))
-            if rank > best_rank:
-                best_rank = rank
-                best = cand
+            for obs_r in role_list:
+                status, score, _ = compare(cand_role, obs_r, "role")
+                rank = (
+                    1 if status == "MATCH" else 0,
+                    float(score or 0) if score is not None else similarity(cand_role, obs_r),
+                )
+                if rank > best_rank:
+                    best_rank = rank
+                    best = cand
         if best is not None:
             return best
     if fallback_text:

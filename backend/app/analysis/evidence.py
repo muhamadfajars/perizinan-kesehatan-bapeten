@@ -116,10 +116,12 @@ def _personnel_title(doc, rows=None):
     titles = {
         "Surat Izin Bekerja (SIB)": "SIB",
         "SIP / SIPR / SIKR": "SIP / SIPR / SIKR",
+        "STR (Surat Tanda Registrasi)": "STR (Surat Tanda Registrasi)",
         "Surat Penugasan / Keterangan Kerja": "Surat Penugasan / Keterangan Kerja",
         "Surat Perintah": "Surat Penugasan / Keterangan Kerja",
         "Sertifikat Kompetensi": "Sertifikat Kompetensi PPR",
         "Sertifikat Kompetensi PPR": "Sertifikat Kompetensi PPR",
+        "Sertifikat Pelatihan PPR": "Sertifikat Pelatihan PPR",
         "Surat Keterangan Kerja": "Surat Penugasan / Keterangan Kerja",
         "Surat Penunjukan Tugas": "Surat Penugasan / Keterangan Kerja",
         "Evaluasi Dosis": "Evaluasi Dosis",

@@ -51,10 +51,12 @@ function aggregateStatus(rows: MatchRow[], fallback: MatchStatus = 'REVIEW'): Ma
 const RAW_DOC_TYPE_LABELS: Record<string, string> = {
   SIB: 'Surat Izin Bekerja (SIB)',
   SIP: 'SIP / SIPR / SIKR',
+  STR: 'STR (Surat Tanda Registrasi)',
   ASSIGNMENT: 'Surat Penugasan / Keterangan Kerja',
   WORK_LETTER: 'Surat Penugasan / Keterangan Kerja',
   SPRINT: 'Surat Penugasan / Keterangan Kerja',
   COMPETENCE: 'Sertifikat Kompetensi PPR',
+  PPR_TRAINING: 'Sertifikat Pelatihan PPR',
   DOSE: 'Evaluasi Dosis / Zero Check',
   OTHER: 'Dokumen Personel',
   UNKNOWN: 'Dokumen Personel',
