@@ -447,6 +447,9 @@ def conditional_rows(parsed, original, application, doc, *, today=None):
             )
 
     if parsed.get("document_type") == "SIP":
+        from .identity_policy import ROAD, address_decision
+        from .protection.matching import compare_address, threshold_label_for_kind
+
         general = application.get("general") or {}
         expected_addr = compact(
             general.get("alamat_proyek") or application.get("address") or ""
@@ -455,11 +458,48 @@ def conditional_rows(parsed, original, application, doc, *, today=None):
         if practice_addr or expected_addr:
             addr_row = add(
                 "Alamat Praktik",
-                "",
+                expected_addr or "—",
                 practice_addr,
                 practice_ev,
             )
-            if practice_addr:
+            addr_row["detail"]["threshold"] = threshold_label_for_kind("address")
+            if practice_addr and expected_addr:
+                has_addr_structure = bool(
+                    ROAD.search(practice_addr)
+                    or re.search(
+                        r"(?i)\b(?:rt|rw|no\.?\s*\d|kec(?:amatan)?|kel(?:urahan)?|desa|kota|kab(?:upaten)?|\d{5})\b",
+                        practice_addr,
+                    )
+                )
+                if has_addr_structure:
+                    st_addr, sc_addr, note_addr = compare_address(expected_addr, practice_addr)
+                    st_final, sc_final, policy_note = address_decision(
+                        expected_addr, practice_addr, st_addr, sc_addr
+                    )
+                    combined_note = " ".join(
+                        dict.fromkeys(
+                            part for part in (note_addr, policy_note) if str(part or "").strip()
+                        )
+                    )
+                    addr_row.update(
+                        status=st_final,
+                        score=round(float(sc_final), 1)
+                        if isinstance(sc_final, (int, float))
+                        else None,
+                        note=combined_note
+                        or (
+                            "Alamat praktik sesuai dengan Alamat Proyek pada formulir."
+                            if st_final == "MATCH"
+                            else "Periksa kesesuaian alamat praktik dengan Alamat Proyek pada formulir."
+                        ),
+                    )
+                else:
+                    addr_row.update(
+                        status="REVIEW",
+                        score=None,
+                        note="Alamat praktik hanya memuat nama tempat tanpa rincian jalan; periksa kesesuaiannya dengan Alamat Proyek.",
+                    )
+            elif practice_addr:
                 addr_row.update(
                     status="INFO",
                     score=None,

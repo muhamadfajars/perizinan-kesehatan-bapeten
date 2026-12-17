@@ -502,6 +502,36 @@ class PersonnelPolicyTests(unittest.TestCase):
         self.assertIsNone(addr["score"])
         self.assertIn("RSUD Contoh", addr["observed"])
 
+    def test_sip_practice_address_matches_application_project_address(self):
+        from app.personnel_policy import conditional_rows
+
+        app = {
+            "general": {"alamat_proyek": "Jl. Merdeka No. 10, Kota Bandung, Jawa Barat 40111"},
+            "personnel": [{"nama": "Budi Santoso", "keahlian": "Radiografer"}],
+        }
+        parsed = {
+            "text": (
+                "Budi Santoso\nRadiografer\nBerlaku sampai 19 Juli 2029\n"
+                "Alamat Tempat Praktik : RSUD Contoh Jl. Merdeka No. 10, Kota Bandung\n"
+            ),
+            "pages": [
+                {
+                    "page": 1,
+                    "native_text": (
+                        "Budi Santoso\nRadiografer\nBerlaku sampai 19 Juli 2029\n"
+                        "Alamat Tempat Praktik : RSUD Contoh Jl. Merdeka No. 10, Kota Bandung\n"
+                    ),
+                }
+            ],
+            "document_type": "SIP",
+        }
+        rows = conditional_rows(parsed, [], app, {"id": "sip_addr_1", "filename": "sip.pdf"})
+        addr = next(r for r in rows if r["field"] == "Alamat Praktik")
+        self.assertEqual(addr["status"], "MATCH")
+        self.assertGreaterEqual(addr["score"], 85)
+        self.assertEqual(addr["expected"], "Jl. Merdeka No. 10, Kota Bandung, Jawa Barat 40111")
+        self.assertIn("Jl. Merdeka No. 10", addr["observed"])
+
     def test_rapidocr_rescue_updates_nested_document_pages_without_mutation(self):
         from unittest.mock import MagicMock, patch
         from app.analysis.personnel import _is_ocr_page, _rapidocr_rescue_personnel_pages
