@@ -78,6 +78,30 @@ class DocumentDateContextTests(unittest.TestCase):
                 self.assertEqual(row["status"], "REVIEW")
 
 
+class PersonTitleContextTests(unittest.TestCase):
+    def test_title_chains_are_removed_without_sample_name_rules(self):
+        from app.protection.identity import person_key
+        from app.protection.matching import compare
+
+        for name in ("Ratna Sari", "Hendra Wibawa", "Nadia A. Pratama"):
+            for titles in ("S.Si, F.Med", "S. Si., F. Med.", "A.Md.Rad", "S.Tr.Kes, M.Kes",
+                           "S.Si, M.Si, M.Kes, MARS, MKM, Ph.D, F.Med"):
+                with self.subTest(name=name, titles=titles):
+                    observed = f"{name}, {titles}"
+                    self.assertEqual(person_key(name), person_key(observed))
+                    self.assertEqual(compare(name, observed, "person_name")[0], "MATCH")
+
+    def test_initials_unknown_suffixes_and_different_names_are_preserved(self):
+        from app.protection.identity import person_key
+        from app.protection.matching import compare
+
+        self.assertNotEqual(person_key("Nadia A. Pratama"), person_key("Nadia B. Pratama"))
+        self.assertNotEqual(person_key("Ratna Sari, XYZ"), person_key("Ratna Sari"))
+        self.assertEqual(compare("Ratna Sari", "Ratna Suri, S.Si, F.Med", "person_name")[0], "REVIEW")
+        self.assertEqual(compare("Muhammmad Putra", "Muhamad Putra, M.Si", "person_name")[0], "REVIEW")
+        self.assertEqual(compare("Ratna Sari", "Hendra Wijaya, F.Med", "person_name")[0], "MISMATCH")
+
+
 class PersonnelGroupContextTests(unittest.TestCase):
     def test_role_applies_to_every_name_in_group(self):
         for count in (2, 3, 7):
