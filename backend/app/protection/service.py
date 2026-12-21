@@ -18,19 +18,30 @@ def _has_institution_conflict(expected, best, found):
         return False
     if not expected or not best or compare(expected, best["institution"], "institution")[0] != "MATCH":
         return True
-    from .matching import _INSTITUTION_GENERIC_TOKENS
+    from .matching import _INSTITUTION_GENERIC_TOKENS, _expand_institution_abbr
 
     def core_tokens(val):
-        text = re.sub(r"\brs\.?\b|\brumkit\b", "rumah sakit", str(val or "").lower())
+        text = _expand_institution_abbr(val).lower()
         return [w for w in re.findall(r"[a-z0-9]+", text) if w and w not in _INSTITUTION_GENERIC_TOKENS]
 
-    best_core = set(core_tokens(best["institution"]))
+    best_words = core_tokens(best["institution"])
+    best_core = set(best_words)
     for item in found:
         cand = item["institution"]
-        if compare(best["institution"], cand, "institution")[0] == "MATCH":
-            continue
         cand_core = set(core_tokens(cand))
         if best_core and cand_core and cand_core <= best_core:
+            continue
+        labeled = re.search(r"\b(?:nama\s+)?(?:instansi|fasilitas|perusahaan)\s*:", item.get("quote", ""), re.I)
+        same_page_support = any(
+            other is not item and other.get("page") == item.get("page")
+            and core_tokens(other["institution"]) == best_words
+            for other in found
+        )
+        prefixes = {"".join(best_words[:i]) for i in range(1, len(best_words) + 1)}
+        if (
+            item.get("method") == "ocr" and not labeled and same_page_support
+            and len(cand_core) >= 2 and "".join(core_tokens(cand)) in prefixes
+        ):
             continue
         return True
     return False

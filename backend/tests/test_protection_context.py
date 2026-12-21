@@ -78,6 +78,44 @@ class DocumentDateContextTests(unittest.TestCase):
                 self.assertEqual(row["status"], "REVIEW")
 
 
+class InstitutionEvidenceContextTests(unittest.TestCase):
+    def candidates(self, candidate, *, method="ocr", labeled=False, corroborated=True):
+        main = {"institution": "RS Bintang Sejahtera Bandung", "page": 1,
+                "quote": "Nama Instansi: RS Bintang Sejahtera Bandung", "method": "text"}
+        other = {"institution": candidate, "page": 7, "method": method,
+                 "quote": ("Nama Instansi: " if labeled else "") + candidate}
+        found = [main, other]
+        if corroborated:
+            found.append({**main, "page": 7})
+        return main, found
+
+    def test_split_ocr_logo_with_same_page_full_identity_is_not_conflict(self):
+        from app.protection.service import _has_institution_conflict
+
+        for candidate in ("RS BINTANG SEJAH TERA", "RS BINTANG SEJAH TERA BANDUNG"):
+            best, found = self.candidates(candidate)
+            self.assertFalse(_has_institution_conflict(best["institution"], best, found))
+            rows = build_rows("d", {"general": {"nama_fasilitas": best["institution"]}}, [], {"identity": found})
+            row = next(r for r in rows if r["field"] == "Nama Instansi")
+            self.assertEqual(row["status"], "MATCH")
+            self.assertEqual(len(row["detail"]["evidence"]), len(found))
+
+    def test_labeled_or_uncorroborated_ocr_variant_remains_conflict(self):
+        from app.protection.service import _has_institution_conflict
+
+        for options in ({"labeled": True}, {"corroborated": False}, {"method": "text"}):
+            best, found = self.candidates("RS BINTANG SEJAH TERA", **options)
+            self.assertTrue(_has_institution_conflict(best["institution"], best, found))
+
+    def test_different_branch_is_conflict_even_when_string_similarity_is_high(self):
+        from app.protection.service import _has_institution_conflict
+
+        for candidate in ("RS Bintang Sejahtera Jakarta", "RS Bintang Sejahtera Bandung Barat",
+                          "RS Bintang Sejahtera Bandung Unit Dua", "RS Bintang Sejahtera Bandungan"):
+            best, found = self.candidates(candidate)
+            self.assertTrue(_has_institution_conflict(best["institution"], best, found))
+
+
 class PersonTitleContextTests(unittest.TestCase):
     def test_title_chains_are_removed_without_sample_name_rules(self):
         from app.protection.identity import person_key
