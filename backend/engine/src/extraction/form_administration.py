@@ -4,7 +4,7 @@ import re
 
 
 def _compact(value):
-    return re.sub(r"\s+", " ", str(value or "")).strip()
+    return re.sub(r"\s+", " ", str(value or "").replace("\\n", "\n")).strip()
 
 
 def _parse_number_and_date(body):
@@ -20,13 +20,21 @@ def _parse_number_and_date(body):
         "date": date.group(2) if date else "",
     }
     if date:
+        label = date.group("label")
+        if not label.strip():
+            wrapped_label = re.match(
+                r"\s*(Pengesahan|Terbit|Efektif|Berlaku|Dibuat)(?:\s+Dokumen)?(?=\s*-|$)",
+                body[date.end():], re.I,
+            )
+            if wrapped_label:
+                label = wrapped_label.group(1)
         for pattern, kind in (
             (r"pengesahan|disahkan|persetujuan|ditetapkan", "approval"),
             (r"terbit|penerbitan", "issue"),
             (r"efektif|berlaku", "effective"),
             (r"dibuat|pembuatan|penyusunan", "created"),
         ):
-            if re.search(pattern, date.group("label"), re.I):
+            if re.search(pattern, label, re.I):
                 result["date_kind"] = kind
                 break
     return result

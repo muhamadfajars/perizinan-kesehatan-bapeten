@@ -26,7 +26,8 @@ class ProtectionTests(unittest.TestCase):
             ["2", "Dokumen Sistem Manajemen", "- No. Dokumen : SM/02"],
         ]
         self.assertEqual(
-            administration_from_table(table), {"number": "PPR/01", "date": "23/10/2026"}
+            administration_from_table(table),
+            {"number": "PPR/01", "date": "23/10/2026", "date_kind": "approval"},
         )
 
     def test_maximum_conditions_are_not_extracted_or_compared(self):

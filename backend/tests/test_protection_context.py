@@ -20,6 +20,15 @@ class DocumentDateContextTests(unittest.TestCase):
         self.assertEqual(admin["manajemen"]["date_kind"], "issue")
         self.assertEqual(admin["perawatan"]["date_kind"], "effective")
 
+    def test_wrapped_table_date_label_preserves_approval_kind(self):
+        from src.extraction.form_administration import administration_from_table
+
+        for separator in ("\n", "\\n"):
+            with self.subTest(separator=separator):
+                table = [["1", "Dokumen Program Proteksi",
+                          separator.join(("No. Dokumen: PP/012", "Tanggal: 12/06/2027", "Pengesahan", "Dokumen"))]]
+                self.assertEqual(administration_from_table(table)["date_kind"], "approval")
+
     def test_embedded_sop_date_does_not_replace_parent_header(self):
         for location in (4, 16, 39):
             with self.subTest(location=location):
