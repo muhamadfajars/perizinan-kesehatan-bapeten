@@ -1354,6 +1354,7 @@ def _kv_personnel_records(pages: list[dict], existing: list[dict] | None = None)
             continue
         current: dict = {}
         quote_lines: list[str] = []
+        group_role = ""
         in_personnel_list = False
         non_match_streak = 0
 
@@ -1387,7 +1388,8 @@ def _kv_personnel_records(pages: list[dict], existing: list[dict] | None = None)
             if role_hdr:
                 flush()
                 in_personnel_list = True
-                current["role"] = compact(role_hdr.group(1).split("/")[0])
+                group_role = compact(role_hdr.group(1).split("/")[0])
+                current["role"] = group_role
                 quote_lines.append(line)
                 non_match_streak = 0
                 continue
@@ -1408,12 +1410,22 @@ def _kv_personnel_records(pages: list[dict], existing: list[dict] | None = None)
                         continue
                     if field == "name" and current.get("name") and norm(current["name"]) != norm(v_raw):
                         flush()
+                    if field == "name" and group_role and not current.get("role"):
+                        current["role"] = group_role
+                        quote_lines.append(group_role)
                     if not current.get(field):
                         current[field] = v_raw
                     if line not in quote_lines:
                         quote_lines.append(line)
                     non_match_streak = 0
                     continue
+
+            if in_personnel_list and re.match(
+                r"^(?:pendidikan(?:\s+terakhir)?|nomor\s+(?:STR|SIB|SIP|NPR)|"
+                r"masa\s+berlaku(?:\s+\w+)?|STR|SIB|SIP|NPR)\s*[:|=]", line, re.I,
+            ):
+                non_match_streak = 0
+                continue
 
             if in_personnel_list:
                 lm = list_item_re.match(line)
@@ -1443,9 +1455,17 @@ def _kv_personnel_records(pages: list[dict], existing: list[dict] | None = None)
                         non_match_streak = 0
                         continue
 
+            if re.match(
+                r"^(?:BAB\s+[IVX\d]+\b|\d+(?:\.\d+)+\.?\s+|\d+[.)]\s+[A-Za-z]|"
+                r"(?:disahkan|disetujui|ditetapkan|mengetahui)\b)", line, re.I,
+            ):
+                flush()
+                group_role = ""
+                in_personnel_list = False
             non_match_streak += 1
             if non_match_streak >= (5 if current.get("role") else 3):
                 flush()
+                group_role = ""
                 in_personnel_list = False
         flush()
     return results

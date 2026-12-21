@@ -1,6 +1,6 @@
 import unittest
 
-from app.protection.extraction import metadata
+from app.protection.extraction import metadata, _kv_personnel_records
 from app.protection.service import build_rows
 from src.extraction.form_administration import extract_administration
 
@@ -76,6 +76,53 @@ class DocumentDateContextTests(unittest.TestCase):
                 app = {"administration": {category: {"date": "12/06/2027", "date_kind": "approval"}}}
                 row = next(r for r in builder("d", app, pages, records) if r["field"] == "Tanggal Dokumen")
                 self.assertEqual(row["status"], "REVIEW")
+
+
+class PersonnelGroupContextTests(unittest.TestCase):
+    def test_role_applies_to_every_name_in_group(self):
+        for count in (2, 3, 7):
+            with self.subTest(count=count):
+                names = [f"Petugas {chr(65+i)} Utama" for i in range(count)]
+                content = "4. Radiografer\n" + "\n".join(
+                    f"Nama : {name}\nPendidikan Terakhir : Teknik Radiologi\n"
+                    "Nomor STR : 123456\nMasa Berlaku STR : Seumur Hidup"
+                    for name in names
+                )
+                records = _kv_personnel_records([page(content, 8)])
+                self.assertEqual([r["name"] for r in records], names)
+                self.assertTrue(all(r["role"] == "Radiografer" for r in records))
+                self.assertTrue(all(r["page"] == 8 for r in records))
+
+    def test_same_person_is_compared_for_each_source_backed_role(self):
+        pages = [page(
+            "2. Petugas Proteksi Radiasi\nNama : Ratna Putri\n"
+            "4. Radiografer\nNama : Satria Wijaya\nNama : Ratna Putri"
+        )]
+        records = _kv_personnel_records(pages)
+        self.assertEqual(len(records), 3)
+        app = {"personnel": [
+            {"nama": "Ratna Putri", "keahlian_klasifikasi": role}
+            for role in ("Radiografer", "PPR")
+        ]}
+        rows = build_rows("d", app, pages, {"personnel": records})
+        roles = [r for r in rows if r["detail"].get("field_label") == "Profesi / Keahlian"]
+        self.assertEqual([r["status"] for r in roles], ["MATCH", "MATCH"])
+        self.assertEqual([r["observed"] for r in roles], ["Radiografer", "Petugas Proteksi Radiasi"])
+
+    def test_role_does_not_leak_to_next_section_or_next_page(self):
+        for boundary in ("2.2. Tanggung Jawab", "BAB III KEGIATAN", "Disahkan oleh Direktur"):
+            with self.subTest(boundary=boundary):
+                pages = [page(f"Radiografer\nNama : Ratna Putri\n{boundary}\nNama : Orang Lain"),
+                         page("Nama : Nama Berikutnya", 2)]
+                records = _kv_personnel_records(pages)
+                self.assertEqual([r["name"] for r in records], ["Ratna Putri"])
+
+    def test_existing_role_record_does_not_hide_second_role(self):
+        prior = [{"name": "Ratna Putri", "role": "PPR", "page": 3}]
+        pages = [page("Radiografer\nNama : Ratna Putri", 3)]
+        found = _kv_personnel_records(pages, prior)
+        self.assertEqual(len(found), 1)
+        self.assertEqual(found[0]["role"], "Radiografer")
 
 
 if __name__ == "__main__":
