@@ -1912,6 +1912,17 @@ def _metadata_owner(numbers, position):
     return min(numbers)[1] if numbers else ""
 
 
+_SOP_HEADING_RE = re.compile(
+    r"standar\s+(?:prosedur\s+operasional|operasional\s+prosedur)|prosedur\s+pengoperasian",
+    re.I,
+)
+
+
+def _embedded_date(text, numbers, position):
+    start = max((offset for offset, _ in numbers if offset <= position), default=0)
+    return bool(_SOP_HEADING_RE.search(text[start:position]))
+
+
 def metadata(pages, *, expected_number="", expected_date="", expected_date_kind=""):
     number, date = [], []
     scan_pages = []
@@ -1940,10 +1951,7 @@ def metadata(pages, *, expected_number="", expected_date="", expected_date_kind=
         is_attachment_page = page["page"] > 3 and bool(
             _EXT_ATTACHMENT_RE.search(compact(page["text"])[:1500])
             or _EXT_ATTACHMENT_RE.search(compact(page.get("native_text") or "")[:1500])
-            or re.search(
-                r"standar\s+(?:prosedur\s+operasional|operasional\s+prosedur)|prosedur\s+pengoperasian",
-                compact(page["text"])[:1500], re.I,
-            )
+            or _SOP_HEADING_RE.search(compact(page["text"])[:1500])
         )
         for text, from_native in sources:
             source_numbers = []
@@ -2052,6 +2060,7 @@ def metadata(pages, *, expected_number="", expected_date="", expected_date_kind=
                         "attachment_page": is_attachment_page,
                         "date_kind": _date_kind(label),
                         "document_number": _metadata_owner(source_numbers, match.start()),
+                        "embedded_attachment": _embedded_date(text, source_numbers, match.start()),
                     }
                 )
             if (
@@ -2098,14 +2107,23 @@ def metadata(pages, *, expected_number="", expected_date="", expected_date_kind=
             candidate["attachment_page"] = not any(
                 _same_number_cluster(owner, main["value"]) for main in main_numbers
             )
+        if candidate.get("embedded_attachment"):
+            candidate["attachment_page"] = True
     in_scope = [c for c in date if not c.get("attachment_page")]
     if in_scope:
         date = in_scope
+    date_candidates = None
     if expected_date_kind:
         same_kind = [c for c in date if c.get("date_kind") == expected_date_kind]
         if same_kind:
             date = same_kind
+        else:
+            distinct = {}
+            for candidate in sorted(date, key=lambda c: c["page"]):
+                key = (_metadata_date_key(candidate["value"]), candidate.get("date_kind"))
+                distinct.setdefault(key, candidate)
+            date_candidates = list(distinct.values())
     return {
         "number": _select_metadata(number, expected_number, "number"),
-        "date": _select_metadata(date, expected_date, "date"),
+        "date": date_candidates if date_candidates is not None else _select_metadata(date, expected_date, "date"),
     }

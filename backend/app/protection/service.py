@@ -12,7 +12,7 @@ from .evidence import information
 from .matching import compare, threshold_label_for_kind, choose, date_key
 
 
-def _has_institution_conflict(expected, best, found):
+def _has_institution_conflict(expected, best, found, expected_address=""):
     """Ignore shortened aliases/abbreviations of the same institution when best already matches."""
     if not found or len({norm(x["institution"]) for x in found}) <= 1:
         return False
@@ -30,6 +30,11 @@ def _has_institution_conflict(expected, best, found):
         cand = item["institution"]
         cand_core = set(core_tokens(cand))
         if best_core and cand_core and cand_core <= best_core:
+            continue
+        extra = cand_core - best_core
+        address_words = set(re.findall(r"[a-z0-9]+", expected_address.lower()))
+        explicit_branch = re.search(r"\b(?:cabang|unit|outlet|site)\b", cand, re.I)
+        if best_core and best_core < cand_core and extra <= address_words and not explicit_branch:
             continue
         labeled = re.search(r"\b(?:nama\s+)?(?:instansi|fasilitas|perusahaan)\s*:", item.get("quote", ""), re.I)
         same_page_support = any(
@@ -212,7 +217,9 @@ def build_rows(document_id, application, pages, records, *, semantic=None):
                 if kind == "address"
                 else "",
                 kind=kind,
-                conflict=kind == "institution" and _has_institution_conflict(expected, best, found),
+                conflict=kind == "institution" and _has_institution_conflict(
+                    expected, best, found, general.get("alamat_proyek") or ""
+                ),
             )
         )
         # The displayed value and primary source must refer to the same candidate.

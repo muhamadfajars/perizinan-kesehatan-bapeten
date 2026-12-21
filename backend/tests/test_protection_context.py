@@ -54,6 +54,13 @@ class DocumentDateContextTests(unittest.TestCase):
         self.assertEqual(row["observed"], "15/06/2027")
         self.assertEqual(row["status"], "MISMATCH")
 
+    def test_embedded_sop_with_unreadable_control_number_is_excluded(self):
+        pages = [page("PROGRAM PROTEKSI\nNo. Dok: PP/012\nTanggal: 12/06/2027"),
+                 page("PROGRAM PROTEKSI\nNo. Dok: PP/012\nTanggal: 12/06/2027\n"
+                      "STANDAR PROSEDUR OPERASIONAL\nNo. Dokumen: [tidak terbaca]\n"
+                      "Tanggal Terbit: 03/01/2024", 18)]
+        self.assertEqual([c["value"] for c in metadata(pages)["date"]], ["12/06/2027"])
+
     def test_unconfirmed_approval_remains_review_with_source(self):
         for label in ("Tanggal", "Tanggal Dibuat", "Tanggal Terbit"):
             with self.subTest(label=label):
@@ -73,6 +80,14 @@ class DocumentDateContextTests(unittest.TestCase):
         self.assertEqual(row["status"], "REVIEW")
         self.assertEqual(len(row["detail"]["evidence"]), 2)
 
+    def test_unknown_approval_shows_alternative_date_types_and_sources(self):
+        pages = [page("No. Dok: PP/012\nTanggal Dibuat: 12/06/2027\nTanggal Terbit: 15/06/2027")]
+        app = {"administration": {"proteksi": {"date": "12/06/2027", "date_kind": "approval"}}}
+        row = next(r for r in build_rows("d", app, pages, {}) if r["field"] == "Tanggal Dokumen")
+        self.assertEqual(row["status"], "REVIEW")
+        self.assertEqual({e["date_kind"] for e in row["detail"]["evidence"]}, {"created", "issue"})
+        self.assertTrue(all(e["quote"] and e["page"] for e in row["detail"]["evidence"]))
+
     def test_three_program_evaluators_share_date_policy(self):
         from app.management.service import build_rows as management
         from app.maintenance.service import build_rows as maintenance
@@ -88,6 +103,16 @@ class DocumentDateContextTests(unittest.TestCase):
 
 
 class InstitutionEvidenceContextTests(unittest.TestCase):
+    def test_geographic_extension_requires_supporting_reference_address(self):
+        from app.protection.service import _has_institution_conflict
+
+        best = {"institution": "RSUD Angkasa", "page": 1, "quote": "RSUD Angkasa", "method": "text"}
+        found = [best, {**best, "institution": "RSUD Angkasa Kota Utara"}]
+        self.assertFalse(_has_institution_conflict(best["institution"], best, found, "Jl. Pelangi, Kota Utara"))
+        self.assertTrue(_has_institution_conflict(best["institution"], best, found, "Jl. Pelangi, Kota Selatan"))
+        found[1]["institution"] = "RSUD Angkasa Cabang Kota Utara"
+        self.assertTrue(_has_institution_conflict(best["institution"], best, found, "Jl. Pelangi, Kota Utara"))
+
     def candidates(self, candidate, *, method="ocr", labeled=False, corroborated=True):
         main = {"institution": "RS Bintang Sejahtera Bandung", "page": 1,
                 "quote": "Nama Instansi: RS Bintang Sejahtera Bandung", "method": "text"}

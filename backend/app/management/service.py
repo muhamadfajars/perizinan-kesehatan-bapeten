@@ -37,7 +37,9 @@ def build_rows(document_id, application, pages, records, *, topics=None):
                 best.get(key) if best else "",
                 evidence,
                 kind=kind,
-                conflict=kind == "institution" and _has_institution_conflict(expected, best, candidates),
+                conflict=kind == "institution" and _has_institution_conflict(
+                    expected, best, candidates, general.get("alamat_proyek") or ""
+                ),
             )
         )
     meta = metadata(
