@@ -14,18 +14,29 @@ def _parse_number_and_date(body):
         body,
         re.I,
     )
-    date = re.search(r"Tanggal[^:]*:\s*(\d{1,2}[/.-]\d{1,2}[/.-]\d{4})", body, re.I)
-    return {
+    date = re.search(r"Tanggal(?P<label>[^:]*):\s*(\d{1,2}[/.-]\d{1,2}[/.-]\d{4})", body, re.I)
+    result = {
         "number": number.group(1).strip(" -") if number else "",
-        "date": date.group(1) if date else "",
+        "date": date.group(2) if date else "",
     }
+    if date:
+        for pattern, kind in (
+            (r"pengesahan|disahkan|persetujuan|ditetapkan", "approval"),
+            (r"terbit|penerbitan", "issue"),
+            (r"efektif|berlaku", "effective"),
+            (r"dibuat|pembuatan|penyusunan", "created"),
+        ):
+            if re.search(pattern, date.group("label"), re.I):
+                result["date_kind"] = kind
+                break
+    return result
 
 
 def extract_administration(text):
     flat = _compact(text)
     match = re.search(
         r"Dokumen Program Proteksi(?: dan Keselamatan)?(?: Radiasi)?(.*?)"
-        r"(?=\d*\s*Dokumen Sistem Manajemen|Dokumen Program Perawatan|B\.\s*Kelengkapan|$)",
+        r"(?=\s*Dokumen Sistem Manajemen|Dokumen Program Perawatan|B\.\s*Kelengkapan|$)",
         flat,
         re.I,
     )

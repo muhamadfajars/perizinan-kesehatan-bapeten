@@ -1733,6 +1733,9 @@ def _select_metadata(candidates, expected, key):
         if filtered:
             candidates = filtered
     if key != "number":
+        scoped = [c for c in candidates if not c.get("attachment_page")]
+        if scoped:
+            candidates = scoped
         for candidate in candidates:
             candidate["identity"] = _metadata_date_key(candidate["value"])
             candidate["score"] = candidate["label_score"]
@@ -1870,7 +1873,26 @@ def _stitch_wrapped_doc_numbers(raw: str) -> str:
     return "\n".join(lines)
 
 
-def metadata(pages, *, expected_number="", expected_date=""):
+def _date_kind(label):
+    for pattern, kind in (
+        (r"pengesahan|disahkan|disetujui|ditetapkan", "approval"),
+        (r"terbit", "issue"),
+        (r"efektif|berlaku", "effective"),
+        (r"dibuat|disusun", "created"),
+    ):
+        if re.search(pattern, label, re.I):
+            return kind
+    return "document"
+
+
+def _metadata_owner(numbers, position):
+    preceding = [entry for entry in numbers if entry[0] <= position]
+    if preceding:
+        return max(preceding)[1]
+    return min(numbers)[1] if numbers else ""
+
+
+def metadata(pages, *, expected_number="", expected_date="", expected_date_kind=""):
     number, date = [], []
     scan_pages = []
     seen_pages = set()
@@ -1898,8 +1920,13 @@ def metadata(pages, *, expected_number="", expected_date=""):
         is_attachment_page = page["page"] > 3 and bool(
             _EXT_ATTACHMENT_RE.search(compact(page["text"])[:1500])
             or _EXT_ATTACHMENT_RE.search(compact(page.get("native_text") or "")[:1500])
+            or re.search(
+                r"standar\s+(?:prosedur\s+operasional|operasional\s+prosedur)|prosedur\s+pengoperasian",
+                compact(page["text"])[:1500], re.I,
+            )
         )
         for text, from_native in sources:
+            source_numbers = []
             if toc(text):
                 # Even on Daftar Isi pages, the top running kop block can carry a clean doc number/date.
                 head_only = "\n".join(text.splitlines()[:8]) if "\n" in text else text[:220]
@@ -1950,6 +1977,7 @@ def metadata(pages, *, expected_number="", expected_date=""):
                         "attachment_page": is_attachment_page,
                     }
                 )
+                source_numbers.append((match.start(), value))
             if page["page"] <= 3:
                 for match in re.finditer(
                     r"\b(?P<value>[A-Z]{2,}(?:\s*[-/]\s*(?:(?!Rev(?:isi)?\b)[A-Za-z]{2,}|\d+[A-Za-z]*)){2,}"
@@ -1974,6 +2002,7 @@ def metadata(pages, *, expected_number="", expected_date=""):
                             "attachment_page": is_attachment_page,
                         }
                     )
+                    source_numbers.append((match.start(), value))
             pattern = (
                 r"(?<!Tempat,\s)(?<!Tempat\s)"
                 r"(?P<label>Date|Tanggal\s+(?:Pengesahan|Dibuat|Dokumen|Terbit|Efektif|Berlaku)|"
@@ -2001,6 +2030,8 @@ def metadata(pages, *, expected_number="", expected_date=""):
                         "quote": match.group(0),
                         "label_score": score,
                         "attachment_page": is_attachment_page,
+                        "date_kind": _date_kind(label),
+                        "document_number": _metadata_owner(source_numbers, match.start()),
                     }
                 )
             if (
@@ -2036,8 +2067,24 @@ def metadata(pages, *, expected_number="", expected_date=""):
                             if action_word in ("disetujui", "disahkan", "ditetapkan")
                             else 55,
                             "attachment_page": is_attachment_page,
+                            "date_kind": "approval" if action_word in ("disetujui", "disahkan", "ditetapkan") else "created",
+                            "document_number": source_numbers[0][1] if source_numbers else "",
                         }
                     )
+    main_numbers = _select_metadata(number, "", "number")
+    for candidate in date:
+        owner = candidate.get("document_number")
+        if owner and main_numbers:
+            candidate["attachment_page"] = not any(
+                _same_number_cluster(owner, main["value"]) for main in main_numbers
+            )
+    in_scope = [c for c in date if not c.get("attachment_page")]
+    if in_scope:
+        date = in_scope
+    if expected_date_kind:
+        same_kind = [c for c in date if c.get("date_kind") == expected_date_kind]
+        if same_kind:
+            date = same_kind
     return {
         "number": _select_metadata(number, expected_number, "number"),
         "date": _select_metadata(date, expected_date, "date"),

@@ -49,6 +49,7 @@ def make_row(
     images=False,
     kind="text",
     conflict=False,
+    reference_date_kind="",
 ):
     status, score, reason = compare(expected, observed, kind)
     if expected and conflict:
@@ -68,6 +69,19 @@ def make_row(
     }
     if threshold_label:
         detail["threshold"] = threshold_label
+    if kind == "date" and expected:
+        detail["reference_date_kind"] = reference_date_kind or "document"
+        uncertain_kind = reference_date_kind and (
+            not evidence or any(e.get("date_kind") != reference_date_kind for e in evidence)
+        )
+        foreign_source = evidence and all(e.get("attachment_page") for e in evidence)
+        if uncertain_kind or foreign_source:
+            status = "REVIEW"
+            reason = (
+                "Tanggal berasal dari lampiran; tanggal dokumen utama belum terverifikasi."
+                if foreign_source else
+                "Jenis tanggal pada bukti belum sesuai acuan formulir; periksa label dan halaman sumber."
+            )
     return {
         "id": uuid.uuid4().hex,
         "field": field,
@@ -124,6 +138,7 @@ def build_rows(document_id, application, pages, records, *, semantic=None):
         pages,
         expected_number=administration.get("number") or "",
         expected_date=administration.get("date") or "",
+        expected_date_kind=administration.get("date_kind") or "",
     )
     for key, title in (("number", "Nomor Dokumen"), ("date", "Tanggal Dokumen")):
         values = meta[key]
@@ -140,6 +155,7 @@ def build_rows(document_id, application, pages, records, *, semantic=None):
                 values,
                 kind=key,
                 conflict=len(unique) > 1,
+                reference_date_kind=administration.get("date_kind") or "",
             )
         )
         if (
