@@ -29,6 +29,7 @@ def test_form_administration_extracts_perawatan():
     assert administration_from_table(table, "perawatan") == {
         "number": "05/X/SAN/26",
         "date": "01/09/2026",
+        "date_kind": "issue",
     }
 
 

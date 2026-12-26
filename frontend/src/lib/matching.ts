@@ -2,11 +2,11 @@ import type { CategoryId, MatchRow, MatchSection } from '../types/models';
 
 export function isPersonnelInformation(row: MatchRow): boolean {
   if (row.field === 'Nama') return false;
-  if (row.field === 'Profesi / Keahlian') {
+  if (row.field === 'Profesi / Keahlian' || row.field === 'Alamat Praktik') {
     return row.status === 'INFO' && !row.detail?.review_required;
   }
   return (
-    ['Masa Berlaku', 'Alamat Praktik', 'Pengesahan', 'Jenis Dokumen', 'Informasi Pelatihan'].includes(
+    ['Masa Berlaku', 'Pengesahan', 'Jenis Dokumen', 'Informasi Pelatihan'].includes(
       row.field,
     ) ||
     !row.expected?.trim() ||

@@ -12,25 +12,41 @@ from .evidence import information
 from .matching import compare, threshold_label_for_kind, choose, date_key
 
 
-def _has_institution_conflict(expected, best, found):
+def _has_institution_conflict(expected, best, found, expected_address=""):
     """Ignore shortened aliases/abbreviations of the same institution when best already matches."""
     if not found or len({norm(x["institution"]) for x in found}) <= 1:
         return False
     if not expected or not best or compare(expected, best["institution"], "institution")[0] != "MATCH":
         return True
-    from .matching import _INSTITUTION_GENERIC_TOKENS
+    from .matching import _INSTITUTION_GENERIC_TOKENS, _expand_institution_abbr
 
     def core_tokens(val):
-        text = re.sub(r"\brs\.?\b|\brumkit\b", "rumah sakit", str(val or "").lower())
+        text = _expand_institution_abbr(val).lower()
         return [w for w in re.findall(r"[a-z0-9]+", text) if w and w not in _INSTITUTION_GENERIC_TOKENS]
 
-    best_core = set(core_tokens(best["institution"]))
+    best_words = core_tokens(best["institution"])
+    best_core = set(best_words)
     for item in found:
         cand = item["institution"]
-        if compare(best["institution"], cand, "institution")[0] == "MATCH":
-            continue
         cand_core = set(core_tokens(cand))
         if best_core and cand_core and cand_core <= best_core:
+            continue
+        extra = cand_core - best_core
+        address_words = set(re.findall(r"[a-z0-9]+", expected_address.lower()))
+        explicit_branch = re.search(r"\b(?:cabang|unit|outlet|site)\b", cand, re.I)
+        if best_core and best_core < cand_core and extra <= address_words and not explicit_branch:
+            continue
+        labeled = re.search(r"\b(?:nama\s+)?(?:instansi|fasilitas|perusahaan)\s*:", item.get("quote", ""), re.I)
+        same_page_support = any(
+            other is not item and other.get("page") == item.get("page")
+            and core_tokens(other["institution"]) == best_words
+            for other in found
+        )
+        prefixes = {"".join(best_words[:i]) for i in range(1, len(best_words) + 1)}
+        if (
+            item.get("method") == "ocr" and not labeled and same_page_support
+            and len(cand_core) >= 2 and "".join(core_tokens(cand)) in prefixes
+        ):
             continue
         return True
     return False
@@ -49,6 +65,7 @@ def make_row(
     images=False,
     kind="text",
     conflict=False,
+    reference_date_kind="",
 ):
     status, score, reason = compare(expected, observed, kind)
     if expected and conflict:
@@ -68,6 +85,19 @@ def make_row(
     }
     if threshold_label:
         detail["threshold"] = threshold_label
+    if kind == "date" and expected:
+        detail["reference_date_kind"] = reference_date_kind or "document"
+        uncertain_kind = reference_date_kind and (
+            not evidence or any(e.get("date_kind") != reference_date_kind for e in evidence)
+        )
+        foreign_source = evidence and all(e.get("attachment_page") for e in evidence)
+        if uncertain_kind or foreign_source:
+            status = "REVIEW"
+            reason = (
+                "Tanggal berasal dari lampiran; tanggal dokumen utama belum terverifikasi."
+                if foreign_source else
+                "Jenis tanggal pada bukti belum sesuai acuan formulir; periksa label dan halaman sumber."
+            )
     return {
         "id": uuid.uuid4().hex,
         "field": field,
@@ -124,6 +154,7 @@ def build_rows(document_id, application, pages, records, *, semantic=None):
         pages,
         expected_number=administration.get("number") or "",
         expected_date=administration.get("date") or "",
+        expected_date_kind=administration.get("date_kind") or "",
     )
     for key, title in (("number", "Nomor Dokumen"), ("date", "Tanggal Dokumen")):
         values = meta[key]
@@ -140,6 +171,7 @@ def build_rows(document_id, application, pages, records, *, semantic=None):
                 values,
                 kind=key,
                 conflict=len(unique) > 1,
+                reference_date_kind=administration.get("date_kind") or "",
             )
         )
         if (
@@ -185,7 +217,9 @@ def build_rows(document_id, application, pages, records, *, semantic=None):
                 if kind == "address"
                 else "",
                 kind=kind,
-                conflict=kind == "institution" and _has_institution_conflict(expected, best, found),
+                conflict=kind == "institution" and _has_institution_conflict(
+                    expected, best, found, general.get("alamat_proyek") or ""
+                ),
             )
         )
         # The displayed value and primary source must refer to the same candidate.

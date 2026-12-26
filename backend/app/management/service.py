@@ -37,13 +37,16 @@ def build_rows(document_id, application, pages, records, *, topics=None):
                 best.get(key) if best else "",
                 evidence,
                 kind=kind,
-                conflict=kind == "institution" and _has_institution_conflict(expected, best, candidates),
+                conflict=kind == "institution" and _has_institution_conflict(
+                    expected, best, candidates, general.get("alamat_proyek") or ""
+                ),
             )
         )
     meta = metadata(
         pages,
         expected_number=administration.get("number") or "",
         expected_date=administration.get("date") or "",
+        expected_date_kind=administration.get("date_kind") or "",
     )
     for key, title in (("number", "Nomor Dokumen"), ("date", "Tanggal Dokumen")):
         values = meta[key]
@@ -60,6 +63,7 @@ def build_rows(document_id, application, pages, records, *, topics=None):
                 values,
                 kind=key,
                 conflict=len(unique) > 1,
+                reference_date_kind=administration.get("date_kind") or "",
             )
         )
     approval = approval_evidence(pages)

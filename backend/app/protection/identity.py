@@ -145,7 +145,7 @@ _TRAILING_TITLE_RE = re.compile(
     r"|A\.?\s*M\.?\s*R\.?"
     r"|S\.?\s*Tr\.?(?:[\s.]*[A-Za-z]{2,6})?"
     r"|(?:S|M|D)\s*\.\s*(?:T|Si|Kom|Pd|Sc|Kes|Kep|Keb|Farm|Gz|Sos|Hum|H|E|M)(?:\s*\.\s*[A-Za-z]{2,6})?\.?"
-    r"|(?:MARS|MKM|SKM|M\.?\s*Kes|Ph\.?\s*D|Apt|Ns)\.?"
+    r"|(?:MARS|MKM|SKM|M\.?\s*Kes|Ph\.?\s*D|F\.?\s*Med|Apt|Ns)\.?"
     r")\.?\s*$",
     re.I,
 )
@@ -154,7 +154,7 @@ _TRAILING_TITLE_RE = re.compile(
 def _strip_name_titles(value):
     value = str(value or "").strip()
     value = _LEADING_TITLE_RE.sub("", value).strip()
-    for _ in range(5):
+    while value:
         updated = _TRAILING_TITLE_RE.sub("", value).strip(" ,.")
         if updated == value or not updated:
             break

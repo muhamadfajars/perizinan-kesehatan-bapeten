@@ -1354,6 +1354,7 @@ def _kv_personnel_records(pages: list[dict], existing: list[dict] | None = None)
             continue
         current: dict = {}
         quote_lines: list[str] = []
+        group_role = ""
         in_personnel_list = False
         non_match_streak = 0
 
@@ -1387,7 +1388,8 @@ def _kv_personnel_records(pages: list[dict], existing: list[dict] | None = None)
             if role_hdr:
                 flush()
                 in_personnel_list = True
-                current["role"] = compact(role_hdr.group(1).split("/")[0])
+                group_role = compact(role_hdr.group(1).split("/")[0])
+                current["role"] = group_role
                 quote_lines.append(line)
                 non_match_streak = 0
                 continue
@@ -1408,12 +1410,22 @@ def _kv_personnel_records(pages: list[dict], existing: list[dict] | None = None)
                         continue
                     if field == "name" and current.get("name") and norm(current["name"]) != norm(v_raw):
                         flush()
+                    if field == "name" and group_role and not current.get("role"):
+                        current["role"] = group_role
+                        quote_lines.append(group_role)
                     if not current.get(field):
                         current[field] = v_raw
                     if line not in quote_lines:
                         quote_lines.append(line)
                     non_match_streak = 0
                     continue
+
+            if in_personnel_list and re.match(
+                r"^(?:pendidikan(?:\s+terakhir)?|nomor\s+(?:STR|SIB|SIP|NPR)|"
+                r"masa\s+berlaku(?:\s+\w+)?|STR|SIB|SIP|NPR)\s*[:|=]", line, re.I,
+            ):
+                non_match_streak = 0
+                continue
 
             if in_personnel_list:
                 lm = list_item_re.match(line)
@@ -1443,9 +1455,17 @@ def _kv_personnel_records(pages: list[dict], existing: list[dict] | None = None)
                         non_match_streak = 0
                         continue
 
+            if re.match(
+                r"^(?:BAB\s+[IVX\d]+\b|\d+(?:\.\d+)+\.?\s+|\d+[.)]\s+[A-Za-z]|"
+                r"(?:disahkan|disetujui|ditetapkan|mengetahui)\b)", line, re.I,
+            ):
+                flush()
+                group_role = ""
+                in_personnel_list = False
             non_match_streak += 1
             if non_match_streak >= (5 if current.get("role") else 3):
                 flush()
+                group_role = ""
                 in_personnel_list = False
         flush()
     return results
@@ -1733,6 +1753,9 @@ def _select_metadata(candidates, expected, key):
         if filtered:
             candidates = filtered
     if key != "number":
+        scoped = [c for c in candidates if not c.get("attachment_page")]
+        if scoped:
+            candidates = scoped
         for candidate in candidates:
             candidate["identity"] = _metadata_date_key(candidate["value"])
             candidate["score"] = candidate["label_score"]
@@ -1870,7 +1893,37 @@ def _stitch_wrapped_doc_numbers(raw: str) -> str:
     return "\n".join(lines)
 
 
-def metadata(pages, *, expected_number="", expected_date=""):
+def _date_kind(label):
+    for pattern, kind in (
+        (r"pengesahan|disahkan|disetujui|ditetapkan", "approval"),
+        (r"terbit", "issue"),
+        (r"efektif|berlaku", "effective"),
+        (r"dibuat|disusun", "created"),
+    ):
+        if re.search(pattern, label, re.I):
+            return kind
+    return "document"
+
+
+def _metadata_owner(numbers, position):
+    preceding = [entry for entry in numbers if entry[0] <= position]
+    if preceding:
+        return max(preceding)[1]
+    return min(numbers)[1] if numbers else ""
+
+
+_SOP_HEADING_RE = re.compile(
+    r"standar\s+(?:prosedur\s+operasional|operasional\s+prosedur)|prosedur\s+pengoperasian",
+    re.I,
+)
+
+
+def _embedded_date(text, numbers, position):
+    start = max((offset for offset, _ in numbers if offset <= position), default=0)
+    return bool(_SOP_HEADING_RE.search(text[start:position]))
+
+
+def metadata(pages, *, expected_number="", expected_date="", expected_date_kind=""):
     number, date = [], []
     scan_pages = []
     seen_pages = set()
@@ -1898,8 +1951,10 @@ def metadata(pages, *, expected_number="", expected_date=""):
         is_attachment_page = page["page"] > 3 and bool(
             _EXT_ATTACHMENT_RE.search(compact(page["text"])[:1500])
             or _EXT_ATTACHMENT_RE.search(compact(page.get("native_text") or "")[:1500])
+            or _SOP_HEADING_RE.search(compact(page["text"])[:1500])
         )
         for text, from_native in sources:
+            source_numbers = []
             if toc(text):
                 # Even on Daftar Isi pages, the top running kop block can carry a clean doc number/date.
                 head_only = "\n".join(text.splitlines()[:8]) if "\n" in text else text[:220]
@@ -1950,6 +2005,7 @@ def metadata(pages, *, expected_number="", expected_date=""):
                         "attachment_page": is_attachment_page,
                     }
                 )
+                source_numbers.append((match.start(), value))
             if page["page"] <= 3:
                 for match in re.finditer(
                     r"\b(?P<value>[A-Z]{2,}(?:\s*[-/]\s*(?:(?!Rev(?:isi)?\b)[A-Za-z]{2,}|\d+[A-Za-z]*)){2,}"
@@ -1974,6 +2030,7 @@ def metadata(pages, *, expected_number="", expected_date=""):
                             "attachment_page": is_attachment_page,
                         }
                     )
+                    source_numbers.append((match.start(), value))
             pattern = (
                 r"(?<!Tempat,\s)(?<!Tempat\s)"
                 r"(?P<label>Date|Tanggal\s+(?:Pengesahan|Dibuat|Dokumen|Terbit|Efektif|Berlaku)|"
@@ -2001,6 +2058,9 @@ def metadata(pages, *, expected_number="", expected_date=""):
                         "quote": match.group(0),
                         "label_score": score,
                         "attachment_page": is_attachment_page,
+                        "date_kind": _date_kind(label),
+                        "document_number": _metadata_owner(source_numbers, match.start()),
+                        "embedded_attachment": _embedded_date(text, source_numbers, match.start()),
                     }
                 )
             if (
@@ -2036,9 +2096,34 @@ def metadata(pages, *, expected_number="", expected_date=""):
                             if action_word in ("disetujui", "disahkan", "ditetapkan")
                             else 55,
                             "attachment_page": is_attachment_page,
+                            "date_kind": "approval" if action_word in ("disetujui", "disahkan", "ditetapkan") else "created",
+                            "document_number": source_numbers[0][1] if source_numbers else "",
                         }
                     )
+    main_numbers = _select_metadata(number, "", "number")
+    for candidate in date:
+        owner = candidate.get("document_number")
+        if owner and main_numbers:
+            candidate["attachment_page"] = not any(
+                _same_number_cluster(owner, main["value"]) for main in main_numbers
+            )
+        if candidate.get("embedded_attachment"):
+            candidate["attachment_page"] = True
+    in_scope = [c for c in date if not c.get("attachment_page")]
+    if in_scope:
+        date = in_scope
+    date_candidates = None
+    if expected_date_kind:
+        same_kind = [c for c in date if c.get("date_kind") == expected_date_kind]
+        if same_kind:
+            date = same_kind
+        else:
+            distinct = {}
+            for candidate in sorted(date, key=lambda c: c["page"]):
+                key = (_metadata_date_key(candidate["value"]), candidate.get("date_kind"))
+                distinct.setdefault(key, candidate)
+            date_candidates = list(distinct.values())
     return {
         "number": _select_metadata(number, expected_number, "number"),
-        "date": _select_metadata(date, expected_date, "date"),
+        "date": date_candidates if date_candidates is not None else _select_metadata(date, expected_date, "date"),
     }

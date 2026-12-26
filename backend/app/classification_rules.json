@@ -33,7 +33,7 @@
       "subtype": null
     },
     {
-      "pattern": "surat[\\s_-]*keterangan[\\s_-]*kerja|skk\\b",
+      "pattern": "surat[\\s_-]*keterangan[\\s_-]*(?:be)?kerja|skk\\b",
       "category": "personel",
       "subtype": "Surat Penugasan / Keterangan Kerja"
     },
@@ -48,6 +48,11 @@
       "subtype": "Sertifikat Kompetensi PPR"
     },
     {
+      "pattern": "sertifikat[\\s_-]*pelatihan[\\s_-]*ppr\\b|pelatihan[\\s_-]*ppr\\b",
+      "category": "personel",
+      "subtype": "Sertifikat Pelatihan PPR"
+    },
+    {
       "pattern": "data[\\s_-]*sib|kartu[\\s_-]*sib|sib\\b|izin[\\s_-]*bekerja",
       "category": "personel",
       "subtype": "Surat Izin Bekerja (SIB)"
@@ -58,7 +63,12 @@
       "subtype": "SIP / SIPR / SIKR"
     },
     {
-      "pattern": "evaluasi[\\s_-]*dosis|pembacaan[\\s_-]*dosis|pemantauan[\\s_-]*dosis|laporan[\\s_-]*dosis|dosis[\\s_-]*awal|(?:lhu|hasil[\\s_-]*uji)[\\s_-]*(?:pemantauan[\\s_-]*)?(?:dosis|tld|osl)|zero[\\s_-]*check|zerocheck|zero[\\s_-]*cek",
+      "pattern": "\\bstr\\b|surat[\\s_-]*tanda[\\s_-]*registrasi",
+      "category": "personel",
+      "subtype": "STR (Surat Tanda Registrasi)"
+    },
+    {
+      "pattern": "evaluasi[\\s_-]*dosis|pembacaan[\\s_-]*dosis|pemantauan[\\s_-]*dosis|laporan[\\s_-]*dosis|dosis[\\s_-]*awal|(?:lhu|hasil[\\s_-]*uji)[\\s_-]*(?:pemantauan[\\s_-]*)?(?:dosis|tld|osl)|zh?ero[\\s_-]*check|zh?erocheck|zh?ero[\\s_-]*cek",
       "category": "personel",
       "subtype": "Evaluasi Dosis / Zero Check"
     },
@@ -83,7 +93,7 @@
       "subtype": null
     },
     {
-      "pattern": "(?:sertifikat|ktun|lhu|uji)[\\s_-]*(?:uji[\\s_-]*)?kesesuaian|(?:sertifikat|ktun)[\\s_-]*uk\\b",
+      "pattern": "(?:sertifikat|ktun|lhu|uji)[\\s_-]*(?:uji[\\s_-]*)?kesesuaian|(?:sertifikat|ktun)[\\s_-]*uk\\b|form[\\s_-]*lhu|permohonan[\\s_-]*hasil[\\s_-]*uji|\\blhu[\\s_-]*(?:uji[\\s_-]*kesesuaian|ukes)\\b",
       "category": "kesesuaian",
       "subtype": null
     },
@@ -106,6 +116,7 @@
   "weakNameHints": [
     "sib",
     "sip",
+    "str",
     "proteksi radiasi",
     "keselamatan radiasi"
   ]

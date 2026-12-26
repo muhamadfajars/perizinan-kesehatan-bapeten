@@ -114,10 +114,13 @@ def _extract_conformity_deterministic(pages: list[dict]) -> dict:
     for page in pages[:3]:
         page_no = page["page"]
         lines = (page.get("text") or "").splitlines()
+        prev_nonempty = ""
         for raw_line in lines:
             line = _space(raw_line)
             if not line:
                 continue
+            prev_line = prev_nonempty
+            prev_nonempty = line
             if _STOP_EXTRACTION_RE.match(line):
                 _flush_address()
                 pending_key = None
@@ -187,6 +190,23 @@ def _extract_conformity_deterministic(pages: list[dict]) -> dict:
 
             mapped_only = _map_label(line)
             if mapped_only is not None:
+                # PyMuPDF sort=True can place line 1 of a vertically centered 2-line address just above 'Alamat'.
+                if (
+                    mapped_only == "project_address"
+                    and section == "applicant"
+                    and prev_line
+                    and (
+                        prev_line.startswith(":")
+                        or re.match(r"(?i)^(?:jl|jln|jalan)\b\.?\s+", prev_line)
+                    )
+                ):
+                    above = prev_line.lstrip(":").strip()
+                    if above and not _absent(above):
+                        collecting_address = True
+                        address_page = page_no
+                        address_parts = [above]
+                        pending_key = None
+                        continue
                 pending_key = mapped_only
                 continue
 

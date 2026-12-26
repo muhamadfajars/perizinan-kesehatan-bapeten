@@ -44,7 +44,9 @@ def build_rows(document_id, application, pages, records, *, clauses=None, approv
                 if kind == "address"
                 else "",
                 kind=kind,
-                conflict=kind == "institution" and _has_institution_conflict(expected, best, candidates),
+                conflict=kind == "institution" and _has_institution_conflict(
+                    expected, best, candidates, general.get("alamat_proyek") or ""
+                ),
             )
         )
         if best:
@@ -54,6 +56,7 @@ def build_rows(document_id, application, pages, records, *, clauses=None, approv
         pages,
         expected_number=administration.get("number") or "",
         expected_date=administration.get("date") or "",
+        expected_date_kind=administration.get("date_kind") or "",
     )
     for key, title in (("number", "Nomor Dokumen"), ("date", "Tanggal Dokumen")):
         values = meta[key]
@@ -70,6 +73,7 @@ def build_rows(document_id, application, pages, records, *, clauses=None, approv
                 values,
                 kind=key,
                 conflict=len(unique) > 1,
+                reference_date_kind=administration.get("date_kind") or "",
             )
         )
 

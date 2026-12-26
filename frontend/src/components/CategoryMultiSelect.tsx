@@ -39,7 +39,9 @@ function compactChipLabel(category: CategoryId, subtype?: string): string {
   if (category === 'personel' && subtype) {
     if (subtype.startsWith('Surat Izin Bekerja')) return 'SIB';
     if (subtype === 'SIP / SIPR / SIKR') return 'SIP / SIKR';
+    if (subtype.startsWith('STR')) return 'STR';
     if (subtype === 'Sertifikat Kompetensi PPR') return 'Sertifikat PPR';
+    if (subtype === 'Sertifikat Pelatihan PPR') return 'Pelatihan PPR';
     if (subtype.startsWith('Surat Penugasan')) return 'Penugasan';
     if (subtype.startsWith('Evaluasi Dosis')) return 'Evaluasi Dosis';
     return subtype;

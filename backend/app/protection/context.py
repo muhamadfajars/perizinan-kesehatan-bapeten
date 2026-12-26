@@ -13,6 +13,10 @@ PHRASES = {
         r"(?:penetapan\s+)?pembatas(?:an)?\s+dosis|dose\s+constraint|kendala\s+dosis",
         r"(?:operasi|operasional|saat\s+ini).*?\d.*?Sv",
     ],
+    "maintenance_clause": [
+        r"(?:uji\s+)?konstansi|kendali\s+mutu|quality\s+control|cek\s+harian|kalibrasi",
+        r"pemeliharaan|perawatan\s+(?:berkala|preventif|korektif)|jadwal\s+perawatan",
+    ],
 }
 
 
@@ -33,7 +37,7 @@ def ranked_pages(task, pages, broad_pattern):
     candidates = [
         p for p in pages if not toc(p["text"]) and re.search(broad_pattern, p["text"], re.I)
     ]
-    phrases = PHRASES[task]
+    phrases = PHRASES.get(task) or [broad_pattern]
 
     def score(page, phrase=None):
         text = page["text"]

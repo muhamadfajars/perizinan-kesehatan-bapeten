@@ -146,7 +146,9 @@ export type FormReference = {
 export const PERSONNEL_TYPES = [
   'Surat Izin Bekerja (SIB)',
   'SIP / SIPR / SIKR',
+  'STR (Surat Tanda Registrasi)',
   'Sertifikat Kompetensi PPR',
+  'Sertifikat Pelatihan PPR',
   'Surat Penugasan / Keterangan Kerja',
   'Evaluasi Dosis / Zero Check',
 ] as const;
