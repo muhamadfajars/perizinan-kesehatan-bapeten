@@ -8,6 +8,7 @@ import {
 } from '../lib/matchingDisplay';
 import { SourceActionButton } from './ProtectionEvidence';
 import { SourceDocumentViewer } from './SourceDocumentViewer';
+import { HorizontalTabRail } from './HorizontalTabRail';
 
 interface DocGroup {
   id: string;
@@ -267,12 +268,12 @@ export function PersonnelDocuments({
   const activePerson = orderedPeople.find((p) => p.id === activePersonId) ?? orderedPeople[0];
 
   const handleTabKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>, personId: string) => {
-    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+    if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
     event.preventDefault();
     const idx = orderedPeople.findIndex((p) => p.id === personId);
     if (idx < 0 || orderedPeople.length === 0) return;
     const nextIdx =
-      event.key === 'ArrowDown'
+      event.key === 'ArrowRight'
         ? (idx + 1) % orderedPeople.length
         : (idx - 1 + orderedPeople.length) % orderedPeople.length;
     const targetId = orderedPeople[nextIdx].id;
@@ -331,29 +332,35 @@ export function PersonnelDocuments({
 
   return (
     <div className="personnel-documents">
-      {/* Daftar Personel di Kolom Kiri (Petugas Lainnya dulu, lalu PPR) */}
+      {/* Daftar Personel di Atas (Petugas Lainnya dulu, lalu PPR) */}
       <aside className="personnel-doc-sidebar">
         <div className="personnel-doc-list-title">Daftar Personel ({personGroups.length})</div>
-        <div className="personnel-doc-tabs" role="tablist" aria-label="Daftar Personel">
+        <HorizontalTabRail ariaLabel="Daftar Personel">
           {otherList.length > 0 && (
-            <>
+            <div className="personnel-tab-group">
               <div className="personnel-group-heading">Petugas Lainnya / Pelaksana Radiasi</div>
-              {otherList.map(renderPersonTab)}
-            </>
+              <div className="personnel-tab-group-row">{otherList.map(renderPersonTab)}</div>
+            </div>
+          )}
+          {otherList.length > 0 && (pprList.length > 0 || unmappedList.length > 0) && (
+            <div className="topic-tab-divider" aria-hidden="true" />
           )}
           {pprList.length > 0 && (
-            <>
+            <div className="personnel-tab-group">
               <div className="personnel-group-heading">Petugas Proteksi Radiasi (PPR)</div>
-              {pprList.map(renderPersonTab)}
-            </>
+              <div className="personnel-tab-group-row">{pprList.map(renderPersonTab)}</div>
+            </div>
+          )}
+          {pprList.length > 0 && unmappedList.length > 0 && (
+            <div className="topic-tab-divider" aria-hidden="true" />
           )}
           {unmappedList.length > 0 && (
-            <>
+            <div className="personnel-tab-group">
               <div className="personnel-group-heading">Belum Terpetakan</div>
-              {unmappedList.map(renderPersonTab)}
-            </>
+              <div className="personnel-tab-group-row">{unmappedList.map(renderPersonTab)}</div>
+            </div>
           )}
-        </div>
+        </HorizontalTabRail>
       </aside>
 
       {/* Konten Dokumen Milik Personel Terpilih di Kolom Kanan */}

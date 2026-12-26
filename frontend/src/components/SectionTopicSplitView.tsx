@@ -5,6 +5,7 @@ import { MaintenanceClauseCard } from './MaintenanceClauseEvidence';
 import { ManagementCard } from './ManagementInformation';
 import { ProtectionInformationCards } from './ProtectionEvidence';
 import { SourceDocumentViewer } from './SourceDocumentViewer';
+import { HorizontalTabRail } from './HorizontalTabRail';
 
 export function SectionTopicSplitView({
   category,
@@ -75,23 +76,23 @@ export function SectionTopicSplitView({
   return (
     <div className="personnel-documents">
       <aside className="personnel-doc-sidebar">
-        <div className="personnel-doc-tabs" role="tablist" aria-label={`Bagian ${label}`}>
+        <HorizontalTabRail ariaLabel={`Bagian ${label}`}>
           {comparisonTabs.length > 0 && (
-            <>
+            <div className="personnel-tab-group">
               <div className="personnel-doc-list-title">Perbandingan Formulir</div>
-              {comparisonTabs.map(renderTabButton)}
-            </>
+              <div className="personnel-tab-group-row">{comparisonTabs.map(renderTabButton)}</div>
+            </div>
           )}
           {comparisonTabs.length > 0 && contentTabs.length > 0 && (
             <div className="topic-tab-divider" aria-hidden="true" />
           )}
           {contentTabs.length > 0 && (
-            <>
+            <div className="personnel-tab-group">
               <div className="personnel-doc-list-title">Kelengkapan Isi Dokumen</div>
-              {contentTabs.map(renderTabButton)}
-            </>
+              <div className="personnel-tab-group-row">{contentTabs.map(renderTabButton)}</div>
+            </div>
           )}
-        </div>
+        </HorizontalTabRail>
       </aside>
 
       <section className="personnel-doc-content" key={activeTab.key} role="tabpanel">
