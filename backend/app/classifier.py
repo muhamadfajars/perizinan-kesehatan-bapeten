@@ -126,7 +126,7 @@ CONTENT_PATTERNS: list[tuple[str, str, Optional[str]]] = [
     ),
     # Fungsi
     (
-        r"(?i)ACCEPTANCE\s+TEST|INSTALLATION\s+AND\s+VERIFICATION|SERVICE\s+REPORT|BERITA\s+ACARA\s+UJI\s+FUNGSI|HASIL\s+UJI\s+FUNGSI",
+        r"(?i)ACCEPTANCE\s+TEST|FUNCTIONAL\s+TEST\s+REPORT|INSTALLATION\s+AND\s+VERIFICATION|SERVICE\s+REPORT|BERITA\s+ACARA\s+(?:PELAKSANAAN\s+)?INSTAL{1,2}ASI|BERITA\s+ACARA\s+UJI\s+FUNGSI|HASIL\s+UJI\s+FUNGSI",
         "fungsi",
         None,
     ),
@@ -486,7 +486,15 @@ def detect_content_categories(
                     if p_cat in _BUNDLE_REPORT_CATS and p_cat not in seen_cats:
                         seen_cats.add(p_cat)
                         extras.append({"category": p_cat, "subtype": None})
-                    for extra_item in detect_extra_categories(page[:400], cat2, sub2):
+                    # Strip numbered checklist items (e.g. '19 Uji fungsi') so inspection tables
+                    # on continuation pages never trigger false extra report categories.
+                    header_lines = [
+                        ln
+                        for ln in page[:400].splitlines()
+                        if not re.match(r"^\s*\d{1,3}[.)]?\s+(?!\b(?:laporan|hasil|lembar|formulir|berita|pengukuran|uji\s+paparan|uji\s+kebocoran)\b)", ln, re.I)
+                    ]
+                    header_clean = "\n".join(header_lines)
+                    for extra_item in detect_extra_categories(header_clean, cat2, sub2):
                         e_cat = extra_item.get("category")
                         if e_cat in _BUNDLE_REPORT_CATS and e_cat not in seen_cats:
                             seen_cats.add(e_cat)

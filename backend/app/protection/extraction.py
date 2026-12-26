@@ -781,7 +781,7 @@ def _kv_equipment_records(pages: list[dict], existing: list[dict] | None = None)
         re.I,
     )
     kv_line_re = re.compile(
-        r"^\s*(?:[-•*]|\d+[.)])?\s*([A-Za-z][A-Za-z0-9 /&().-]{1,48}?)\s*(?::|=|\|)\s*(.+?)\s*$"
+        r"^\s*(?:[-•*]|\d+[.)])?\s*([A-Za-z][A-Za-z0-9 /&().\u2013\u2014-]{1,48}?)\s*(?::|=|\|)\s*(.+?)\s*$"
     )
     kv_space_re = re.compile(
         r"^\s*(?:[-•*]|\d+[.)])?\s*([A-Za-z][A-Za-z0-9 /&().-]{1,40}?)(?:\t|\s{2,})(.+?)\s*$"
@@ -819,6 +819,29 @@ def _kv_equipment_records(pages: list[dict], existing: list[dict] | None = None)
                         attachment_page=is_attachment_page,
                     )
                     results.append(current)
+                    # If the same table had a distinct Data Generator model/SN, emit a paired record so
+                    # forms referencing the generator serial (e.g. CT Scan) match the unit and its tube.
+                    if current.get("_gen_sn") and norm(current["_gen_sn"]) != norm(current.get("nomor_seri_unit") or ""):
+                        gen_rec = {
+                            k: v
+                            for k, v in current.items()
+                            if not k.startswith("_") and k not in ("tipe_unit", "nomor_seri_unit")
+                        }
+                        gen_rec["nomor_seri_unit"] = current["_gen_sn"]
+                        gen_rec["tipe_unit"] = current.get("_gen_tipe") or current.get("tipe_unit") or ""
+                        if current.get("_gen_merk"):
+                            gen_rec["merk_unit"] = current["_gen_merk"]
+                        gen_sig = (
+                            page["page"],
+                            _serial_core(gen_rec.get("nomor_seri_unit") or ""),
+                            _serial_core(gen_rec.get("nomor_seri_tabung") or ""),
+                        )
+                        if gen_sig not in existing_keys:
+                            existing_keys.add(gen_sig)
+                            results.append(gen_rec)
+                for tmp_k in list(current.keys()):
+                    if tmp_k.startswith("_"):
+                        del current[tmp_k]
             current = {}
             quote_lines = []
 
@@ -853,6 +876,18 @@ def _kv_equipment_records(pages: list[dict], existing: list[dict] | None = None)
                 "serialnumber",
             ):
                 nk = f"{nk}tabung"
+            if section == "generator":
+                if nk in ("merkgenerator", "merekgenerator", "merk", "merek", "pabrikangenerator"):
+                    current["_gen_merk"] = v_clean
+                elif nk in ("tipegenerator", "typegenerator", "modelgenerator", "tipe", "type", "model"):
+                    current["_gen_tipe"] = v_clean
+                elif nk in ("noserigenerator", "nomorserigenerator", "sngenerator", "serialnumbergenerator", "noseri", "nomorseri", "sn"):
+                    current["_gen_sn"] = v_clean
+                else:
+                    return False
+                if raw_line.strip() and compact(raw_line) not in quote_lines:
+                    quote_lines.append(compact(raw_line))
+                return True
             field = EQUIPMENT_ALIASES.get(nk)
             if not field and nk not in _TIPE_SN_HEADERS and nk not in _MERK_TIPE_HEADERS and nk not in _MERK_TIPE_SN_HEADERS:
                 return False
@@ -866,12 +901,42 @@ def _kv_equipment_records(pages: list[dict], existing: list[dict] | None = None)
                 quote_lines.append(compact(raw_line))
             return True
 
-        # Pre-join lines where a KV label/sublabel ends with ':' and the value wraps alone onto the next line.
+        # Pre-join lines where a KV label wraps onto 2 lines (e.g. 'Merk Pesawat' / 'Sinar - X' / ': Hitachi')
+        # or ends with ':' before a single-token value on the next line.
         src_lines = raw_text.splitlines()
         joined_lines: list[str] = []
         li = 0
         while li < len(src_lines):
             cur = src_lines[li]
+            cur_s = cur.strip()
+            if (
+                li + 2 < len(src_lines)
+                and cur_s
+                and ":" not in cur_s
+                and re.match(r"^(?:merk|merek|tipe|type|model|no\.?\s*seri|nomor\s+seri)\s+pesawat\s*$", cur_s, re.I)
+                and re.match(r"^sinar[\s–-]*x\s*$", src_lines[li + 1].strip(), re.I)
+                and src_lines[li + 2].lstrip().startswith(":")
+            ):
+                val_s = src_lines[li + 2].lstrip()[1:].strip()
+                joined_lines.append(f"{cur_s} {src_lines[li + 1].strip()} : {val_s}")
+                li += 3
+                continue
+            if (
+                li + 1 < len(src_lines)
+                and cur_s
+                and ":" not in cur_s
+                and len(cur_s) <= 42
+                and re.match(
+                    r"^(?:merk|merek|tipe|type|model|no\.?\s*seri|nomor\s+seri)\s+(?:pesawat\s+sinar[\s–-]*x|tabung|generator|unit)\s*$",
+                    cur_s,
+                    re.I,
+                )
+                and src_lines[li + 1].lstrip().startswith(":")
+            ):
+                val_s = src_lines[li + 1].lstrip()[1:].strip()
+                joined_lines.append(f"{cur_s} : {val_s}")
+                li += 2
+                continue
             if (
                 ":" in cur
                 and cur.rstrip().endswith(":")
@@ -908,6 +973,14 @@ def _kv_equipment_records(pages: list[dict], existing: list[dict] | None = None)
                 ignore_section = False
                 continue
             elif re.search(
+                r"^\s*(?:[-•*]|\d+(?:\.\d+)*[.)]?|[A-Za-z][.)]\s+)?(?:Data|Spesifikasi)\s+Generator\b",
+                line,
+                re.I,
+            ):
+                section = "generator"
+                ignore_section = False
+                continue
+            elif re.search(
                 r"^\s*(?:[-•*]|\d+(?:\.\d+)*[.)]?|[A-Za-z][.)]\s+)?(?:Data|Spesifikasi)\s+(?:Tabung(?:\s+Sinar[\s-]*X)?|X[\s-]*Ray\s+Tube|Insersi\s+Tabung)\b",
                 line,
                 re.I,
@@ -938,7 +1011,7 @@ def _kv_equipment_records(pages: list[dict], existing: list[dict] | None = None)
                 non_kv_streak = 0
             else:
                 non_kv_streak += 1
-                if non_kv_streak >= 4:
+                if non_kv_streak >= 8:
                     flush()
         flush()
 

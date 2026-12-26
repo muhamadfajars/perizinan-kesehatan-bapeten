@@ -243,11 +243,10 @@ export function MatchingSection({
         </span>
         <span className="match-pills">
           <span className="pill green">{stats.match} Match</span>
-          {stats.review > 0 && <span className="pill amber">{stats.review} Review</span>}
-          {stats.mismatch > 0 && <span className="pill red">{stats.mismatch} Mismatch</span>}
-          {contentAttentionCount > 0 && (
-            <span className="pill amber">{contentAttentionCount} Perlu cek isi</span>
+          {stats.review + contentAttentionCount > 0 && (
+            <span className="pill amber">{stats.review + contentAttentionCount} Review</span>
           )}
+          {stats.mismatch > 0 && <span className="pill red">{stats.mismatch} Mismatch</span>}
           {stats.info > 0 && <span className="pill">{stats.info} Informasi</span>}
         </span>
         <ChevronDown size={19} className={`match-chevron ${isOpen ? 'rotated' : ''}`} />

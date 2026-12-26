@@ -191,6 +191,104 @@ def _format_clause_lines(raw_lines: list[str]) -> str:
     return "\n".join(out).strip()
 
 
+_CONSTANCY_TERM_RE = re.compile(
+    r"\buji\s+kesesu[a-z]{2,5}n(?:\s*\(\s*constancy\s+test\s*\))?\b|\bconstancy\s+test\b",
+    re.I,
+)
+_TABLE_CAPTION_RE = re.compile(r"(?i)^\s*tabel\s+\d+(?:[.,]\d+)*\b")
+_TABLE_HEADER_RE = re.compile(
+    r"(?i)\b(?:kegiatan|aktivitas|parameter|jenis\s+(?:uji|perawatan))\b.*\b(?:frekuensi|jadwal|periode|tanggung\s+jawab|pelaksana|pic)\b"
+    r"|\b(?:frekuensi|jadwal)\b.*\b(?:tanggung\s+jawab|pelaksana|penanggung\s+jawab|pic)\b"
+)
+_FREQ_INLINE_RE = re.compile(
+    r"(?i)\b(?:harian|mingguan|bulanan|triwulan(?:an)?|semester(?:an)?|tahunan|"
+    r"setiap\s+\d+\s*(?:hari|minggu|bulan|tahun)|\d+\s*(?:kali|x)\s*(?:/|per)\s*(?:hari|minggu|bulan|tahun))\b"
+)
+_NON_CLAUSE_CONTEXT_RE = re.compile(
+    r"(?i)\b(?:kewenangan(?:nya)?\s+mencakup|tugas\s+[^.]{0,50}meliputi|"
+    r"tanggung\s+jawab\s+[^.]{0,50}meliputi|adalah\s+uji\s+untuk|definisi|istilah)\b"
+)
+
+
+def _clean_snippet(joined: str, start: int, end: int, *, back: int = 80, forward: int = 700) -> str:
+    """Slice snippet cleanly at a sentence or word boundary instead of mid-word."""
+    raw_lo = max(0, start - back)
+    lo = raw_lo
+    sent_hit = None
+    for m in re.finditer(r"[.!?:]\s+", joined[raw_lo : start]):
+        sent_hit = raw_lo + m.end()
+    if sent_hit is not None:
+        lo = sent_hit
+    elif lo > 0 and not joined[lo - 1].isspace():
+        next_sp = joined.find(" ", lo, start)
+        if next_sp != -1:
+            lo = next_sp + 1
+    hi = min(len(joined), end + forward)
+    if hi < len(joined) and not joined[hi].isspace():
+        prev_sp = joined.rfind(" ", end, hi)
+        if prev_sp > end:
+            hi = prev_sp
+    return joined[lo:hi].strip()
+
+
+def _extract_schedule_table_clause(cleaned_pages: list[tuple[dict, list[str]]]) -> list[dict]:
+    """Detect Uji Kesesuaian clauses embedded inside maintenance schedule tables."""
+    candidates: list[tuple[int, int, dict]] = []
+    for page, lines in cleaned_pages:
+        if toc(page.get("text") or ""):
+            continue
+        non_empty = [l for l in lines if l]
+        for idx, line in enumerate(non_empty):
+            if not _CONSTANCY_TERM_RE.search(line):
+                continue
+            if _NON_CLAUSE_CONTEXT_RE.search(line):
+                continue
+            has_inline_freq = bool(_FREQ_INLINE_RE.search(line))
+            header_idx = None
+            caption_idx = None
+            for back_idx in range(idx - 1, max(-1, idx - 16), -1):
+                prev = non_empty[back_idx]
+                if _BAB_HEADING_RE.match(prev) or re.match(r"(?i)^(?:[a-z]\.|[a-z]\))\s+(?:prosedur|evaluasi|dokumentasi)\b", prev):
+                    break
+                if header_idx is None and _TABLE_HEADER_RE.search(prev):
+                    header_idx = back_idx
+                if caption_idx is None and _TABLE_CAPTION_RE.match(prev):
+                    caption_idx = back_idx
+                    break
+            if header_idx is None and caption_idx is None and not has_inline_freq:
+                continue
+            # Prefer tables that explicitly include caption + column header + inline frequency.
+            parts: list[str] = []
+            if caption_idx is not None:
+                parts.append(non_empty[caption_idx])
+            if header_idx is not None:
+                parts.append(re.sub(r"\s{2,}", " | ", non_empty[header_idx].strip()))
+            row_text = re.sub(r"\s{2,}", " | ", line.strip())
+            parts.append(row_text)
+            score = (
+                (4 if "constancy" in line.lower() else 2)
+                + (3 if has_inline_freq else 0)
+                + (2 if header_idx is not None else 0)
+                + (2 if caption_idx is not None else 0)
+            )
+            candidates.append(
+                (
+                    score,
+                    -page["page"],
+                    {
+                        "page": page["page"],
+                        "pages": [page["page"]],
+                        "quote": "\n".join(parts),
+                        "has_visual": bool(page.get("has_visual")),
+                    },
+                )
+            )
+    if not candidates:
+        return []
+    candidates.sort(key=lambda item: (item[0], item[1]), reverse=True)
+    return [candidates[0][2]]
+
+
 def constancy_clause_evidence(pages: list[dict]) -> list[dict]:
     """Locate and cleanly extract the Uji Kesesuaian (Constancy Test) subsection."""
     header_meta = _collect_header_meta(pages)
@@ -255,26 +353,40 @@ def constancy_clause_evidence(pages: list[dict]) -> list[dict]:
                 }
             ]
 
-    # Fallback 1: prose/table mention of Uji Kesesuaian (Constancy Test).
+    # Priority 2: structured maintenance schedule table row mentioning Uji Kesesuaian / Constancy Test.
+    table_hit = _extract_schedule_table_clause(cleaned_pages)
+    if table_hit:
+        return table_hit
+
+    # Fallback 1: prose mention of Uji Kesesuaian (Constancy Test), preferring non-authority/non-definition context.
+    fallback_candidates: list[tuple[int, int, dict]] = []
     for page, lines in cleaned_pages:
         if toc(page.get("text") or ""):
             continue
         joined = compact(" ".join(lines))
-        match = re.search(
+        for match in re.finditer(
             r"uji\s+kesesuaian\s*\(\s*constancy\s+test\s*\)",
             joined,
             re.I,
-        )
-        if match:
-            snippet = joined[max(0, match.start() - 80) : match.end() + 700].strip()
-            return [
-                {
-                    "page": page["page"],
-                    "pages": [page["page"]],
-                    "quote": snippet,
-                    "has_visual": bool(page.get("has_visual")),
-                }
-            ]
+        ):
+            context = joined[max(0, match.start() - 160) : match.end() + 260]
+            priority = 0 if _NON_CLAUSE_CONTEXT_RE.search(context) else 2
+            snippet = _clean_snippet(joined, match.start(), match.end())
+            fallback_candidates.append(
+                (
+                    priority,
+                    -page["page"],
+                    {
+                        "page": page["page"],
+                        "pages": [page["page"]],
+                        "quote": snippet,
+                        "has_visual": bool(page.get("has_visual")),
+                    },
+                )
+            )
+    if fallback_candidates:
+        fallback_candidates.sort(key=lambda item: (item[0], item[1]), reverse=True)
+        return [fallback_candidates[0][2]]
 
     # Fallback 2: Uji Kesesuaian mention paired with maintenance clause context (no Constancy Test tag).
     for page, lines in cleaned_pages:
@@ -283,12 +395,14 @@ def constancy_clause_evidence(pages: list[dict]) -> list[dict]:
         joined = compact(" ".join(lines))
         for match in re.finditer(r"\buji\s+kesesuaian\b", joined, re.I):
             window = joined[max(0, match.start() - 120) : match.end() + 320]
+            if _NON_CLAUSE_CONTEXT_RE.search(window):
+                continue
             if re.search(
                 r"\b(?:tujuan|pelaksana|frekuensi|berkala|parameter|bapeten|tahun|bulan)\b",
                 window,
                 re.I,
             ):
-                snippet = joined[max(0, match.start() - 80) : match.end() + 700].strip()
+                snippet = _clean_snippet(joined, match.start(), match.end())
                 return [
                     {
                         "page": page["page"],

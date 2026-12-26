@@ -88,7 +88,7 @@
       "subtype": null
     },
     {
-      "pattern": "uji[\\s_-]*fungsi|ujifungsi|acceptance[\\s_-]*test|accepatance|caf\\b|bauf\\b|bast\\b|service[\\s_-]*report|installation.*record|installation.*verification",
+      "pattern": "uji[\\s_-]*fungsi|ujifungsi|acceptance[\\s_-]*test|accepatance|caf\\b|bauf\\b|bast\\b|ba[\\s_-]*instal{1,2}asi|berita[\\s_-]*acara[\\s_-]*instal{1,2}asi|service[\\s_-]*report|installation.*record|installation.*verification",
       "category": "fungsi",
       "subtype": null
     },

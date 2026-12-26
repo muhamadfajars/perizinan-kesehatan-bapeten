@@ -17,8 +17,8 @@ EXPIRY_LABEL = re.compile(
 )
 PERMIT_TYPES = {"SIB", "SIP"}
 USAGE_PERIOD_LABEL = re.compile(
-    r"periode\s+(?:pemakaian|penggunaan|pemantauan|pengukuran|evaluasi)|"
-    r"masa\s+(?:pemakaian|penggunaan|pemantauan)",
+    r"periode\s*(?:pemakaian|penggunaan|pemantauan|pengukuran|evaluasi)|"
+    r"masa\s*(?:pemakaian|penggunaan|pemantauan)",
     re.I,
 )
 MONTH_RANGE = re.compile(

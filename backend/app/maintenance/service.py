@@ -8,7 +8,13 @@ from ..protection.extraction import metadata, norm
 from ..protection.matching import choose, date_key
 from ..protection.reader import read_document, rescue_kop_address
 from ..protection.semantic import constancy_clause_fallback
-from ..protection.service import _has_institution_conflict, make_row, mark_unread_information
+from ..protection.service import (
+    _has_institution_conflict,
+    _has_revision_marker,
+    _number_matches_form,
+    make_row,
+    mark_unread_information,
+)
 from .extraction import constancy_clause_evidence
 
 
@@ -58,6 +64,8 @@ def build_rows(document_id, application, pages, records, *, clauses=None, approv
         expected_date=administration.get("date") or "",
         expected_date_kind=administration.get("date_kind") or "",
     )
+    num_matched = _number_matches_form(meta, administration.get("number") or "")
+    has_rev = _has_revision_marker(pages)
     for key, title in (("number", "Nomor Dokumen"), ("date", "Tanggal Dokumen")):
         values = meta[key]
         unique = {}
@@ -74,6 +82,8 @@ def build_rows(document_id, application, pages, records, *, clauses=None, approv
                 kind=key,
                 conflict=len(unique) > 1,
                 reference_date_kind=administration.get("date_kind") or "",
+                number_matched=num_matched if key == "date" else False,
+                has_revision=has_rev if key == "date" else False,
             )
         )
 

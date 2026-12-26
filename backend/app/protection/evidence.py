@@ -242,14 +242,18 @@ def _legal_prose_fallback(pages):
             span_end = stop_cand.start() if stop_cand else len(text)
             raw_span = text[sent_start:span_end]
 
+            def _merge_wrapped_chunks(raw_list: list[str]) -> list[str]:
+                merged: list[str] = []
+                for chunk in raw_list:
+                    if merged and _is_wrapped_continuation(merged[-1], chunk):
+                        merged[-1] = merged[-1].rstrip() + " " + chunk.lstrip()
+                    else:
+                        merged.append(chunk)
+                return merged
+
             # Merge spurious blank lines from wide-spaced PDFs before trimming after law-bearing paragraphs.
             raw_chunks = [c for c in re.split(r"\n\s*\n", raw_span) if c.strip()]
-            chunks = []
-            for c in raw_chunks:
-                if chunks and _is_wrapped_continuation(chunks[-1], c):
-                    chunks[-1] = chunks[-1].rstrip() + " " + c.lstrip()
-                else:
-                    chunks.append(c)
+            chunks = _merge_wrapped_chunks(raw_chunks)
 
             if len(chunks) > 1:
                 kept = []
@@ -271,14 +275,21 @@ def _legal_prose_fallback(pages):
                 continue
             collected = [{**page, "text": span_text}]
 
-            # Optionally continue across one page boundary if page ended cleanly mid-section without a stop heading.
-            if not stop_cand and len(chunks) <= 1 and idx + 1 < len(pages):
+            # Optionally continue across one page boundary if page ended mid-section without a stop heading.
+            if not stop_cand and idx + 1 < len(pages):
                 next_page = pages[idx + 1]
                 next_text = next_page["text"]
                 if not toc(next_text):
                     next_stop = _find_legal_stop(next_text, 0)
                     next_slice = next_text[: next_stop.start()] if next_stop else next_text
-                    next_chunks = re.split(r"\n\s*\n", next_slice.strip())
+                    raw_next_chunks = [c for c in re.split(r"\n\s*\n", next_slice.strip()) if c.strip()]
+                    # Skip repeating page-header blocks (No. Dok / Tanggal / Revisi / Halaman) at top of continuation page.
+                    while raw_next_chunks and not LAW.search(raw_next_chunks[0]) and re.search(
+                        r"(?i)(?:no\.?\s*dok|tanggal\s*:|revisi\s*:|halaman\s*\d|e\s*[–-]\s*mail|no\.?\s*telp|^\s*\d{1,3}\s*$)",
+                        raw_next_chunks[0],
+                    ):
+                        raw_next_chunks.pop(0)
+                    next_chunks = _merge_wrapped_chunks(raw_next_chunks)
                     if next_chunks and LAW.search(next_chunks[0]):
                         cont_kept = [next_chunks[0]]
                         for c in next_chunks[1:]:

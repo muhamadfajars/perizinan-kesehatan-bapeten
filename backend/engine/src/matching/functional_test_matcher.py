@@ -207,12 +207,19 @@ def _type_alias_match(expected_alias, actual):
     return False, None
 
 
+_GENERIC_MODALITY_RE = re.compile(
+    r"^(?:general|mobile|portable|fixed|digital)?\s*(?:x[\s-]*ray|radiografi(?:\s+umum)?|fluoroskopi|ct[\s-]*scan|c[\s-]*arm|mamografi|mammography)$",
+    re.I,
+)
+
+
 def _compare_type_candidates(expected, items):
     """Require corroborating evidence for both parts of a compound model name.
 
     Single partial alias remains REVIEW even if it is an exact alias; a model
     name consisting of just one phrase retains the original comparator logic.
     """
+    items = [it for it in (items or []) if not _GENERIC_MODALITY_RE.match(str(it.get("value") or "").strip())]
     result = _compare_candidates("tipe_unit", expected, items)
     aliases = _model_aliases(expected)
     if len(aliases) < 2 or not items:
@@ -274,6 +281,7 @@ def _compare_simple_model(expected, items, confirmed_unit_serial):
     E.g. Optima XR200AMX / XR200AMX, Smart4000 / Alerio Smart4000.
     This is not a substring or generic fuzzy-match rule.
     """
+    items = [it for it in (items or []) if not _GENERIC_MODALITY_RE.match(str(it.get("value") or "").strip())]
     initial = _compare_candidates("tipe_unit", expected, items)
     if initial["status"] == "MATCH" or not expected or not items:
         return initial

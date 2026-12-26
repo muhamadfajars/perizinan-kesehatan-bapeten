@@ -232,6 +232,18 @@ def _strip_textual_model_descriptors(value: str) -> str:
     return s
 
 
+def has_alphabetic_variant_suffix(expected: str, observed: str) -> str | None:
+    """Return short trailing alphabetic variant suffix (e.g. 'MC' in 'RADspeedProMC' vs 'Radspeed Pro')."""
+    exp_words = _tokens(expected)
+    exp_norm = norm(expected)
+    obs_norm = norm(observed)
+    if len(exp_words) >= 2 and len(exp_norm) >= 8 and obs_norm.startswith(exp_norm):
+        suffix = obs_norm[len(exp_norm) :]
+        if 1 <= len(suffix) <= 4 and suffix.isalpha():
+            return suffix.upper()
+    return None
+
+
 def evaluate_exposure_field(field_key: str, expected: str, observed: str, *, brand: str = ""):
     """Compare expected vs observed equipment field conservatively without hardcoding."""
     if _absent(expected) or _absent(observed):
@@ -313,6 +325,14 @@ def evaluate_exposure_field(field_key: str, expected: str, observed: str, *, bra
                 "REVIEW",
                 seq_score,
                 "Tipe alat parsial pada dokumen; perlu verifikasi visual",
+            )
+        # Multi-word unit model name with a short trailing alphabetic variant suffix (e.g. 'Radspeed Pro' vs 'RADspeedProMC').
+        variant_suffix = has_alphabetic_variant_suffix(exp, obs)
+        if variant_suffix:
+            return (
+                "REVIEW",
+                seq_score,
+                f"Tipe alat sesuai pada nama dasar dengan tambahan varian '{variant_suffix}'; periksa kesesuaian model.",
             )
         return ("MISMATCH", seq_score, "Kode model berbeda.")
 

@@ -1,4 +1,5 @@
-import { AlertCircle, Check, ChevronRight, Info, Menu, X } from 'lucide-react';
+import { useState } from 'react';
+import { AlertCircle, Check, ChevronRight, Info, Menu, PanelLeftClose, PanelLeftOpen, X } from 'lucide-react';
 import { DetailPanel } from './components/DetailPanel';
 import { Sidebar } from './components/Layout';
 import { WorkspaceDialogs } from './components/WorkspaceDialogs';
@@ -11,6 +12,24 @@ import { UploadPage } from './pages/UploadPage';
 
 export default function App() {
   const workspace = useEvaluationWorkspace();
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('bapeten.sidebarCollapsed') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const toggleSidebar = () => {
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('bapeten.sidebarCollapsed', next ? '1' : '0');
+      } catch {
+        // Ignore storage errors in restricted contexts.
+      }
+      return next;
+    });
+  };
   const {
     active,
     goTo,
@@ -26,13 +45,14 @@ export default function App() {
     setToast,
   } = workspace;
   return (
-    <div className="app-shell">
+    <div className={`app-shell ${sidebarCollapsed ? 'sidebar-collapsed' : ''}`}>
       <Sidebar
         active={active}
         navigate={goTo}
         open={mobileNav}
         close={() => setMobileNav(false)}
         working={working}
+        collapsed={sidebarCollapsed}
       />
       <main className="main-area">
         <div className="topbar">
@@ -46,6 +66,17 @@ export default function App() {
               aria-haspopup="dialog"
             >
               <Menu size={20} />
+            </button>
+            <button
+              type="button"
+              className="sidebar-toggle icon-button"
+              onClick={toggleSidebar}
+              aria-label={sidebarCollapsed ? 'Tampilkan sidebar' : 'Tutup sidebar'}
+              title={sidebarCollapsed ? 'Tampilkan sidebar' : 'Tutup sidebar'}
+              aria-controls="workspace-navigation"
+              aria-expanded={!sidebarCollapsed}
+            >
+              {sidebarCollapsed ? <PanelLeftOpen size={19} /> : <PanelLeftClose size={19} />}
             </button>
             <span className="breadcrumb">Workspace</span>
             <ChevronRight size={15} />

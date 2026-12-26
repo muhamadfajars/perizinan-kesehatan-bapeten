@@ -211,7 +211,14 @@ def culture_evidence(pages):
                 )
                 if len(quote.split()) < 35 or not explanation:
                     continue
-                if re.search(r"\b(?:[IVXLCDM]+\.\d+|\d+\.\d+)\.?\s", quote[: explanation.start()]):
+                # Skip unrelated section jump headings inside the snippet, but allow an intro subheading
+                # like '1.1. Umum' directly under a BAB I safety-culture title.
+                prefix_before_exp = quote[: explanation.start()]
+                if re.search(
+                    r"\b(?:[IVXLCDM]+\.\d+|\d+\.\d+)\.?\s+(?!umum\b|pendahuluan\b|latar\s+belakang\b|ruang\s+lingkup\b)",
+                    prefix_before_exp,
+                    re.I,
+                ):
                     continue
                 evidence.append({"page": page["page"], "quote": quote})
                 break

@@ -51,6 +51,7 @@ LABELS = {
     ],
     "tipe_unit": [
         r"unit\s*type",
+        r"system\s*name",
         r"equipment\s*name",
         r"equip\.?\s*model\s*/?\s*type",
         r"equipment\s*model",
@@ -529,6 +530,15 @@ def _choose_identity(field, items):
     if not items:
         return None
 
+    def _is_generic_modality(val: str) -> bool:
+        return bool(
+            re.fullmatch(
+                r"(?:general|mobile|portable|fixed|digital)?\s*(?:x[\s-]*ray|radiografi(?:\s+umum)?|fluoroskopi|ct[\s-]*scan|c[\s-]*arm|mamografi|mammography)",
+                str(val or "").strip(),
+                re.I,
+            )
+        )
+
     def rank(item):
         value = item["value"]
         pat = item.get("pattern", "")
@@ -538,13 +548,16 @@ def _choose_identity(field, items):
             score += (
                 30
                 if re.search(
-                    r"unit\s*type|equipment\s*name|product\s*name|nama\s*alat|device\s*model",
+                    r"unit\s*type|system\s*name|equipment\s*name|product\s*name|nama\s*alat|device\s*model",
                     label,
                     re.I,
                 )
                 else 0
             )
             score -= 40 if re.fullmatch(r"\d+", value) else 0
+            # Penalize generic modality names (e.g. 'GENERAL X-RAY', 'RADIOGRAFI UMUM') that are not model codes.
+            if _is_generic_modality(value):
+                score -= 60
             score += 8 if re.search(r"[A-Za-z]", value) and re.search(r"\d", value) else 0
         elif field == "nama_rs":
             score += (

@@ -39,12 +39,14 @@ export function Sidebar({
   open,
   close,
   working,
+  collapsed = false,
 }: {
   active: PageId;
   navigate: (id: PageId) => void;
   open: boolean;
   close: () => void;
   working: boolean;
+  collapsed?: boolean;
 }) {
   const [mobile, setMobile] = useState(() => window.matchMedia('(max-width: 720px)').matches);
   const closeRef = useRef(close);
@@ -134,7 +136,11 @@ export function Sidebar({
       {content}
     </dialog>
   ) : (
-    <aside id="workspace-navigation" className="sidebar">
+    <aside
+      id="workspace-navigation"
+      className={`sidebar ${collapsed ? 'collapsed' : ''}`}
+      aria-hidden={collapsed || undefined}
+    >
       {content}
     </aside>
   );

@@ -48,8 +48,42 @@ def _has_institution_conflict(expected, best, found, expected_address=""):
             and len(cand_core) >= 2 and "".join(core_tokens(cand)) in prefixes
         ):
             continue
+        # Ignore unlabeled short OCR logo/stamp fragments (e.g. 'PT. REI') on a page that already carries the full institution name.
+        if (
+            item.get("method") == "ocr" and not labeled and same_page_support
+            and len(cand_core) == 1 and len(next(iter(cand_core))) <= 3
+            and not explicit_branch
+        ):
+            continue
         return True
     return False
+
+
+_REVISION_MARKER_RE = re.compile(
+    r"\b(?:no\.?\s*)?revisi(?:\s*/\s*edisi)?\s*[:=]?\s*(?:rev\.?\s*)?0*([1-9]\d*)\b"
+    r"|\brev\.?\s*[:=]?\s*0*([1-9]\d*)\b",
+    re.I,
+)
+
+
+def _has_revision_marker(pages):
+    """Return True when the document header carries a non-zero revision number."""
+    for page in (pages or [])[:10]:
+        text = page.get("text") or ""
+        head = "\n".join(text.splitlines()[:18])
+        if _REVISION_MARKER_RE.search(head):
+            return True
+    return False
+
+
+def _number_matches_form(meta, expected_number):
+    """Return True when at least one extracted document number matches the form."""
+    if not expected_number:
+        return False
+    return any(
+        compare(expected_number, item.get("value", ""), "number")[0] == "MATCH"
+        for item in (meta or {}).get("number") or []
+    )
 
 
 def make_row(
@@ -66,6 +100,8 @@ def make_row(
     kind="text",
     conflict=False,
     reference_date_kind="",
+    number_matched=False,
+    has_revision=False,
 ):
     status, score, reason = compare(expected, observed, kind)
     if expected and conflict:
@@ -91,13 +127,31 @@ def make_row(
             not evidence or any(e.get("date_kind") != reference_date_kind for e in evidence)
         )
         foreign_source = evidence and all(e.get("attachment_page") for e in evidence)
-        if uncertain_kind or foreign_source:
+        header_doc_match = (
+            not foreign_source
+            and not conflict
+            and status == "MATCH"
+            and number_matched
+            and evidence
+            and all(
+                e.get("date_kind") == "document" and not e.get("embedded_attachment")
+                for e in evidence
+            )
+        )
+        if foreign_source:
+            status = "REVIEW"
+            reason = "Tanggal berasal dari lampiran; tanggal dokumen utama belum terverifikasi."
+        elif header_doc_match:
+            reason = "Terbaca dari kop header dokumen yang nomor dokumennya sesuai."
+        elif status == "MISMATCH" and has_revision and not foreign_source:
             status = "REVIEW"
             reason = (
-                "Tanggal berasal dari lampiran; tanggal dokumen utama belum terverifikasi."
-                if foreign_source else
-                "Jenis tanggal pada bukti belum sesuai acuan formulir; periksa label dan halaman sumber."
+                "Dokumen merupakan revisi; tanggal di kop header berbeda dengan tanggal pada formulir. "
+                "Periksa apakah formulir mengacu pada tanggal awal atau tanggal revisi."
             )
+        elif uncertain_kind:
+            status = "REVIEW"
+            reason = "Jenis tanggal pada bukti belum sesuai acuan formulir; periksa label dan halaman sumber."
     return {
         "id": uuid.uuid4().hex,
         "field": field,
@@ -156,6 +210,8 @@ def build_rows(document_id, application, pages, records, *, semantic=None):
         expected_date=administration.get("date") or "",
         expected_date_kind=administration.get("date_kind") or "",
     )
+    num_matched = _number_matches_form(meta, administration.get("number") or "")
+    has_rev = _has_revision_marker(pages)
     for key, title in (("number", "Nomor Dokumen"), ("date", "Tanggal Dokumen")):
         values = meta[key]
         unique = {}
@@ -172,6 +228,8 @@ def build_rows(document_id, application, pages, records, *, semantic=None):
                 kind=key,
                 conflict=len(unique) > 1,
                 reference_date_kind=administration.get("date_kind") or "",
+                number_matched=num_matched if key == "date" else False,
+                has_revision=has_rev if key == "date" else False,
             )
         )
         if (

@@ -35,6 +35,7 @@ _BAB2_START_RE = re.compile(
 )
 _BAB3_START_RE = re.compile(
     r"(?im)(?:^|\n)\s*(?:BAB\s*(?:III|IV|3|4)\b|III\.1\b|3\.1\b|"
+    r"(?:2\.2|II\.2)\.?\s*Denah\b|"
     r"PERHITUNGAN\s+TEBAL\s+DINDING|ANALISIS\s+HASIL\s+PERHITUNGAN|"
     r"HASIL\s+PENGUKURAN\s+(?:PAPARAN|KEBOCORAN)|DATA\s+ALAT\s+UKUR)"
 )
@@ -42,8 +43,10 @@ _TOC_PAGE_RE = re.compile(r"(?i)\bdaftar\s+isi\b")
 _SURVEYMETER_ONLY_RE = re.compile(r"(?i)\b(?:surveymeter|data\s+alat\s+ukur|kebocoran\s+tabung)\b")
 
 _UNIT_HEADER_RE = re.compile(
-    r"(?i)^(?:[A-Z]\.\s*Pesawat\b|\d+\.\s*(?:Radiografi|Pesawat|Unit)\b|Data\s+pesawat\b)"
+    r"(?i)^(?:[A-Z]\.\s*Pesawat\b|\d+[.)]\s*(?:Radiografi|Pesawat|Unit|Deskripsi\s+Pesawat)\b|"
+    r"Tabel\s*\d+(?:\.\d+)?\s*(?:Deskripsi|Data)\s+Pesawat\b|Data\s+pesawat\b)"
 )
+_GEN_CONTEXT_RE = re.compile(r"(?i)^(?:data\s+generator|generator\s+sinar[\s-]*x)\b")
 _TUBE_CONTEXT_RE = re.compile(r"(?i)^(?:data\s+tabung|tabung\s+sinar[\s-]*x)\b")
 _ROOM_OR_END_RE = re.compile(
     r"(?i)^(?:(?:II\.2|2\.2|B|C)\.\s*Ruang(?:an)?\s+Penyinaran|Data\s+ruang(?:an)?\b|"
@@ -224,7 +227,7 @@ def _select_bab2_pages(pages: list[dict]) -> list[dict]:
         selected_idx: list[int] = []
         seen: set[int] = set()
         for start in start_indices:
-            for j in range(start, min(len(pages), start + 3)):
+            for j in range(start, min(len(pages), start + 6)):
                 if j in seen:
                     continue
                 txt = _collapse_spaced_letters(pages[j].get("text") or "")
@@ -353,8 +356,24 @@ _KNOWN_INLINE_LABEL_RE = re.compile(
     r"Model\s+Wadah\s+Tabung|S/N\s+Wadah\s+Tabung|"
     r"Merk\s+Tabung|Merek\s+Tabung|Model\s+Tabung|Tipe\s+Tabung|Nomor\s+Seri\s+Tabung|No\.?\s*Seri\s+Tabung|S/N\s+Tabung|"
     r"Nomor\s+Seri|No\.?\s*Seri|Merk|Merek"
-    r")\s*(?:[:=]\s*|\s+)(.+)$"
+    r")\s*(?:[:=]\s*|\s+(?!(?:pesawat|unit|tabung|generator|sinar|insersi|insert|wadah|tube|housing)\b))(.+)$"
 )
+
+_LABEL_NOISE_VALUES = {
+    "pesawat",
+    "unit",
+    "generator",
+    "tabung",
+    "sinarx",
+    "sinar",
+    "xray",
+    "insersi",
+    "insert",
+    "housing",
+    "wadah",
+}
+
+_LABEL_CONT_RE = re.compile(r"(?i)^(?:sinar[\s–-]*x|x[\s–-]*ray|tube(?:\s*head)?|housing|insersi|unit)$")
 
 
 def _extract_technical_units_deterministic(bab2_pages: list[dict]) -> list[dict]:
@@ -362,15 +381,17 @@ def _extract_technical_units_deterministic(bab2_pages: list[dict]) -> list[dict]
     records: list[dict] = []
     current: dict | None = None
     in_tube_ctx = False
+    in_gen_ctx = False
     pending_label: str | None = None
     secondary_fields: set[str] = set()
 
     def _flush() -> None:
-        nonlocal current, in_tube_ctx, pending_label, secondary_fields
+        nonlocal current, in_tube_ctx, in_gen_ctx, pending_label, secondary_fields
         if current and any(current.get(k) for k in EQUIPMENT_FIELDS):
             records.append(current)
         current = None
         in_tube_ctx = False
+        in_gen_ctx = False
         pending_label = None
         secondary_fields = set()
 
@@ -385,17 +406,26 @@ def _extract_technical_units_deterministic(bab2_pages: list[dict]) -> list[dict]
         cleaned = _clean_val(val)
         if _absent(cleaned):
             return
+        if re.sub(r"[^a-z0-9]", "", cleaned.casefold()) in _LABEL_NOISE_VALUES:
+            return
         # Avoid capturing another label as a value
         if _classify_label(cleaned, in_tube_ctx)[0] is not None:
             return
         rec = _ensure_current(page_no)
-        # If we already have a primary value for merk_unit and hit merk_unit again, start a new unit block.
+        # If we already have a primary value for merk_unit and hit merk_unit again, start a new unit block
+        # unless we are inside the Data Generator sub-section of the same equipment table with the same brand.
         if field_key == "merk_unit" and rec.get("merk_unit") and (
             rec.get("tipe_unit") or rec.get("nomor_seri_unit") or rec.get("merk_tabung")
         ):
-            _flush()
-            rec = _ensure_current(page_no)
+            same_brand = norm(cleaned) == norm(rec.get("merk_unit") or "")
+            if not (in_gen_ctx and same_brand):
+                _flush()
+                rec = _ensure_current(page_no)
         existing = rec.get(field_key)
+        if in_gen_ctx and field_key in ("tipe_unit", "nomor_seri_unit") and existing and norm(existing) != norm(cleaned):
+            alt_key = f"alt_{field_key}"
+            rec.setdefault(alt_key, cleaned)
+            rec["meta"].setdefault(alt_key, {"page": page_no, "quote": _space(quote) or cleaned})
         if not existing or (field_key in secondary_fields and not is_secondary):
             rec[field_key] = cleaned
             rec["meta"][field_key] = {"page": page_no, "quote": _space(quote) or cleaned}
@@ -429,17 +459,38 @@ def _extract_technical_units_deterministic(bab2_pages: list[dict]) -> list[dict]
             if not line:
                 continue
             if _UNIT_HEADER_RE.match(line):
+                is_sub_data_hdr = bool(re.match(r"(?i)^data\s+pesawat\b", line))
                 if current and any(current.get(k) for k in EQUIPMENT_FIELDS):
-                    _flush()
+                    if not (is_sub_data_hdr and not (current.get("merk_unit") or current.get("nomor_seri_unit"))):
+                        _flush()
                 in_tube_ctx = False
+                in_gen_ctx = False
+                pending_label = None
+                continue
+            if _GEN_CONTEXT_RE.match(line):
+                in_tube_ctx = False
+                in_gen_ctx = True
                 pending_label = None
                 continue
             if _TUBE_CONTEXT_RE.match(line):
                 in_tube_ctx = True
+                in_gen_ctx = False
                 pending_label = None
                 continue
             if _ROOM_OR_END_RE.match(line):
                 pending_label = None
+                continue
+
+            if line.startswith(":") and pending_label is not None:
+                val_after_colon = line.lstrip(":").strip()
+                fkey_p, is_sec_p = _classify_label(pending_label, in_tube_ctx)
+                if fkey_p is not None and val_after_colon:
+                    _assign(fkey_p, val_after_colon, page_no, f"{pending_label} : {val_after_colon}", is_sec_p)
+                pending_label = None
+                continue
+
+            if pending_label is not None and _LABEL_CONT_RE.match(line):
+                pending_label = f"{pending_label} {line}"
                 continue
 
             if ":" in line:
@@ -592,21 +643,33 @@ def _pair_records_to_forms(records: list[dict], equipments: list[dict]) -> list[
     def _score_pair(eq: dict, rec: dict) -> int:
         score = 0
         for sk in ("nomor_seri_unit", "nomor_seri_tabung"):
-            ev, ov = _space(eq.get(sk)), _space(rec.get(sk))
-            if not _absent(ev) and not _absent(ov):
-                st, _, _ = evaluate_exposure_field(sk, ev, ov)
-                if st == "MATCH":
-                    score += 100
-                elif st == "REVIEW":
-                    score += 40
+            ev = _space(eq.get(sk))
+            cands = [_space(rec.get(sk))]
+            if rec.get(f"alt_{sk}"):
+                cands.append(_space(rec.get(f"alt_{sk}")))
+            best_sc = 0
+            for ov in cands:
+                if not _absent(ev) and not _absent(ov):
+                    st, _, _ = evaluate_exposure_field(sk, ev, ov)
+                    if st == "MATCH":
+                        best_sc = max(best_sc, 100)
+                    elif st == "REVIEW":
+                        best_sc = max(best_sc, 40)
+            score += best_sc
         for mk in ("tipe_unit", "tipe_tabung"):
-            ev, ov = _space(eq.get(mk)), _space(rec.get(mk))
-            if not _absent(ev) and not _absent(ov):
-                st, _, _ = evaluate_exposure_field(mk, ev, ov)
-                if st == "MATCH":
-                    score += 30
-                elif st == "REVIEW":
-                    score += 10
+            ev = _space(eq.get(mk))
+            cands = [_space(rec.get(mk))]
+            if rec.get(f"alt_{mk}"):
+                cands.append(_space(rec.get(f"alt_{mk}")))
+            best_sc = 0
+            for ov in cands:
+                if not _absent(ev) and not _absent(ov):
+                    st, _, _ = evaluate_exposure_field(mk, ev, ov)
+                    if st == "MATCH":
+                        best_sc = max(best_sc, 30)
+                    elif st == "REVIEW":
+                        best_sc = max(best_sc, 10)
+            score += best_sc
         for bk in ("merk_unit", "merk_tabung"):
             ev, ov = _space(eq.get(bk)), _space(rec.get(bk))
             if not _absent(ev) and not _absent(ov):
@@ -982,6 +1045,15 @@ def evaluate(doc: dict, app: dict, ref: dict) -> list[dict]:
             )
             status, score, note = evaluate_exposure_field(ekey, expected_val, observed_val, brand=brand_ctx)
             info = meta.get(ekey) or {}
+            alt_key = f"alt_{ekey}"
+            alt_val = _space((rec or {}).get(alt_key))
+            if status != "MATCH" and alt_val and not _absent(expected_val):
+                alt_st, alt_sc, alt_note = evaluate_exposure_field(ekey, expected_val, alt_val, brand=brand_ctx)
+                rank_cur = ({"MATCH": 2, "REVIEW": 1, "MISMATCH": 0}.get(status, 0), score or 0.0)
+                rank_alt = ({"MATCH": 2, "REVIEW": 1, "MISMATCH": 0}.get(alt_st, 0), alt_sc or 0.0)
+                if rank_alt > rank_cur:
+                    observed_val, status, score, note = alt_val, alt_st, alt_sc, alt_note
+                    info = meta.get(alt_key) or info
             page_no = info.get("page") or fallback_page
             page_source = source_by_page.get(page_no)
             if ekey.startswith("merk") and status == "MISMATCH" and score is not None and score >= 88.0:

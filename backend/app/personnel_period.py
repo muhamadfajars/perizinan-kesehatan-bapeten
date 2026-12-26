@@ -9,9 +9,9 @@ def usage_periods(pages):
     from .personnel_policy import USAGE_PERIOD_LABEL
     from src.extraction.personnel_document import MONTHS, get_page_text
 
-    month = r"(?:" + "|".join(sorted(MONTHS, key=len, reverse=True)) + r")\b"
-    endpoint = rf"(?:\d{{1,2}}[./-]\d{{1,2}}[./-]\d{{4}}|(?:\d{{1,2}}\s+)?{month}(?:\s+\d{{4}})?)"
-    interval = re.compile(rf"\b{endpoint}\s*(?:s\s*\.?\s*d\s*\.?|[-–—]|sampai|hingga|to|until)\s*{endpoint}", re.I)
+    month = r"(?:" + "|".join(sorted(MONTHS, key=len, reverse=True)) + r")"
+    endpoint = rf"(?:\d{{1,2}}[./-]\d{{1,2}}[./-]\d{{4}}|(?:\d{{1,2}}\s*)?{month}(?:\s*\d{{4}})?)"
+    interval = re.compile(rf"(?<!\w){endpoint}\s*(?:s\s*\.?\s*d\s*\.?|[-–—]|sampai|hingga|to|until)\s*{endpoint}(?!\w)", re.I)
     stop = re.compile(r"metode|tanggal\s+(?:pelayanan|penerimaan|terbit)|catatan|nomor|nama\s+pekerja", re.I)
     soft_skip = re.compile(r"^\s*divisi\b", re.I)
     other_date_label = re.compile(
@@ -34,7 +34,7 @@ def usage_periods(pages):
                 parts.append(following)
             match = interval.search(" ".join(parts))
             quote_parts = parts
-            if not match or not re.search(r"\b\d{4}\b", match.group()):
+            if not match or not re.search(r"(?<!\d)\d{4}(?!\d)", match.group()):
                 # OCR table skew can place the right-hand interval 1-2 lines above the label.
                 match = None
                 for prev_idx in range(index - 1, max(-1, index - 3), -1):
@@ -49,13 +49,17 @@ def usage_periods(pages):
                         break
                     pre_parts = lines[prev_idx:index]
                     candidate = interval.search(" ".join(pre_parts))
-                    if candidate and re.search(r"\b\d{4}\b", candidate.group()):
+                    if candidate and re.search(r"(?<!\d)\d{4}(?!\d)", candidate.group()):
                         match = candidate
                         quote_parts = pre_parts
                         break
                 if not match:
                     continue
             value = compact(match.group())
+            # Restore missing spaces OCR drops around 4-digit years and range dashes (e.g. 'November2026-Januari2027').
+            value = re.sub(r"(?<=[A-Za-z])(?=\d{4}\b)", " ", value)
+            value = re.sub(r"\s*([-–—])\s*", r" \1 ", value)
+            value = compact(value)
             # Reject impossible numeric dates rather than displaying them as a period.
             from datetime import datetime
             numeric = re.findall(r"\b\d{1,2}[./-]\d{1,2}[./-]\d{4}\b", value)
