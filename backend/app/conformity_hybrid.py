@@ -513,6 +513,30 @@ def evaluate(doc: dict, app: dict, ref: dict) -> list[dict]:
             if ek.startswith("merk") and status == "MISMATCH" and score is not None and score >= 88.0:
                 status = "REVIEW"
                 note = "Kemungkinan perbedaan karakter OCR pada merek; periksa visual."
+            elif ek == "tipe_tabung" and status == "MISMATCH":
+                from .exposure_hybrid import has_housing_vs_insert_match
+
+                if has_housing_vs_insert_match(pages, exp_val, obs_val):
+                    status = "REVIEW"
+                    note = (
+                        f"Nilai yang dibandingkan berasal dari kode Insert Tabung ({obs_val}); "
+                        f"pada dokumen yang sama, kode Wadah Tabung (Housing) sesuai dengan formulir ({exp_val}). "
+                        "Periksa apakah formulir mengacu pada Housing atau Insert."
+                    )
+            elif (
+                ek == "nomor_seri_unit"
+                and status == "MISMATCH"
+                and _is_lhu_submission(pages)
+                and any(
+                    re.search(r"(?i)generator\s+dan\s+panel\s+kendali", p.get("text") or "")
+                    for p in pages[:2]
+                )
+            ):
+                note = (
+                    "Nomor seri berbeda; nilai pada LHU terbaca dari bagian Generator, "
+                    "sedangkan formulir mungkin mencantumkan nomor seri unit/sistem utama. "
+                    "Periksa kesesuaian dengan label unit."
+                )
             elif (
                 ek.startswith("nomor_seri")
                 and status == "MISMATCH"

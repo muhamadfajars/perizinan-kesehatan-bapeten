@@ -141,10 +141,10 @@ _TRAILING_TITLE_RE = re.compile(
     r"(?:[.,]\s*|\s+)(?:"
     r"Sp\.?\s*[A-Za-z]{1,6}(?:\.[A-Za-z]{1,5})?"
     r"|\(\s*K\s*\)(?:\s+[A-Za-z.]{1,10}(?:\s+[A-Za-z.]{1,10})?)?"
-    r"|A\.?\s*Md\.?(?:[\s.]*[A-Za-z]{2,6})?"
+    r"|A\.?\s*Md\.?(?:[\s.]*[A-Za-z]{2,6})?(?:\s*\.\s*\([A-Za-z]{2,8}\)|\s*\([A-Za-z]{2,8}\))?"
     r"|A\.?\s*M\.?\s*R\.?"
-    r"|S\.?\s*Tr\.?(?:[\s.]*[A-Za-z]{2,6})?"
-    r"|(?:S|M|D)\s*\.\s*(?:T|Si|Kom|Pd|Sc|Kes|Kep|Keb|Farm|Gz|Sos|Hum|H|E|M)(?:\s*\.\s*[A-Za-z]{2,6})?\.?"
+    r"|S\.?\s*Tr\.?(?:[\s.]*[A-Za-z]{2,6})?(?:\s*\.\s*\([A-Za-z]{2,8}\)|\s*\([A-Za-z]{2,8}\))?"
+    r"|(?:S|M|D)\s*\.\s*(?:T|Si|Kom|Pd|Sc|Kes|Kep|Keb|Farm|Gz|Sos|Hum|H|E|M)(?:\s*\.\s*[A-Za-z]{2,6})?(?:\s*\.\s*\([A-Za-z]{2,8}\)|\s*\([A-Za-z]{2,8}\))?\.?"
     r"|(?:MARS|MKM|SKM|M\.?\s*Kes|Ph\.?\s*D|F\.?\s*Med|Apt|Ns)\.?"
     r")\.?\s*$",
     re.I,

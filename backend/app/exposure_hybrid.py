@@ -232,6 +232,71 @@ def _strip_textual_model_descriptors(value: str) -> str:
     return s
 
 
+_MODEL_CATEGORY_PREFIX_RE = re.compile(
+    r"^(?:(?:(?:digital|general|mobile|portable|fixed|diagnostic|medical|fluoroscopy|radiography)\s+){0,4}"
+    r"(?:x[\s-]*ray|sinar[\s-]*x|pesawat\s+sinar[\s-]*x|radiography|fluoroscopy)"
+    r"(?:\s+(?:system|unit|machine|apparatus|equipment|device|diagnostic))*"
+    r"\s*[:\-–—]?\s*)+",
+    re.I,
+)
+
+
+def strip_model_category_prefix(value: str, brand: str = "") -> str:
+    """Strip leading generic imaging-system wording (and optional brand) before a model code."""
+    s = _MODEL_LABEL_RE.sub("", _space(value)).strip()
+    if brand:
+        brand_tokens = _tokens(brand)
+        if brand_tokens:
+            brand_pat = re.compile(
+                r"^(?:" + r"[\s\-]*".join(re.escape(t) for t in brand_tokens) + r")\s+",
+                re.I,
+            )
+            s = brand_pat.sub("", s).strip()
+    # Strip a single leading brand-like manufacturer word if followed by a generic X-ray system phrase.
+    s = re.sub(
+        r"^[A-Za-z][A-Za-z0-9\-]{1,18}\s+(?=(?:diagnostic|general|digital|mobile|portable|x[\s-]*ray)\b)",
+        "",
+        s,
+        flags=re.I,
+    ).strip()
+    stripped = _MODEL_CATEGORY_PREFIX_RE.sub("", s).strip()
+    if stripped and any(ch.isdigit() for ch in stripped):
+        return stripped
+    return s
+
+
+def has_housing_vs_insert_match(pages: list[dict], expected: str, observed: str) -> bool:
+    """True when the same document lists a Housing model matching expected alongside an Insert model."""
+    exp_n = norm(expected)
+    obs_n = norm(observed)
+    if not exp_n or not obs_n or exp_n == obs_n or not pages:
+        return False
+    if not (exp_n.startswith(obs_n) or obs_n.startswith(exp_n)):
+        return False
+    housing_re = re.compile(
+        r"(?i)\b(?:wadah\s+tabung|tube\s+housing|housing)\b[^\n]{0,180}?\b(?:model|tipe|type)?\s*[:=]?\s*([A-Z0-9][A-Z0-9\-/\s]{2,24})"
+    )
+    found_housing = False
+    for page in pages[:4]:
+        text = page.get("text") or ""
+        if exp_n not in norm(text):
+            continue
+        lines = [l for l in text.splitlines() if l.strip()]
+        for idx, line in enumerate(lines):
+            if re.search(r"(?i)\b(?:wadah\s+tabung|tube\s+housing|housing)\b", line):
+                window = " ".join(lines[idx : idx + 5])
+                if exp_n in norm(window):
+                    found_housing = True
+                    break
+            hm = housing_re.search(line)
+            if hm and exp_n in norm(hm.group(1)):
+                found_housing = True
+                break
+        if found_housing:
+            return True
+    return False
+
+
 def has_alphabetic_variant_suffix(expected: str, observed: str) -> str | None:
     """Return short trailing alphabetic variant suffix (e.g. 'MC' in 'RADspeedProMC' vs 'Radspeed Pro')."""
     exp_words = _tokens(expected)
@@ -306,6 +371,14 @@ def evaluate_exposure_field(field_key: str, expected: str, observed: str, *, bra
                 "MATCH",
                 100.0,
                 "Model alat identik setelah mengabaikan keterangan deskriptif.",
+            )
+        exp_clean = norm(strip_model_category_prefix(exp, brand))
+        obs_clean = norm(strip_model_category_prefix(obs, brand))
+        if exp_clean and exp_clean == obs_clean:
+            return (
+                "MATCH",
+                100.0,
+                "Kode model sesuai setelah mengabaikan keterangan jenis sistem/merek di depan.",
             )
         brand_norm = norm(brand) if brand else ""
         if len(brand_norm) >= 2 and obs_norm == brand_norm + exp_norm:

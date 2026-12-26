@@ -1,14 +1,13 @@
 import { useState } from 'react';
-import { AlertCircle, CheckCircle2, FileText, Users } from 'lucide-react';
+import { AlertCircle, CheckCircle2, ChevronDown, FileText, Users } from 'lucide-react';
 import type { MatchRow, MatchSection, MatchStatus, PersonnelRosterEntry } from '../types/models';
-import { isPersonnelInformation } from '../lib/matching';
+import { isPersonnelInformation, matchingTotals } from '../lib/matching';
 import {
   extractUsagePeriods,
   stripUploadTimestamp,
 } from '../lib/matchingDisplay';
 import { SourceActionButton } from './ProtectionEvidence';
 import { SourceDocumentViewer } from './SourceDocumentViewer';
-import { HorizontalTabRail } from './HorizontalTabRail';
 
 interface DocGroup {
   id: string;
@@ -123,7 +122,7 @@ export function PersonnelDocuments({
   openEvidence: (id: string, page?: number) => void;
   loadSourceDocument: (id: string) => Promise<Blob>;
 }) {
-  const [activePersonId, setActivePersonId] = useState<string>('');
+  const [activePersonId, setActivePersonId] = useState<string | null>(null);
   const [source, setSource] = useState<{
     documentId: string;
     title: string;
@@ -265,270 +264,260 @@ export function PersonnelDocuments({
   const otherList = personGroups.filter((p) => p.group === 'other');
   const unmappedList = personGroups.filter((p) => p.group === 'unmapped');
   const orderedPeople = [...otherList, ...pprList, ...unmappedList];
-  const activePerson = orderedPeople.find((p) => p.id === activePersonId) ?? orderedPeople[0];
+  const openPersonId =
+    activePersonId && orderedPeople.some((p) => p.id === activePersonId)
+      ? activePersonId
+      : null;
 
-  const handleTabKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>, personId: string) => {
-    if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
-    event.preventDefault();
-    const idx = orderedPeople.findIndex((p) => p.id === personId);
-    if (idx < 0 || orderedPeople.length === 0) return;
-    const nextIdx =
-      event.key === 'ArrowRight'
-        ? (idx + 1) % orderedPeople.length
-        : (idx - 1 + orderedPeople.length) % orderedPeople.length;
-    const targetId = orderedPeople[nextIdx].id;
-    setActivePersonId(targetId);
-    requestAnimationFrame(() => {
-      document.getElementById(`person-tab-${targetId}`)?.focus();
-    });
-  };
+  const renderPersonAccordion = (person: PersonGroup) => {
+    const isOpen = person.id === openPersonId;
+    const personRows = person.docs.flatMap((d) => [...d.comparisonRows, ...d.informationRows]);
+    const uniquePersonRows = [...new Map(personRows.map((r) => [r.id, r])).values()];
+    const totals = matchingTotals([{ ...section, rows: uniquePersonRows }]);
 
-  const renderPersonTab = (person: PersonGroup) => {
-    const isActive = person.id === activePerson.id;
     return (
-      <button
+      <article
         key={person.id}
-        id={`person-tab-${person.id}`}
-        type="button"
-        role="tab"
-        aria-selected={isActive}
-        aria-controls={`person-panel-${person.id}`}
-        tabIndex={isActive ? 0 : -1}
-        className={`personnel-doc-tab ${isActive ? 'active' : ''}`}
-        title={
-          person.missingDocs.length > 0
-            ? `${person.name} — Belum ditemukan: ${person.missingDocs.join(', ')}`
-            : person.name
-        }
-        onClick={() => setActivePersonId(person.id)}
-        onKeyDown={(e) => handleTabKeyDown(e, person.id)}
+        className={`personnel-accordion ${isOpen ? 'is-open' : ''}`}
       >
-        <div className="doc-tab-top">
-          <span
-            className={`doc-tab-status-dot status-dot-${person.status.toLowerCase()}`}
-            aria-hidden="true"
-          />
-          <span className="doc-tab-title">{person.name}</span>
-          {(person.status === 'REVIEW' || person.status === 'MISMATCH') && person.docs.length > 0 && (
-            <span className="doc-tab-badges">
-              <span className={`doc-tab-badge-status status-${person.status.toLowerCase()}`}>
-                {person.status === 'MISMATCH' ? 'Mismatch' : 'Review'}
-              </span>
-            </span>
-          )}
-        </div>
-        {person.roles.length > 0 && (
-          <div className="personnel-role-badges">
-            {person.roles.map((role) => (
-              <span key={role} className="personnel-role-badge">
-                {role}
-              </span>
-            ))}
-          </div>
-        )}
-      </button>
-    );
-  };
-
-  return (
-    <div className="personnel-documents">
-      {/* Daftar Personel di Atas (Petugas Lainnya dulu, lalu PPR) */}
-      <aside className="personnel-doc-sidebar">
-        <div className="personnel-doc-list-title">Daftar Personel ({personGroups.length})</div>
-        <HorizontalTabRail ariaLabel="Daftar Personel">
-          {otherList.length > 0 && (
-            <div className="personnel-tab-group">
-              <div className="personnel-group-heading">Petugas Lainnya / Pelaksana Radiasi</div>
-              <div className="personnel-tab-group-row">{otherList.map(renderPersonTab)}</div>
-            </div>
-          )}
-          {otherList.length > 0 && (pprList.length > 0 || unmappedList.length > 0) && (
-            <div className="topic-tab-divider" aria-hidden="true" />
-          )}
-          {pprList.length > 0 && (
-            <div className="personnel-tab-group">
-              <div className="personnel-group-heading">Petugas Proteksi Radiasi (PPR)</div>
-              <div className="personnel-tab-group-row">{pprList.map(renderPersonTab)}</div>
-            </div>
-          )}
-          {pprList.length > 0 && unmappedList.length > 0 && (
-            <div className="topic-tab-divider" aria-hidden="true" />
-          )}
-          {unmappedList.length > 0 && (
-            <div className="personnel-tab-group">
-              <div className="personnel-group-heading">Belum Terpetakan</div>
-              <div className="personnel-tab-group-row">{unmappedList.map(renderPersonTab)}</div>
-            </div>
-          )}
-        </HorizontalTabRail>
-      </aside>
-
-      {/* Konten Dokumen Milik Personel Terpilih di Kolom Kanan */}
-      <section
-        className="personnel-doc-content"
-        key={activePerson.id}
-        id={`person-panel-${activePerson.id}`}
-        role="tabpanel"
-        aria-labelledby={`person-tab-${activePerson.id}`}
-      >
-        <div className="personnel-doc-header">
-          <div className="personnel-doc-title-group">
-            <h3>{activePerson.name}</h3>
-            {activePerson.roles.length > 0 && (
+        <button
+          id={`person-acc-${person.id}`}
+          type="button"
+          className="personnel-accordion-head"
+          aria-expanded={isOpen}
+          aria-controls={`person-panel-${person.id}`}
+          title={
+            person.missingDocs.length > 0
+              ? `${person.name} — Belum ditemukan: ${person.missingDocs.join(', ')}`
+              : person.name
+          }
+          onClick={() => setActivePersonId(isOpen ? null : person.id)}
+        >
+          <div className="personnel-accordion-left">
+            <span
+              className={`doc-tab-status-dot status-dot-${person.status.toLowerCase()}`}
+              aria-hidden="true"
+            />
+            <span className="personnel-accordion-name">{person.name}</span>
+            {person.roles.length > 0 && (
               <div className="personnel-role-badges">
-                {activePerson.roles.map((role) => (
+                {person.roles.map((role) => (
                   <span key={role} className="personnel-role-badge">
                     {role}
                   </span>
                 ))}
               </div>
             )}
-            {activePerson.docs.length > 0 && (
-              <div className="personnel-doc-inventory">
-                <span className="personnel-doc-inventory-label">Dokumen terlampir:</span>
-                <div className="personnel-checklist" aria-label="Dokumen Terlampir Personel">
-                  {activePerson.docs.map((docGroup, idx) => (
-                    <button
+          </div>
+          <div className="personnel-accordion-right">
+            <div className="personnel-accordion-pills">
+              {totals.match > 0 && <span className="pill green">{totals.match} Match</span>}
+              {totals.review > 0 && <span className="pill amber">{totals.review} Review</span>}
+              {totals.mismatch > 0 && <span className="pill red">{totals.mismatch} Mismatch</span>}
+              {totals.info > 0 && (
+                <span className="pill personnel-pill-info">{totals.info} Informasi</span>
+              )}
+              <span className="pill personnel-pill-docs">{person.docs.length} dokumen</span>
+            </div>
+            <ChevronDown
+              size={17}
+              className={`match-chevron ${isOpen ? 'rotated' : ''}`}
+              aria-hidden="true"
+            />
+          </div>
+        </button>
+
+        <div
+          id={`person-panel-${person.id}`}
+          role="region"
+          aria-labelledby={`person-acc-${person.id}`}
+          aria-hidden={!isOpen}
+          className={`personnel-accordion-panel ${isOpen ? 'is-open' : ''}`}
+        >
+          <div className="personnel-accordion-panel-inner">
+            <div className="personnel-accordion-body">
+              {person.docs.length > 1 && (
+                <div className="personnel-doc-inventory personnel-accordion-inventory">
+                  <span className="personnel-doc-inventory-label">Dokumen terlampir:</span>
+                  <div className="personnel-checklist" aria-label="Dokumen Terlampir Personel">
+                    {person.docs.map((docGroup, idx) => (
+                      <button
+                        key={docGroup.id}
+                        type="button"
+                        className="personnel-doc-jump-chip"
+                        title={`Lihat ${docGroup.docType}`}
+                        onClick={() => {
+                          document
+                            .getElementById(`person-doc-${person.id}-${idx}`)
+                            ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                        }}
+                      >
+                        <FileText size={13} aria-hidden="true" />
+                        <span>{docGroup.docType}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {person.docs.length === 0 ? (
+                <p className="matching-filter-empty">
+                  Belum ada dokumen personel yang terpetakan ke {person.name}.
+                </p>
+              ) : (
+                <div className="personnel-doc-cards">
+                  {person.docs.map((docGroup, idx) => (
+                    <article
+                      className="personnel-doc-card"
                       key={docGroup.id}
-                      type="button"
-                      className="personnel-doc-jump-chip"
-                      title={`Lihat ${docGroup.docType}`}
-                      onClick={() => {
-                        document
-                          .getElementById(`person-doc-${activePerson.id}-${idx}`)
-                          ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                      }}
+                      id={`person-doc-${person.id}-${idx}`}
                     >
-                      <FileText size={13} aria-hidden="true" />
-                      <span>{docGroup.docType}</span>
-                    </button>
+                      <div className="personnel-doc-card-head">
+                        <h4 className="personnel-doc-card-title">
+                          <FileText
+                            size={15}
+                            className="personnel-doc-card-icon"
+                            aria-hidden="true"
+                          />
+                          <span>{docGroup.docType}</span>
+                        </h4>
+                        {docGroup.isShared && (
+                          <div className="doc-tab-badges">
+                            <span
+                              className="doc-tab-badge-shared"
+                              title={
+                                docGroup.coOwners.length > 0
+                                  ? `Dokumen kolektif: juga memuat ${docGroup.coOwners.join(', ')}`
+                                  : 'Dokumen kolektif'
+                              }
+                            >
+                              <Users size={12} aria-hidden="true" /> Kolektif
+                            </span>
+                          </div>
+                        )}
+                      </div>
+
+                      {docGroup.comparisonRows.length > 0 && (
+                        <div
+                          className="table-scroll matching-table-scroll"
+                          tabIndex={0}
+                          role="region"
+                          aria-label={`Tabel ${docGroup.docType} untuk ${person.name}`}
+                        >
+                          <table className="matching-table">
+                            <thead>
+                              <tr>
+                                <th scope="col">Field</th>
+                                <th scope="col">Formulir</th>
+                                <th scope="col">Dokumen</th>
+                                <th scope="col">Skor</th>
+                                <th scope="col">Status</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {docGroup.comparisonRows.map((row) => (
+                                <tr
+                                  key={row.id}
+                                  className={`matching-row-${(row.status || 'review').toLowerCase()}`}
+                                  onClick={() => onRowClick(row, section)}
+                                >
+                                  <td className="field-column">
+                                    <button
+                                      type="button"
+                                      className="field-detail-button"
+                                      aria-label={`Lihat detail ${row.field}`}
+                                      onClick={(event) => {
+                                        event.stopPropagation();
+                                        onRowClick(row, section);
+                                      }}
+                                    >
+                                      {row.field}
+                                    </button>
+                                  </td>
+                                  <td>{row.expected || '—'}</td>
+                                  <td className={row.observed === '—' ? 'empty-observed' : ''}>
+                                    {row.observed}
+                                  </td>
+                                  <td className="score-column">
+                                    {row.score == null ? '—' : `${row.score.toFixed(1)}%`}
+                                  </td>
+                                  <td>
+                                    <span
+                                      className={`matching-status status-text-${(row.status || 'review').toLowerCase()}`}
+                                    >
+                                      {row.status}
+                                    </span>
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+
+                      {docGroup.informationRows.length > 0 && (
+                        <div
+                          className="law-group law-group-personnel personnel-doc-info-footer"
+                          aria-label="Informasi Pendukung Dokumen"
+                        >
+                          <div className="law-group-header">
+                            <h5 className="law-group-title">Informasi Pendukung Dokumen</h5>
+                          </div>
+                          <ul className="law-list">
+                            {docGroup.informationRows.map((row) => (
+                              <PersonnelEvidenceCard
+                                key={row.id}
+                                row={row}
+                                documentId={row.document_id || docGroup.documentId}
+                                openSource={(documentId, page) =>
+                                  setSource({
+                                    documentId,
+                                    title: `${docGroup.docType} — ${person.name} — ${row.field}`,
+                                    page,
+                                  })
+                                }
+                              />
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+                    </article>
                   ))}
                 </div>
-              </div>
-            )}
+              )}
+            </div>
           </div>
         </div>
+      </article>
+    );
+  };
 
-        {activePerson.docs.length === 0 ? (
-          <p className="matching-filter-empty">
-            Belum ada dokumen personel yang terpetakan ke {activePerson.name}.
-          </p>
-        ) : (
-          <div className="personnel-doc-cards">
-            {activePerson.docs.map((docGroup, idx) => (
-              <article
-                className="personnel-doc-card"
-                key={docGroup.id}
-                id={`person-doc-${activePerson.id}-${idx}`}
-              >
-                <div className="personnel-doc-card-head">
-                  <h4 className="personnel-doc-card-title">
-                    <FileText size={15} className="personnel-doc-card-icon" aria-hidden="true" />
-                    <span>{docGroup.docType}</span>
-                  </h4>
-                  {docGroup.isShared && (
-                    <div className="doc-tab-badges">
-                      <span
-                        className="doc-tab-badge-shared"
-                        title={
-                          docGroup.coOwners.length > 0
-                            ? `Dokumen kolektif: juga memuat ${docGroup.coOwners.join(', ')}`
-                            : 'Dokumen kolektif'
-                        }
-                      >
-                        <Users size={12} aria-hidden="true" /> Kolektif
-                      </span>
-                    </div>
-                  )}
-                </div>
-
-                {docGroup.comparisonRows.length > 0 && (
-                  <div
-                    className="table-scroll matching-table-scroll"
-                    tabIndex={0}
-                    role="region"
-                    aria-label={`Tabel ${docGroup.docType} untuk ${activePerson.name}`}
-                  >
-                    <table className="matching-table">
-                      <thead>
-                        <tr>
-                          <th scope="col">Field</th>
-                          <th scope="col">Formulir</th>
-                          <th scope="col">Dokumen</th>
-                          <th scope="col">Skor</th>
-                          <th scope="col">Status</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {docGroup.comparisonRows.map((row) => (
-                          <tr
-                            key={row.id}
-                            className={`matching-row-${(row.status || 'review').toLowerCase()}`}
-                            onClick={() => onRowClick(row, section)}
-                          >
-                            <td className="field-column">
-                              <button
-                                type="button"
-                                className="field-detail-button"
-                                aria-label={`Lihat detail ${row.field}`}
-                                onClick={(event) => {
-                                  event.stopPropagation();
-                                  onRowClick(row, section);
-                                }}
-                              >
-                                {row.field}
-                              </button>
-                            </td>
-                            <td>{row.expected || '—'}</td>
-                            <td className={row.observed === '—' ? 'empty-observed' : ''}>{row.observed}</td>
-                            <td className="score-column">
-                              {row.score == null ? '—' : `${row.score.toFixed(1)}%`}
-                            </td>
-                            <td>
-                              <span
-                                className={`matching-status status-text-${(row.status || 'review').toLowerCase()}`}
-                              >
-                                {row.status}
-                              </span>
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-
-                {docGroup.informationRows.length > 0 && (
-                  <div
-                    className="law-group law-group-personnel personnel-doc-info-footer"
-                    aria-label="Informasi Pendukung Dokumen"
-                  >
-                    <div className="law-group-header">
-                      <h5 className="law-group-title">Informasi Pendukung Dokumen</h5>
-                    </div>
-                    <ul className="law-list">
-                      {docGroup.informationRows.map((row) => (
-                        <PersonnelEvidenceCard
-                          key={row.id}
-                          row={row}
-                          documentId={row.document_id || docGroup.documentId}
-                          openSource={(documentId, page) =>
-                            setSource({
-                              documentId,
-                              title: `${docGroup.docType} — ${activePerson.name} — ${row.field}`,
-                              page,
-                            })
-                          }
-                        />
-                      ))}
-                    </ul>
-                  </div>
-                )}
-              </article>
-            ))}
+  return (
+    <div className="personnel-accordion-groups">
+      {otherList.length > 0 && (
+        <section className="personnel-accordion-group" aria-label="Petugas Lainnya / Pelaksana Radiasi">
+          <div className="personnel-accordion-heading">
+            Petugas Lainnya / Pelaksana Radiasi ({otherList.length})
           </div>
-        )}
-      </section>
+          {otherList.map(renderPersonAccordion)}
+        </section>
+      )}
+      {pprList.length > 0 && (
+        <section className="personnel-accordion-group" aria-label="Petugas Proteksi Radiasi (PPR)">
+          <div className="personnel-accordion-heading">
+            Petugas Proteksi Radiasi (PPR) ({pprList.length})
+          </div>
+          {pprList.map(renderPersonAccordion)}
+        </section>
+      )}
+      {unmappedList.length > 0 && (
+        <section className="personnel-accordion-group" aria-label="Belum Terpetakan">
+          <div className="personnel-accordion-heading">
+            Belum Terpetakan ({unmappedList.length})
+          </div>
+          {unmappedList.map(renderPersonAccordion)}
+        </section>
+      )}
 
       {/* Modal Penampil Dokumen Sumber */}
       {source?.documentId && (

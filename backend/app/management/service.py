@@ -8,6 +8,7 @@ from ..protection.service import (
     _has_institution_conflict,
     _has_revision_marker,
     _number_matches_form,
+    _prune_truncated_doc_numbers,
     make_row,
     mark_unread_information,
 )
@@ -57,7 +58,11 @@ def build_rows(document_id, application, pages, records, *, topics=None):
     num_matched = _number_matches_form(meta, administration.get("number") or "")
     has_rev = _has_revision_marker(pages)
     for key, title in (("number", "Nomor Dokumen"), ("date", "Tanggal Dokumen")):
-        values = meta[key]
+        values = (
+            _prune_truncated_doc_numbers(meta[key], administration.get("number") or "")
+            if key == "number"
+            else meta[key]
+        )
         unique = {}
         for value in values:
             identity = date_key(value["value"]) if key == "date" else norm(value["value"])

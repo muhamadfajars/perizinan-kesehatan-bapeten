@@ -29,6 +29,8 @@ def _has_institution_conflict(expected, best, found, expected_address=""):
     for item in found:
         cand = item["institution"]
         cand_core = set(core_tokens(cand))
+        if best_core and not cand_core:
+            continue
         if best_core and cand_core and cand_core <= best_core:
             continue
         extra = cand_core - best_core
@@ -84,6 +86,32 @@ def _number_matches_form(meta, expected_number):
         compare(expected_number, item.get("value", ""), "number")[0] == "MATCH"
         for item in (meta or {}).get("number") or []
     )
+
+
+def _prune_truncated_doc_numbers(values, expected_number=""):
+    """Drop OCR-truncated prefix fragments when the full matching document number is present."""
+    if not values or len(values) <= 1:
+        return values
+    full_items = [
+        v for v in values
+        if expected_number and compare(expected_number, v.get("value", ""), "number")[0] == "MATCH"
+    ]
+    if not full_items:
+        return values
+    full_norms = [str(v.get("value") or "").strip().casefold() for v in full_items]
+    kept = []
+    for item in values:
+        raw = str(item.get("value") or "").strip().casefold()
+        is_prefix = any(
+            full != raw
+            and len(full) > len(raw)
+            and full.startswith(raw)
+            and full[len(raw)] in "/-. "
+            for full in full_norms
+        )
+        if not is_prefix:
+            kept.append(item)
+    return kept or values
 
 
 def make_row(
@@ -213,7 +241,11 @@ def build_rows(document_id, application, pages, records, *, semantic=None):
     num_matched = _number_matches_form(meta, administration.get("number") or "")
     has_rev = _has_revision_marker(pages)
     for key, title in (("number", "Nomor Dokumen"), ("date", "Tanggal Dokumen")):
-        values = meta[key]
+        values = (
+            _prune_truncated_doc_numbers(meta[key], administration.get("number") or "")
+            if key == "number"
+            else meta[key]
+        )
         unique = {}
         for value in values:
             identity = date_key(value["value"]) if key == "date" else norm(value["value"])

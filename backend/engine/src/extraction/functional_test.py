@@ -322,6 +322,7 @@ def extract_candidates(pages):
     for pg in pages:
         lines = pg["lines"]
         section_scope = None
+        in_tube_assembly = False
         for idx, line in enumerate(lines):
             if re.search(r"(?i)^\s*(?:\d+\.?\s*)?(?:data\s+alat\s+ukur|surve[iy]\s*meter|dosimeter|kalibrator)\b", line):
                 section_scope = "detector"
@@ -448,8 +449,55 @@ def extract_candidates(pages):
                     )
                     if obj:
                         found["nomor_seri_unit"].append(obj)
+            # Track Tube assembly sub-block so Housing / Insert rows are captured instead of Tube Stand.
+            if re.match(r"^(?:tube\s+assembly|x[- ]?ray\s+tube\s+assembly)\b", line, re.I):
+                in_tube_assembly = True
+                continue
+            if in_tube_assembly:
+                hi_m = re.match(r"^(Housing|Insert)\b\s*[:=]?\s*(.*)$", line, re.I)
+                if hi_m:
+                    comp = hi_m.group(1).upper()
+                    rest = clean(hi_m.group(2))
+                    code_tokens = [
+                        tok
+                        for tok in re.findall(r"\b[A-Z0-9][A-Z0-9-]{3,}\b", rest, re.I)
+                        if any(ch.isdigit() for ch in tok)
+                    ]
+                    if code_tokens:
+                        t_obj = _candidate(
+                            "tipe_tabung", code_tokens[0], pg["page"], line, "TUBE_ASSEMBLY_SUBROW", comp
+                        )
+                        if t_obj:
+                            found["tipe_tabung"].append(t_obj)
+                        if len(code_tokens) >= 2:
+                            sn_obj = _candidate(
+                                "nomor_seri_tabung",
+                                code_tokens[-1],
+                                pg["page"],
+                                line,
+                                "TUBE_ASSEMBLY_SUBROW",
+                                comp,
+                            )
+                            if sn_obj:
+                                found["nomor_seri_tabung"].append(sn_obj)
+                                found[
+                                    "nomor_seri_housing"
+                                    if comp == "HOUSING"
+                                    else "nomor_seri_insert"
+                                ].append(sn_obj)
+                    continue
+                if re.match(
+                    r"^(?:collimator|generator|tube\s+(?:stand|rail|column|support|arm|mount)|patient\s+table|bucky\s+stand|x[- ]?ray\s+control|optional|\d+\s+[A-Z])\b",
+                    line,
+                    re.I,
+                ):
+                    in_tube_assembly = False
             # specialized context: Subsystem | Model No | Serial No (Main Unit / Generator / Tube)
-            sub_m = re.match(r"^(Main\s*Unit|Generator|Tube)\b\s*(.*)$", line, re.I)
+            sub_m = re.match(
+                r"^(Main\s*Unit|Generator|Tube(?!\s+(?:Stand|Rail|Column|Support|Arm|Mount|Carriage|Crane|Assembly)\b))\b\s*(.*)$",
+                line,
+                re.I,
+            )
             if sub_m:
                 label_kind = sub_m.group(1).lower()
                 rest = clean(sub_m.group(2))

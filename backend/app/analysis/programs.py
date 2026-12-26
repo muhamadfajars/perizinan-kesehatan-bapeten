@@ -33,14 +33,27 @@ def _supp(doc, app, ref):
         # A model suffix is material, never silently accept E7894X as E7894.
         # Partial multi-word model families (e.g. DXL 800 vs DXL 800 Niton) remain REVIEW + score.
         if "tipe" in field_name.lower() and (x.get("expected") and x.get("observed")):
-            from ..exposure_hybrid import has_alphabetic_variant_suffix, is_token_subset_model
+            from ..exposure_hybrid import (
+                evaluate_exposure_field,
+                has_alphabetic_variant_suffix,
+                has_housing_vs_insert_match,
+                is_token_subset_model,
+                read_exposure_pages,
+            )
             from src.matching.import_approval_matcher import compare_field
 
             kind = "tipe_tabung" if "tabung" in field_name.lower() else "tipe_unit"
             check = compare_field(kind, x["expected"], x["observed"])
             if check["status"] == "MISMATCH":
+                eq_status, eq_score, eq_note = evaluate_exposure_field(
+                    kind, x["expected"], x["observed"]
+                )
                 variant_suffix = has_alphabetic_variant_suffix(x["expected"], x["observed"])
-                if is_token_subset_model(x["expected"], x["observed"]):
+                if eq_status == "MATCH":
+                    status = "MATCH"
+                    score = eq_score
+                    reason = eq_note or reason
+                elif is_token_subset_model(x["expected"], x["observed"]):
                     status = "REVIEW"
                     score = check["score"]
                 elif variant_suffix:
@@ -48,6 +61,16 @@ def _supp(doc, app, ref):
                     score = check["score"]
                     reason = (
                         f"Tipe alat sesuai pada nama dasar dengan tambahan varian '{variant_suffix}'; periksa kesesuaian model."
+                    )
+                elif kind == "tipe_tabung" and has_housing_vs_insert_match(
+                    read_exposure_pages(path), x["expected"], x["observed"]
+                ):
+                    status = "REVIEW"
+                    score = check["score"]
+                    reason = (
+                        f"Nilai yang dibandingkan berasal dari kode Insert Tabung ({x['observed']}); "
+                        f"pada dokumen yang sama, kode Wadah Tabung (Housing) sesuai dengan formulir ({x['expected']}). "
+                        "Periksa apakah formulir mengacu pada Housing atau Insert."
                     )
                 else:
                     status = "MISMATCH"
