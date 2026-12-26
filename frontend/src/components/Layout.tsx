@@ -84,13 +84,15 @@ export function Sidebar({
             key={id}
             className={`nav-link ${active === id ? 'active' : ''}`}
             aria-current={active === id ? 'page' : undefined}
+            aria-label={collapsed && !mobile ? label : undefined}
+            title={collapsed && !mobile ? label : undefined}
             onClick={() => {
               navigate(id);
               close();
             }}
           >
             <Icon size={19} strokeWidth={1.9} />
-            <span>{label}</span>
+            <span className="nav-link-label">{label}</span>
             {id === 'matching' && working && (
               <span className="nav-progress" title="Analisis sedang berjalan">
                 <LoaderCircle className="analysis-spinner" size={16} aria-hidden="true" />
@@ -139,7 +141,6 @@ export function Sidebar({
     <aside
       id="workspace-navigation"
       className={`sidebar ${collapsed ? 'collapsed' : ''}`}
-      aria-hidden={collapsed || undefined}
     >
       {content}
     </aside>

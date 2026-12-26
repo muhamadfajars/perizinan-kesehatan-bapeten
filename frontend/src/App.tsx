@@ -69,15 +69,16 @@ export default function App() {
             </button>
             <button
               type="button"
-              className="sidebar-toggle icon-button"
+              className="sidebar-toggle"
               onClick={toggleSidebar}
-              aria-label={sidebarCollapsed ? 'Tampilkan sidebar' : 'Tutup sidebar'}
-              title={sidebarCollapsed ? 'Tampilkan sidebar' : 'Tutup sidebar'}
+              aria-label={sidebarCollapsed ? 'Perluas sidebar' : 'Ciutkan sidebar'}
+              title={sidebarCollapsed ? 'Perluas sidebar' : 'Ciutkan sidebar'}
               aria-controls="workspace-navigation"
               aria-expanded={!sidebarCollapsed}
             >
-              {sidebarCollapsed ? <PanelLeftOpen size={19} /> : <PanelLeftClose size={19} />}
+              {sidebarCollapsed ? <PanelLeftOpen size={17} aria-hidden="true" /> : <PanelLeftClose size={17} aria-hidden="true" />}
             </button>
+            <span className="topbar-divider" aria-hidden="true" />
             <span className="breadcrumb">Workspace</span>
             <ChevronRight size={15} />
             <span className="breadcrumb-current">Evaluasi Permohonan</span>

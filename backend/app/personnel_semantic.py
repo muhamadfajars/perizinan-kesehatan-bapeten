@@ -636,11 +636,16 @@ def _ocr_homoglyph_key(value):
     return person_key(value).translate(_OCR_HOMOGLYPH_TRANS)
 
 
-def _apply_holder_review_status(row, values, link_mode):
+def _apply_holder_review_status(row, values, link_mode, expected_name=""):
     if link_mode == "ocr_homoglyph":
         row.update(
             status="REVIEW",
             note="Nama pada dokumen memiliki perbedaan karakter ambiguitas OCR (mis. I/L/1 atau 0/O); periksa kesesuaiannya dengan data formulir.",
+        )
+    elif link_mode == "ocr_fuzzy":
+        row.update(
+            status="REVIEW",
+            note="Nama pada dokumen memiliki perbedaan ejaan atau hasil OCR; periksa kesesuaiannya dengan data formulir.",
         )
     elif link_mode:
         row.update(
@@ -648,10 +653,15 @@ def _apply_holder_review_status(row, values, link_mode):
             note="Nama pada dokumen menggunakan singkatan inisial; periksa kesesuaiannya dengan data formulir.",
         )
     elif len({person_key(v) for v in values}) == 1:
-        row.update(
-            status="MATCH",
-            note="Nama pemilik sesuai setelah normalisasi gelar dan tanda baca; bukti sumber terverifikasi.",
-        )
+        if (
+            not expected_name
+            or person_key(values[0]) == person_key(expected_name)
+            or _ocr_homoglyph_key(values[0]) == _ocr_homoglyph_key(expected_name)
+        ):
+            row.update(
+                status="MATCH",
+                note="Nama pemilik sesuai setelah normalisasi gelar dan tanda baca; bukti sumber terverifikasi.",
+            )
 
 
 def _unique_candidate_person(owner_name, personnel):
@@ -752,7 +762,7 @@ def _multi_worker_dose_rows(parsed, rows, application, doc, records, holders):
             person_id=pid,
             person_name=expected_name,
         )
-        _apply_holder_review_status(row, values, entry["via_initial"])
+        _apply_holder_review_status(row, values, entry["via_initial"], expected_name)
         name_rows.append(row)
     return name_rows + [r for r in rows if r["field"] != "Nama"]
 
@@ -818,7 +828,7 @@ def _multi_worker_assignment_rows(parsed, rows, application, doc, records, holde
             person_id=pid,
             person_name=expected_name,
         )
-        _apply_holder_review_status(name_row, values, entry["via_initial"])
+        _apply_holder_review_status(name_row, values, entry["via_initial"], expected_name)
         out_rows.append(name_row)
 
         role_evidence = entry["role_evidence"]
@@ -1135,7 +1145,7 @@ def enrich(parsed, rows, application, doc, *, today=None):
                 note="Nama pemilik terbaca, tetapi belum cocok unik dengan petugas formulir.",
             )
         elif kind == "holder" and person and len({person_key(v) for v in values}) == 1:
-            _apply_holder_review_status(row, values, via_initial)
+            _apply_holder_review_status(row, values, via_initial, expected_name)
         if kind == "expiry" and not evidence:
             det_expiry = next(
                 (
@@ -1151,7 +1161,7 @@ def enrich(parsed, rows, application, doc, *, today=None):
             if det_expiry:
                 preserved = dict(det_expiry)
                 preserved.setdefault("detail", {}).update(
-                    person_id=person_key(expected_name) if via_initial else owner_key,
+                    person_id=person_key(expected_name) if person else owner_key,
                     person_name=expected_name,
                 )
                 result.append(preserved)
@@ -1210,10 +1220,8 @@ def enrich(parsed, rows, application, doc, *, today=None):
                     note=f"Tanggal akhir ({end_date.strftime('%d/%m/%Y')}) {'telah' if end_date < today else 'belum'} terlewati pada {today.isoformat()}.",
                 )
         result.append(row)
-    if person and (
-        via_initial or next(r for r in result if r["field"] == "Nama")["status"] == "MATCH"
-    ):
-        pid = person_key(expected_name) if via_initial else owner_key
+    if person:
+        pid = person_key(expected_name)
         for row in result:
             row["detail"].update(person_id=pid, person_name=expected_name)
     order = {"Nama": 0, "Profesi / Keahlian": 1, "Informasi Pelatihan": 1, "Masa Berlaku": 2}
