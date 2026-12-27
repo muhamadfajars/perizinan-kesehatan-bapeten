@@ -66,6 +66,7 @@ export function devCreateJob(payload: {
   category?: string | null;
   category_override?: string | null;
   subtype_override?: string | null;
+  overrides?: Record<string, { category: string; subtype?: string }>;
   use_cache: boolean;
   use_llm: boolean;
   use_vision: boolean;

@@ -426,6 +426,33 @@
   gap: 6px;
 }
 
+.dev-col-check {
+  width: 38px;
+  text-align: center;
+  padding-left: 10px;
+  padding-right: 6px;
+}
+
+.dev-col-check input[type='checkbox'] {
+  width: 15px;
+  height: 15px;
+  accent-color: var(--accent-strong, #783d43);
+  cursor: pointer;
+  vertical-align: middle;
+}
+
+.dev-doc-excluded td {
+  opacity: 0.56;
+  background: #fafafa;
+}
+
+.dev-excluded-note {
+  font-size: 12px;
+  font-weight: 600;
+  color: #64748b;
+  white-space: nowrap;
+}
+
 .dev-col-actions {
   white-space: nowrap;
   text-align: right !important;

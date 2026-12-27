@@ -43,9 +43,10 @@ _DEV_LOCK = threading.Lock()
 
 class DevRunRequest(BaseModel):
     batch: str
-    relpaths: list[str] = Field(min_length=1, max_length=30)
+    relpaths: list[str] = Field(min_length=1, max_length=100)
     category_override: Optional[str] = None
     subtype_override: Optional[str] = None
+    overrides: dict[str, dict] = Field(default_factory=dict)
     use_cache: bool = True
     use_llm: bool = True
     use_vision: bool = True
@@ -53,11 +54,12 @@ class DevRunRequest(BaseModel):
 
 class DevJobRequest(BaseModel):
     batch: Optional[str] = None
-    relpaths: list[str] = Field(default_factory=list, max_length=30)
+    relpaths: list[str] = Field(default_factory=list, max_length=100)
     all_batches: bool = False
     category: Optional[str] = None
     category_override: Optional[str] = None
     subtype_override: Optional[str] = None
+    overrides: dict[str, dict] = Field(default_factory=dict)
     use_cache: bool = True
     use_llm: bool = True
     use_vision: bool = True
@@ -218,7 +220,7 @@ def list_samples():
         docs = []
         for f in sorted(p for p in folder.rglob("*") if p.is_file() and not p.name.startswith(".")):
             rel = str(f.relative_to(SAMPLES_DIR))
-            cls = _load_or_classify(f, use_content=False)
+            cls = _load_or_classify(f, use_content=True)
             item = {
                 "relpath": rel,
                 "filename": f.name,
@@ -273,6 +275,7 @@ def _execute_batch(
     *,
     category_override: Optional[str] = None,
     subtype_override: Optional[str] = None,
+    overrides: Optional[dict[str, dict]] = None,
     use_cache: bool = True,
     use_llm: bool = False,
     use_vision: bool = False,
@@ -311,23 +314,42 @@ def _execute_batch(
     ).hexdigest()
     source_digest = performance.code_digest()
 
+    sections = []
+    timings = []
+    warnings = []
+    errors = []
+
     docs = []
+    per_file_overrides = overrides or {}
     for rel in relpaths:
         target = _resolve_sample(rel)
-        if category_override:
-            if category_override not in CATEGORIES or category_override == "formulir":
-                raise HTTPException(400, f"Kategori tidak valid: {category_override}")
-            cat = category_override
-            sub = subtype_override if cat == "personel" else None
+        ov = per_file_overrides.get(rel) if isinstance(per_file_overrides.get(rel), dict) else None
+        ov_cat = (ov.get("category") if ov else None) or category_override
+        ov_sub = (ov.get("subtype") if ov else None) or subtype_override
+        if ov_cat:
+            if ov_cat not in CATEGORIES or ov_cat == "formulir":
+                raise HTTPException(400, f"Kategori tidak valid: {ov_cat}")
+            cat = ov_cat
+            sub = ov_sub if cat == "personel" else None
         else:
             cls = _load_or_classify(target, use_content=True)
             cat = cls.get("category") or "unknown"
             sub = cls.get("subtype") if cat == "personel" else None
             if cat not in HANDLERS:
-                raise HTTPException(
-                    400,
-                    f"Kategori '{cat}' untuk {target.name} belum dikenali otomatis; pilih kategori override.",
+                if len(relpaths) == 1:
+                    raise HTTPException(
+                        400,
+                        f"Kategori '{cat}' untuk {target.name} belum dikenali otomatis; pilih kategori override.",
+                    )
+                errors.append(
+                    {
+                        "document_id": rel,
+                        "category": cat,
+                        "filename": target.name,
+                        "error": f"Kategori '{cat}' belum dikenali otomatis; pilih kategori override pada tabel berkas.",
+                    }
                 )
+                continue
         docs.append(
             {
                 "id": rel,
@@ -343,11 +365,6 @@ def _execute_batch(
             }
         )
 
-    sections = []
-    timings = []
-    warnings = []
-    errors = []
-
     with _DEV_LOCK:
         prev_llm = os.environ.get("BAPETEN_PROTECTION_LLM")
         prev_vision = os.environ.get("BAPETEN_VISION_OCR")
@@ -360,75 +377,87 @@ def _execute_batch(
             kalibrasi_docs = [d for d in docs if d["category"] == "kalibrasi"]
             other_docs = [d for d in docs if d["category"] not in ("label", "kalibrasi")]
 
-            if label_docs:
+            def _run_cached_group(cat_name: str, group_docs: list[dict], fn, info_text: str) -> None:
                 started = time.perf_counter()
+                cache_hit = False
+                group_key = hashlib.sha256(
+                    json.dumps(
+                        {
+                            "cat": cat_name,
+                            "files": [(d["id"], d["sha256"]) for d in group_docs],
+                            "ref": r_digest,
+                            "src": source_digest,
+                        },
+                        sort_keys=True,
+                    ).encode()
+                ).hexdigest()
+                cache_file = (
+                    _dev_cache_dir()
+                    / f"eval_group_{cat_name}_{group_key}_llm{int(use_llm)}_vis{int(use_vision)}.json"
+                )
                 try:
-                    rows = _label_group(label_docs, application, reference)
+                    rows = None
+                    if use_cache and cache_file.is_file():
+                        try:
+                            cached = json.loads(cache_file.read_text(encoding="utf-8"))
+                            if isinstance(cached, dict) and isinstance(cached.get("rows"), list):
+                                rows = cached["rows"]
+                                cache_hit = True
+                        except (OSError, ValueError):
+                            rows = None
+                    if rows is None:
+                        rows = fn(group_docs, application, reference)
+                        if use_cache:
+                            try:
+                                _atomic_json_write(cache_file, {"rows": rows})
+                            except OSError:
+                                pass
                     sections.append(
                         {
-                            "id": label_docs[0]["id"],
-                            "category": "label",
-                            "name": f"{NAMES['label']} · {len(label_docs)} file",
-                            "document_id": label_docs[0]["id"],
+                            "id": group_docs[0]["id"],
+                            "category": cat_name,
+                            "name": f"{NAMES[cat_name]} · {len(group_docs)} file",
+                            "document_id": group_docs[0]["id"],
                             "source_documents": [
-                                {"id": d["id"], "filename": d["filename"]} for d in label_docs
+                                {"id": d["id"], "filename": d["filename"]} for d in group_docs
                             ],
                             "rows": rows,
-                            "info": "Matching gabungan label (Dev Runner)",
+                            "info": info_text,
                         }
                     )
                     timings.append(
                         {
-                            "category": "label",
-                            "filename": " + ".join(d["filename"] for d in label_docs),
+                            "category": cat_name,
+                            "filename": " + ".join(d["filename"] for d in group_docs),
                             "seconds": round(time.perf_counter() - started, 3),
-                            "cache_hit": False,
+                            "cache_hit": cache_hit,
                         }
                     )
                 except Exception as exc:
                     errors.append(
                         {
-                            "document_id": label_docs[0]["id"],
-                            "category": "label",
-                            "filename": label_docs[0]["filename"],
+                            "document_id": group_docs[0]["id"],
+                            "category": cat_name,
+                            "filename": " + ".join(d["filename"] for d in group_docs),
                             "error": str(exc),
                         }
                     )
 
+            if label_docs:
+                _run_cached_group(
+                    "label",
+                    label_docs,
+                    _label_group,
+                    "Matching gabungan label (Dev Runner)",
+                )
+
             if kalibrasi_docs:
-                started = time.perf_counter()
-                try:
-                    kal_rows = _kalibrasi_group(kalibrasi_docs, application, reference)
-                    sections.append(
-                        {
-                            "id": kalibrasi_docs[0]["id"],
-                            "category": "kalibrasi",
-                            "name": f"{NAMES['kalibrasi']} · {len(kalibrasi_docs)} file",
-                            "document_id": kalibrasi_docs[0]["id"],
-                            "source_documents": [
-                                {"id": d["id"], "filename": d["filename"]} for d in kalibrasi_docs
-                            ],
-                            "rows": kal_rows,
-                            "info": "Matching gabungan Sertifikat Kalibrasi Alat Ukur Radiasi (Dev Runner)",
-                        }
-                    )
-                    timings.append(
-                        {
-                            "category": "kalibrasi",
-                            "filename": " + ".join(d["filename"] for d in kalibrasi_docs),
-                            "seconds": round(time.perf_counter() - started, 3),
-                            "cache_hit": False,
-                        }
-                    )
-                except Exception as exc:
-                    errors.append(
-                        {
-                            "document_id": kalibrasi_docs[0]["id"],
-                            "category": "kalibrasi",
-                            "filename": " + ".join(d["filename"] for d in kalibrasi_docs),
-                            "error": str(exc),
-                        }
-                    )
+                _run_cached_group(
+                    "kalibrasi",
+                    kalibrasi_docs,
+                    _kalibrasi_group,
+                    "Matching gabungan Sertifikat Kalibrasi Alat Ukur Radiasi (Dev Runner)",
+                )
 
             for d in other_docs:
                 started = time.perf_counter()
@@ -543,6 +572,7 @@ def run_dev_sample(payload: DevRunRequest):
         payload.relpaths,
         category_override=payload.category_override,
         subtype_override=payload.subtype_override,
+        overrides=payload.overrides,
         use_cache=payload.use_cache,
         use_llm=payload.use_llm,
         use_vision=payload.use_vision,
@@ -693,6 +723,7 @@ def _run_dev_job_worker(job_id: str, payload: DevJobRequest) -> None:
                 payload.relpaths,
                 category_override=payload.category_override,
                 subtype_override=payload.subtype_override,
+                overrides=payload.overrides,
                 use_cache=payload.use_cache,
                 use_llm=payload.use_llm,
                 use_vision=payload.use_vision,

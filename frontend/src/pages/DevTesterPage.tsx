@@ -56,6 +56,49 @@ export function DevTesterPage({ onSelectDetail, announce }: Props) {
   const [overrides, setOverrides] = useState<
     Record<string, { category: CategoryId; subtype?: string }>
   >({});
+  const [excludedDocs, setExcludedDocs] = useState<Record<string, boolean>>(() => {
+    try {
+      const raw = window.localStorage.getItem('bapeten.devExcludedDocs');
+      const parsed = raw ? JSON.parse(raw) : null;
+      return parsed && typeof parsed === 'object' ? (parsed as Record<string, boolean>) : {};
+    } catch {
+      return {};
+    }
+  });
+  const toggleExcluded = useCallback((relpath: string, include: boolean) => {
+    setExcludedDocs((prev) => {
+      const next = { ...prev };
+      if (include) {
+        delete next[relpath];
+      } else {
+        next[relpath] = true;
+      }
+      try {
+        window.localStorage.setItem('bapeten.devExcludedDocs', JSON.stringify(next));
+      } catch {
+        // Ignore storage errors in restricted contexts.
+      }
+      return next;
+    });
+  }, []);
+  const toggleAllVisible = useCallback((docs: DevSampleFile[], include: boolean) => {
+    setExcludedDocs((prev) => {
+      const next = { ...prev };
+      for (const d of docs) {
+        if (include) {
+          delete next[d.relpath];
+        } else {
+          next[d.relpath] = true;
+        }
+      }
+      try {
+        window.localStorage.setItem('bapeten.devExcludedDocs', JSON.stringify(next));
+      } catch {
+        // Ignore storage errors in restricted contexts.
+      }
+      return next;
+    });
+  }, []);
   const [useCache, setUseCache] = useState(true);
   const [useLlm, setUseLlm] = useState(true);
   const [useVision, setUseVision] = useState(true);
@@ -201,17 +244,31 @@ export function DevTesterPage({ onSelectDetail, announce }: Props) {
     });
   }, [currentBatch, categoryFilter, search, effectiveCategory]);
 
+  const selectedVisibleDocs = useMemo(
+    () => visibleDocs.filter((d) => !excludedDocs[d.relpath]),
+    [visibleDocs, excludedDocs],
+  );
+  const excludedVisibleCount = visibleDocs.length - selectedVisibleDocs.length;
+  const allVisibleSelected = visibleDocs.length > 0 && excludedVisibleCount === 0;
+  const someVisibleSelected = selectedVisibleDocs.length > 0 && excludedVisibleCount > 0;
+
   const runDocs = async (docs: DevSampleFile[]) => {
     if (!currentBatch || !docs.length) return;
     try {
       const single = docs.length === 1 ? docs[0] : null;
       const singleOverride = single ? overrides[single.relpath] : undefined;
+      const batchOverrides: Record<string, { category: string; subtype?: string }> = {};
+      for (const d of docs) {
+        const ov = overrides[d.relpath];
+        if (ov) batchOverrides[d.relpath] = ov;
+      }
       const job = await devStartJob({
         all_batches: false,
         batch: currentBatch.batch,
         relpaths: docs.map((d) => d.relpath),
         category_override: singleOverride?.category ?? null,
         subtype_override: singleOverride?.subtype ?? null,
+        overrides: batchOverrides,
         use_cache: useCache,
         use_llm: useLlm,
         use_vision: useVision,
@@ -492,16 +549,33 @@ export function DevTesterPage({ onSelectDetail, announce }: Props) {
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                 />
-                {categoryFilter !== 'ALL' && visibleDocs.length > 0 && (
-                  <button
-                    type="button"
-                    className="button button-primary"
-                    disabled={isRunning}
-                    onClick={() => void runDocs(visibleDocs)}
-                  >
-                    <Play size={15} />
-                    Uji {visibleDocs.length} Dokumen ({categoryById(categoryFilter)?.name ?? categoryFilter})
-                  </button>
+                {visibleDocs.length > 0 && (
+                  <>
+                    {excludedVisibleCount > 0 && (
+                      <span className="dev-excluded-note">
+                        {excludedVisibleCount} dilewati
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      className="button button-primary"
+                      disabled={isRunning || selectedVisibleDocs.length === 0}
+                      onClick={() => void runDocs(selectedVisibleDocs)}
+                    >
+                      {isRunning ? (
+                        <LoaderCircle className="analysis-spinner" size={16} />
+                      ) : (
+                        <Play size={15} />
+                      )}
+                      {categoryFilter === 'ALL'
+                        ? excludedVisibleCount > 0
+                          ? `Uji ${selectedVisibleDocs.length}/${visibleDocs.length} Dokumen`
+                          : `Uji Semua ${selectedVisibleDocs.length} Dokumen`
+                        : excludedVisibleCount > 0
+                          ? `Uji ${selectedVisibleDocs.length}/${visibleDocs.length} Dokumen (${categoryById(categoryFilter)?.name ?? categoryFilter})`
+                          : `Uji ${selectedVisibleDocs.length} Dokumen (${categoryById(categoryFilter)?.name ?? categoryFilter})`}
+                    </button>
+                  </>
                 )}
               </div>
             </div>
@@ -510,6 +584,27 @@ export function DevTesterPage({ onSelectDetail, announce }: Props) {
               <table className="dev-docs-table">
                 <thead>
                   <tr>
+                    <th scope="col" className="dev-col-check">
+                      <input
+                        type="checkbox"
+                        aria-label={
+                          allVisibleSelected
+                            ? 'Kecualikan semua dokumen yang tampil'
+                            : 'Ikutkan semua dokumen yang tampil'
+                        }
+                        title={
+                          allVisibleSelected
+                            ? 'Kecualikan semua dokumen'
+                            : 'Ikutkan semua dokumen'
+                        }
+                        checked={allVisibleSelected}
+                        ref={(el) => {
+                          if (el) el.indeterminate = someVisibleSelected;
+                        }}
+                        disabled={isRunning || visibleDocs.length === 0}
+                        onChange={(e) => toggleAllVisible(visibleDocs, e.target.checked)}
+                      />
+                    </th>
                     <th scope="col">Berkas Sample</th>
                     <th scope="col">Kategori (Override Opsional)</th>
                     <th scope="col" className="dev-col-actions">
@@ -521,13 +616,29 @@ export function DevTesterPage({ onSelectDetail, announce }: Props) {
                   {visibleDocs.map((doc) => {
                     const cat = effectiveCategory(doc);
                     const sub = effectiveSubtype(doc);
+                    const isExcluded = Boolean(excludedDocs[doc.relpath]);
                     return (
-                      <tr key={doc.relpath}>
+                      <tr key={doc.relpath} className={isExcluded ? 'dev-doc-excluded' : undefined}>
+                        <td className="dev-col-check">
+                          <input
+                            type="checkbox"
+                            aria-label={`Ikutkan ${doc.filename} dalam analisis`}
+                            title={
+                              isExcluded
+                                ? 'Tidak ikut analisis batch — centang untuk mengikutkan'
+                                : 'Ikut analisis batch — hilangkan centang untuk melewati'
+                            }
+                            checked={!isExcluded}
+                            disabled={isRunning}
+                            onChange={(e) => toggleExcluded(doc.relpath, e.target.checked)}
+                          />
+                        </td>
                         <td>
                           <div className="dev-doc-name">{doc.filename}</div>
                           <div className="dev-doc-meta">
                             {sizeLabel(doc.size)}
                             {sub ? ` · ${sub}` : ''}
+                            {isExcluded ? ' · Dilewati saat uji batch' : ''}
                           </div>
                         </td>
                         <td>
@@ -535,48 +646,59 @@ export function DevTesterPage({ onSelectDetail, announce }: Props) {
                             <select
                               aria-label={`Kategori untuk ${doc.filename}`}
                               className="dev-select dev-select-sm"
-                              value={cat}
+                              value={
+                                cat === 'personel'
+                                  ? `personel:${sub ?? PERSONNEL_TYPES[0]}`
+                                  : cat
+                              }
                               disabled={isRunning}
                               onChange={(e) => {
-                                const nextCat = e.target.value as CategoryId;
-                                setOverrides((prev) => ({
-                                  ...prev,
-                                  [doc.relpath]: {
-                                    category: nextCat,
-                                    subtype: nextCat === 'personel' ? PERSONNEL_TYPES[0] : undefined,
-                                  },
-                                }));
+                                const val = e.target.value;
+                                if (val.startsWith('personel:')) {
+                                  const nextSub = val.slice('personel:'.length);
+                                  setOverrides((prev) => ({
+                                    ...prev,
+                                    [doc.relpath]: { category: 'personel', subtype: nextSub },
+                                  }));
+                                } else {
+                                  const nextCat = val as CategoryId;
+                                  setOverrides((prev) => ({
+                                    ...prev,
+                                    [doc.relpath]: {
+                                      category: nextCat,
+                                      subtype:
+                                        nextCat === 'personel' ? PERSONNEL_TYPES[0] : undefined,
+                                    },
+                                  }));
+                                }
                               }}
                             >
                               {cat === 'unknown' && (
                                 <option value="unknown">Auto (baca isi saat uji)</option>
                               )}
-                              {CATEGORIES.filter((c) => c.id !== 'formulir').map((c) => (
-                                <option key={c.id} value={c.id}>
-                                  {c.name}
-                                </option>
-                              ))}
-                            </select>
-                            {cat === 'personel' && (
-                              <select
-                                aria-label={`Subjenis personel untuk ${doc.filename}`}
-                                className="dev-select dev-select-sm"
-                                value={sub ?? PERSONNEL_TYPES[0]}
-                                disabled={isRunning}
-                                onChange={(e) =>
-                                  setOverrides((prev) => ({
-                                    ...prev,
-                                    [doc.relpath]: { category: 'personel', subtype: e.target.value },
-                                  }))
-                                }
-                              >
-                                {PERSONNEL_TYPES.map((pt) => (
-                                  <option key={pt} value={pt}>
-                                    {pt}
+                              {CATEGORIES.filter((c) => c.id !== 'formulir').map((c) =>
+                                c.requiresSubtype ? (
+                                  <optgroup key={c.id} label={c.name}>
+                                    {cat === 'personel' &&
+                                      sub &&
+                                      !(PERSONNEL_TYPES as readonly string[]).includes(sub) && (
+                                        <option value={`personel:${sub}`}>
+                                          Personel: {sub}
+                                        </option>
+                                      )}
+                                    {PERSONNEL_TYPES.map((pt) => (
+                                      <option key={pt} value={`personel:${pt}`}>
+                                        Personel: {pt}
+                                      </option>
+                                    ))}
+                                  </optgroup>
+                                ) : (
+                                  <option key={c.id} value={c.id}>
+                                    {c.name}
                                   </option>
-                                ))}
-                              </select>
-                            )}
+                                ),
+                              )}
+                            </select>
                           </div>
                         </td>
                         <td className="dev-col-actions">
@@ -603,7 +725,7 @@ export function DevTesterPage({ onSelectDetail, announce }: Props) {
                   })}
                   {!visibleDocs.length && (
                     <tr>
-                      <td colSpan={3} className="dev-empty-cell">
+                      <td colSpan={4} className="dev-empty-cell">
                         {loadingBatches
                           ? 'Memuat daftar sample...'
                           : 'Tidak ada dokumen yang cocok dengan filter.'}
