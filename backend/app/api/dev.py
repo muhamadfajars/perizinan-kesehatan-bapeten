@@ -245,6 +245,7 @@ def get_sample_file(relpath: str = Query(...)):
         media_type=media_type or "application/octet-stream",
         filename=target.name,
         content_disposition_type="inline",
+        headers={"Cache-Control": "private, max-age=300"},
     )
 
 

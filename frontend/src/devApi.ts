@@ -94,21 +94,49 @@ export function devClearCache(clearOcrCache = false) {
   });
 }
 
+const SAMPLE_BLOB_CACHE_LIMIT = 24;
+const sampleBlobCache = new Map<string, Blob>();
+const sampleInflight = new Map<string, Promise<Blob>>();
+
 export async function devFetchSampleFile(relpath: string): Promise<Blob> {
-  const token = (() => {
-    try {
-      const p = new URLSearchParams(window.location.search).get('token');
-      return p?.trim() || localStorage.getItem('bapeten_api_token') || '';
-    } catch {
-      return '';
+  const cached = sampleBlobCache.get(relpath);
+  if (cached) {
+    // Refresh insertion order for LRU eviction.
+    sampleBlobCache.delete(relpath);
+    sampleBlobCache.set(relpath, cached);
+    return cached;
+  }
+  const inflight = sampleInflight.get(relpath);
+  if (inflight) return inflight;
+
+  const task = (async () => {
+    const token = (() => {
+      try {
+        const p = new URLSearchParams(window.location.search).get('token');
+        return p?.trim() || localStorage.getItem('bapeten_api_token') || '';
+      } catch {
+        return '';
+      }
+    })();
+    const headers: HeadersInit = token ? { Authorization: `Bearer ${token}` } : {};
+    const base = window.location.pathname.replace(/\/+$/, '');
+    const r = await fetch(`${base}/api/v1/dev/file?relpath=${encodeURIComponent(relpath)}`, {
+      headers,
+    });
+    if (!r.ok) throw new Error('Berkas sample tidak bisa dibuka');
+    const blob = await r.blob();
+    if (sampleBlobCache.size >= SAMPLE_BLOB_CACHE_LIMIT) {
+      const oldest = sampleBlobCache.keys().next().value;
+      if (oldest !== undefined) sampleBlobCache.delete(oldest);
     }
+    sampleBlobCache.set(relpath, blob);
+    return blob;
   })();
-  const headers: HeadersInit = token ? { Authorization: `Bearer ${token}` } : {};
-  const base = window.location.pathname.replace(/\/+$/, '');
-  const r = await fetch(`${base}/api/v1/dev/file?relpath=${encodeURIComponent(relpath)}`, {
-    headers,
-    cache: 'no-store',
-  });
-  if (!r.ok) throw new Error('Berkas sample tidak bisa dibuka');
-  return await r.blob();
+
+  sampleInflight.set(relpath, task);
+  try {
+    return await task;
+  } finally {
+    sampleInflight.delete(relpath);
+  }
 }
