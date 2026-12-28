@@ -84,6 +84,9 @@ export function ManagementCard({ row, open }: { row: MatchRow; open: (page: numb
                     {statusLabel}
                   </span>
                 </div>
+                {row.detail?.section_heading && (
+                  <p className="law-item-value">{row.detail.section_heading}</p>
+                )}
                 <p className="law-item-subject">
                   {confirmed
                     ? 'Uraian budaya keselamatan ditemukan — status menunjukkan keberadaan penjelasan, bukan penilaian penerapannya.'

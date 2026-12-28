@@ -71,6 +71,7 @@ export type MatchRow = {
     source_label?: string;
     source_filename?: string;
     topics?: { label: string; found: boolean }[];
+    section_heading?: string;
     review_required?: boolean;
     review_reason?: string;
     group?: string;

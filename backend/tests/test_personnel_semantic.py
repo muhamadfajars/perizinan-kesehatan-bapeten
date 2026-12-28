@@ -63,7 +63,7 @@ class PersonnelSemanticTests(unittest.TestCase):
         rows, _ = self.run_case([record])
         self.assertEqual(rows["Nama"]["status"], "MATCH")
         self.assertEqual(rows["Nama"]["quote"], " ".join(self.setup_case()[0]["text"].split()))
-        self.assertEqual(rows["Masa Berlaku"]["observed"], "19/07/2027")
+        self.assertEqual(rows["Masa Berlaku"]["observed"], "19 Juli 2027")
         for start, end in ((0, 3), (1, 99), (3, 1), (True, 3)):
             bad, doc = self.run_case([{**record, "start_line": start, "end_line": end}])
             self.assertEqual(bad["Nama"]["status"], "REVIEW")
@@ -78,7 +78,7 @@ class PersonnelSemanticTests(unittest.TestCase):
         }
         rows, _ = self.run_case([record])
         self.assertEqual(rows["Profesi / Keahlian"]["status"], "MATCH")
-        self.assertEqual(rows["Masa Berlaku"]["observed"], "19/07/2027")
+        self.assertEqual(rows["Masa Berlaku"]["observed"], "19 Juli 2027")
 
     def test_duration_start_is_not_declared_as_expiry(self):
         text = "Nama / Name: Budi Santoso\nBerlaku 5 tahun sejak 19 Juli 2026"
@@ -176,7 +176,7 @@ class PersonnelSemanticTests(unittest.TestCase):
         )
         self.assertEqual(rows["Nama"]["status"], "MATCH")
         self.assertEqual(rows["Profesi / Keahlian"]["status"], "MATCH")
-        self.assertEqual(rows["Masa Berlaku"]["observed"], "19/07/2027")
+        self.assertEqual(rows["Masa Berlaku"]["observed"], "19 Juli 2027")
         self.assertEqual(rows["Masa Berlaku"]["status"], "INFO")
         self.assertEqual(rows["Nama"]["detail"]["pages"], [2])
         self.assertEqual(rows["Nama"]["detail"]["evidence"][0]["method"], "llm")
@@ -854,7 +854,7 @@ class PersonnelSemanticTests(unittest.TestCase):
         self.assertEqual(by_field["Nama"]["expected"], "Mufri Yusra")
         self.assertEqual(by_field["Nama"]["observed"], "Mufri Yusra")
         self.assertEqual(by_field["Profesi / Keahlian"]["status"], "MATCH")
-        self.assertEqual(by_field["Masa Berlaku"]["observed"], "25/06/2031")
+        self.assertEqual(by_field["Masa Berlaku"]["observed"], "25 Juni 2031")
         self.assertEqual(by_field["Masa Berlaku"]["status"], "INFO")
 
     def test_pns_recipient_with_nip_biodata_is_not_rejected_as_signer(self):
@@ -1205,8 +1205,8 @@ class PersonnelSemanticTests(unittest.TestCase):
         self.assertEqual(by_field["Nama"]["status"], "MATCH")
         self.assertEqual(by_field["Nama"]["score"], 98)
         self.assertEqual(by_field["Masa Berlaku"]["status"], "INFO")
-        self.assertEqual(by_field["Masa Berlaku"]["observed"], "01/08/2026 s/d 27/11/2028")
-        self.assertIn("27/11/2028", by_field["Masa Berlaku"]["note"])
+        self.assertEqual(by_field["Masa Berlaku"]["observed"], "1 Agustus 2026 s/d 27 November 2028")
+        self.assertIn("27 November 2028", by_field["Masa Berlaku"]["note"])
 
     def test_assignment_prioritizes_explicit_assigned_role_over_biodata_jabatan(self):
         page_text = "\n".join(

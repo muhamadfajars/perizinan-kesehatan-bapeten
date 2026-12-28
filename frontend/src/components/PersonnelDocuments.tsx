@@ -549,6 +549,7 @@ function PersonnelEvidenceCard({
   const isPengesahan = row.field === 'Pengesahan' || row.detail?.group === 'Pengesahan';
   const isMasaBerlaku = row.field === 'Masa Berlaku';
   const isPeriodePemakaian = row.field === 'Periode Pemakaian';
+  const isKlasifikasi = row.field === 'Klasifikasi';
 
   const review = Boolean(row.detail?.review_required || row.status === 'REVIEW');
   const found = pages.length > 0 && !row.observed?.startsWith('Belum');
@@ -564,9 +565,11 @@ function PersonnelEvidenceCard({
     ? 'Periksa keberadaan tanda tangan pada dokumen sumber.'
     : isMasaBerlaku
       ? 'Pastikan masa berlaku dokumen masih aktif saat permohonan diajukan.'
-      : isPeriodePemakaian && found
-        ? 'Pastikan periode pemantauan dosis sesuai dengan waktu pengajuan permohonan.'
-        : undefined;
+      : isKlasifikasi
+        ? 'Pastikan klasifikasi sesuai dengan lingkup kegiatan pada permohonan.'
+        : isPeriodePemakaian && found
+          ? 'Pastikan periode pemantauan dosis sesuai dengan waktu pengajuan permohonan.'
+          : undefined;
 
   const targetDocId = row.document_id || documentId;
   const hasPerPeriodActions =
@@ -603,7 +606,7 @@ function PersonnelEvidenceCard({
 
         {isPengesahan ? (
           <p className="law-item-subject">{defaultNote}</p>
-        ) : row.field !== 'Status Kelulusan' &&
+        ) : row.field !== 'Klasifikasi' &&
           !hideGenericPeriodNote &&
           row.note &&
           row.note !== row.observed &&

@@ -6,7 +6,7 @@ export function isPersonnelInformation(row: MatchRow): boolean {
     return row.status === 'INFO' && !row.detail?.review_required;
   }
   return (
-    ['Masa Berlaku', 'Pengesahan', 'Jenis Dokumen', 'Informasi Pelatihan'].includes(
+    ['Masa Berlaku', 'Pengesahan', 'Jenis Dokumen', 'Informasi Pelatihan', 'Klasifikasi'].includes(
       row.field,
     ) ||
     !row.expected?.trim() ||

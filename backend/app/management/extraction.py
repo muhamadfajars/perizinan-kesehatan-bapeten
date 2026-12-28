@@ -192,6 +192,42 @@ def culture_sections(pages):
     return sections
 
 
+_CULTURE_HEADING_STOP_RE = re.compile(
+    r"^(?:(?:[IVXLCDM]+\.\d+|\d+\.\d+)\.?\s+|umum\b|pengantar\b|pendahuluan\b|latar\s+belakang\b|ruang\s+lingkup\b|tujuan\b)",
+    re.I,
+)
+
+
+def culture_heading(sections):
+    """Extract the chapter/section heading lines from the first matched culture section."""
+    if not sections:
+        return ""
+    raw_lines = [compact(ln) for ln in (sections[0].get("text") or "").splitlines() if compact(ln)]
+    out = []
+    for ln in raw_lines[:4]:
+        if out and _CULTURE_HEADING_STOP_RE.match(ln):
+            break
+        if out and (
+            len(ln) > 75
+            or (ln.endswith(".") and not re.match(r"^(?:BAB\b|\()", ln, re.I))
+            or re.search(
+                r"\b(?:adalah|merupakan|telah|akan|wajib|berkomitmen|menerapkan|mengacu|bertujuan|meliputi)\b",
+                ln,
+                re.I,
+            )
+        ):
+            break
+        if (
+            re.match(r"^(?:BAB\s+(?:[IVXLCDM]+|\d+)\b|\(|BUDAYA\b)", ln, re.I)
+            or (not out and re.search(r"budaya\s+(?:keselamatan|keamanan)", ln, re.I))
+            or (out and ln.isupper() and len(ln) <= 45 and not ln.endswith("."))
+        ):
+            out.append(ln)
+        elif out:
+            break
+    return "\n".join(out).strip()
+
+
 def culture_evidence(pages):
     pages = culture_sections(pages)
     topics = []

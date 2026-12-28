@@ -5,6 +5,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from .personnel_policy import (
+    format_date_id,
     format_personnel_doc_label,
     is_same_person_dual_role,
     person_role,
@@ -1210,14 +1211,14 @@ def enrich(parsed, rows, application, doc, *, today=None):
                 )
             else:
                 observed_expiry = (
-                    end_date.strftime("%d/%m/%Y")
+                    format_date_id(end_date)
                     if len(dates) == 1
-                    else f"{min(dates).strftime('%d/%m/%Y')} s/d {end_date.strftime('%d/%m/%Y')}"
+                    else f"{format_date_id(min(dates))} s/d {format_date_id(end_date)}"
                 )
                 row.update(
                     observed=observed_expiry,
                     status="REVIEW" if end_date < today else "INFO",
-                    note=f"Tanggal akhir ({end_date.strftime('%d/%m/%Y')}) {'telah' if end_date < today else 'belum'} terlewati pada {today.isoformat()}.",
+                    note=f"Tanggal akhir ({format_date_id(end_date)}) {'telah' if end_date < today else 'belum'} terlewati pada {format_date_id(today)}.",
                 )
         result.append(row)
     if person:

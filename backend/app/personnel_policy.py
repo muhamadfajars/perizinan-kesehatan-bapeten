@@ -15,6 +15,26 @@ EXPIRY_LABEL = re.compile(
     r"valid\s+(?:until|through)|expiry|expires?\s+on|berakhir",
     re.I,
 )
+_MONTH_NAMES_ID = (
+    "",
+    "Januari",
+    "Februari",
+    "Maret",
+    "April",
+    "Mei",
+    "Juni",
+    "Juli",
+    "Agustus",
+    "September",
+    "Oktober",
+    "November",
+    "Desember",
+)
+
+
+def format_date_id(value) -> str:
+    """Format a date object as Indonesian long date (e.g. '23 Juli 2030')."""
+    return f"{value.day} {_MONTH_NAMES_ID[value.month]} {value.year}"
 PERMIT_TYPES = {"SIB", "SIP"}
 USAGE_PERIOD_LABEL = re.compile(
     r"periode\s*(?:pemakaian|penggunaan|pemantauan|pengukuran|evaluasi)|"
@@ -421,9 +441,9 @@ def conditional_rows(parsed, original, application, doc, *, today=None):
         end_date = resolve_expiry_range_end([value] if value else [], dates)
         if end_date is not None:
             result["observed"] = (
-                end_date.strftime("%d/%m/%Y")
+                format_date_id(end_date)
                 if len(dates) == 1
-                else f"{min(dates).strftime('%d/%m/%Y')} s/d {end_date.strftime('%d/%m/%Y')}"
+                else f"{format_date_id(min(dates))} s/d {format_date_id(end_date)}"
             )
         if not evidence:
             result.update(
@@ -439,11 +459,11 @@ def conditional_rows(parsed, original, application, doc, *, today=None):
         elif end_date < today:
             result.update(
                 status="REVIEW",
-                note=f"Tanggal akhir masa berlaku ({end_date.strftime('%d/%m/%Y')}) telah lewat pada tanggal pemeriksaan {today.isoformat()}.",
+                note=f"Tanggal akhir masa berlaku ({format_date_id(end_date)}) telah lewat pada tanggal pemeriksaan {format_date_id(today)}.",
             )
         else:
             result["note"] = (
-                f"Tanggal akhir masa berlaku ({end_date.strftime('%d/%m/%Y')}) belum terlewati pada tanggal pemeriksaan {today.isoformat()}."
+                f"Tanggal akhir masa berlaku ({format_date_id(end_date)}) belum terlewati pada tanggal pemeriksaan {format_date_id(today)}."
             )
 
     if parsed.get("document_type") == "SIP":
@@ -514,38 +534,73 @@ def conditional_rows(parsed, original, application, doc, *, today=None):
                 )
 
     if parsed.get("document_type") == "COMPETENCE":
-        comp_evidence = []
-        comp_lines = []
+        class_label_re = re.compile(
+            r"^\s*klasifikasi(?:\s*/\s*classif\w*)?\s*[:：]?\s*(.*)$",
+            re.I,
+        )
+        class_stop_re = re.compile(
+            r"^\s*(?:"
+            r"nilai\s+ujian|examinat\w*\s+grades?|ujian\s+(?:tulis|lisan|prakte?k)|"
+            r"written\s+exam|oral\s+exam|practice\s+exam|"
+            r"tanggal\b|date\b|nomor\b|number\b|no\.?\s*(?:sertifikat|registrasi|ktun)|"
+            r"berlaku\b|valid\b|unit\s+kompetensi|daftar\s+unit|catatan\b|note\b|"
+            r"jakarta\b|ditandatangani|sertifikat\s+ini|a\.n\.\s*kepala|direktur\b|nip\b|"
+            r"nama(?:\s*/\s*name)?\s*[:：]|tempat\b"
+            r")",
+            re.I,
+        )
+        class_evidence = []
+        class_values = []
         for p in pages:
             ptext = _semantic_page_text(p)
-            if re.search(r"lulus\s*/\s*has\s+passed|\blulus\b", ptext, re.I) and re.search(
-                r"ujian\s+sertifikasi\s+kompetensi|competency\s+certification\s+exam",
-                ptext,
-                re.I,
-            ):
-                matched_lines = [
-                    compact(ln)
-                    for ln in ptext.splitlines()
-                    if re.search(
-                        r"lulus\s*/\s*has\s+passed|ujian\s+sertifikasi\s+kompetensi\s+petugas\s+proteksi\s+radiasi|radiation\s+protection\s+officer\s+competency\s+certification\s+exam",
-                        ln,
-                        re.I,
-                    )
-                ]
-                quote = compact(" — ".join(dict.fromkeys(ln for ln in matched_lines if ln)))
-                if quote:
-                    comp_evidence.append({"page": p["page"], "quote": quote})
-                    comp_lines.append(quote)
-        if comp_evidence:
-            comp_row = add(
-                "Status Kelulusan",
+            raw_lines = [compact(ln) for ln in ptext.splitlines()]
+            for idx, ln in enumerate(raw_lines):
+                if not ln:
+                    continue
+                m = class_label_re.match(ln)
+                if not m:
+                    continue
+                # Avoid matching unrelated prose lines like "Klasifikasi ini ..." unless labeled with ':' or '/'.
+                has_explicit_sep = ":" in ln or "：" in ln or bool(re.search(r"/\s*classif", ln, re.I))
+                if not has_explicit_sep and m.group(1).strip():
+                    continue
+                collected = []
+                inline = compact(m.group(1))
+                if inline and not class_stop_re.match(inline):
+                    collected.append(inline)
+                for nxt in raw_lines[idx + 1 :]:
+                    if not nxt:
+                        if collected:
+                            break
+                        continue
+                    if len(collected) >= 3:
+                        break
+                    if (
+                        class_stop_re.match(nxt)
+                        or nxt in ("#", "*", "-", "•")
+                        or re.match(r"^[^:：]{2,40}\s*[:：]\s*\S", nxt)
+                    ):
+                        break
+                    collected.append(nxt)
+                if collected:
+                    deduped = list(dict.fromkeys(collected))
+                    val = "\n".join(deduped)
+                    quote = compact(f"{ln} {' '.join(deduped)}")
+                    class_evidence.append({"page": p["page"], "quote": quote})
+                    class_values.append(val)
+                    break
+            if class_evidence:
+                break
+        if class_evidence:
+            class_row = add(
+                "Klasifikasi",
                 "",
-                comp_lines[0],
-                comp_evidence,
+                class_values[0],
+                class_evidence,
             )
-            comp_row["status"] = "INFO"
-            comp_row["score"] = None
-            comp_row["note"] = ""
+            class_row["status"] = "INFO"
+            class_row["score"] = None
+            class_row["note"] = "Pastikan klasifikasi sesuai dengan lingkup kegiatan pada permohonan."
 
     if owner:
         for row in rows:

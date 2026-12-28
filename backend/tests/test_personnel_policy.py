@@ -395,7 +395,7 @@ class PersonnelPolicyTests(unittest.TestCase):
             today=date(2026, 11, 18),
         )
         validity = next(r for r in rows if r["field"] == "Masa Berlaku")
-        self.assertEqual(validity["observed"], "13/08/2031")
+        self.assertEqual(validity["observed"], "13 Agustus 2031")
         self.assertEqual(validity["status"], "INFO")
 
     def test_bundled_personnel_page_scoping_and_group_sections(self):

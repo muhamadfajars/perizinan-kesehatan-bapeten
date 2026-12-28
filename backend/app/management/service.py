@@ -13,7 +13,7 @@ from ..protection.service import (
     mark_unread_information,
 )
 from ..protection.evidence import approval_evidence
-from .extraction import identities, culture_evidence, culture_sections
+from .extraction import identities, culture_evidence, culture_heading, culture_sections
 
 
 def build_rows(document_id, application, pages, records, *, topics=None):
@@ -114,6 +114,9 @@ def build_rows(document_id, application, pages, records, *, topics=None):
                 start_page,
                 *[p for p in culture["detail"]["pages"] if p != start_page],
             ]
+            heading = culture_heading(sections)
+            if heading:
+                culture["detail"]["section_heading"] = heading
     culture["detail"]["topics"] = [{"label": t["label"], "found": t["found"]} for t in topics]
     if any(t.get("review_required") for t in topics):
         culture["detail"].update(
