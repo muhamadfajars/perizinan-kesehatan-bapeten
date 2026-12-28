@@ -5,8 +5,8 @@ from ..protection.reader import read_document, rescue_kop_address
 from ..protection.extraction import metadata, norm
 from ..protection.matching import choose, date_key
 from ..protection.service import (
+    _extract_revision_label,
     _has_institution_conflict,
-    _has_revision_marker,
     _number_matches_form,
     _prune_truncated_doc_numbers,
     make_row,
@@ -56,7 +56,8 @@ def build_rows(document_id, application, pages, records, *, topics=None):
         expected_date_kind=administration.get("date_kind") or "",
     )
     num_matched = _number_matches_form(meta, administration.get("number") or "")
-    has_rev = _has_revision_marker(pages)
+    rev_label = _extract_revision_label(pages)
+    has_rev = bool(rev_label)
     for key, title in (("number", "Nomor Dokumen"), ("date", "Tanggal Dokumen")):
         values = (
             _prune_truncated_doc_numbers(meta[key], administration.get("number") or "")
@@ -79,6 +80,7 @@ def build_rows(document_id, application, pages, records, *, topics=None):
                 reference_date_kind=administration.get("date_kind") or "",
                 number_matched=num_matched if key == "date" else False,
                 has_revision=has_rev if key == "date" else False,
+                revision_label=rev_label if key == "date" else "",
             )
         )
     approval = approval_evidence(pages)

@@ -2188,7 +2188,24 @@ def metadata(pages, *, expected_number="", expected_date="", expected_date_kind=
     date_candidates = None
     if expected_date_kind:
         same_kind = [c for c in date if c.get("date_kind") == expected_date_kind]
-        if same_kind:
+        has_explicit_same_kind = any(c.get("label_score", 0) >= 80 for c in same_kind)
+        number_matched = bool(
+            expected_number
+            and any(norm(n.get("value", "")) == norm(expected_number) for n in number)
+        )
+        header_doc_matches = [
+            c
+            for c in date
+            if c.get("date_kind") == "document"
+            and c.get("label_score", 0) >= 80
+            and not c.get("attachment_page")
+            and not c.get("embedded_attachment")
+            and expected_date
+            and _metadata_date_key(c["value"]) == _metadata_date_key(expected_date)
+        ]
+        if expected_date_kind == "approval" and number_matched and header_doc_matches and not has_explicit_same_kind:
+            date = header_doc_matches
+        elif same_kind:
             date = same_kind
         else:
             distinct = {}

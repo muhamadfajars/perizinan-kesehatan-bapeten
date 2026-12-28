@@ -62,20 +62,32 @@ def _has_institution_conflict(expected, best, found, expected_address=""):
 
 
 _REVISION_MARKER_RE = re.compile(
-    r"\b(?:no\.?\s*)?revisi(?:\s*/\s*edisi)?\s*[:=]?\s*(?:rev\.?\s*)?0*([1-9]\d*)\b"
+    r"\b(?:no\.?\s*)?revisi(?:\s*/\s*edisi)?\s*[:=]?\s*(?:(?:rev\.?|ke[\s\-]*)\s*)?0*([1-9]\d*)\b"
     r"|\brev\.?\s*[:=]?\s*0*([1-9]\d*)\b",
     re.I,
 )
 
 
-def _has_revision_marker(pages):
-    """Return True when the document header carries a non-zero revision number."""
+def _extract_revision_label(pages) -> str:
+    """Return a clean human-readable revision label (e.g. 'Revisi Ke-1') from document headers."""
     for page in (pages or [])[:10]:
         text = page.get("text") or ""
         head = "\n".join(text.splitlines()[:18])
-        if _REVISION_MARKER_RE.search(head):
-            return True
-    return False
+        m = _REVISION_MARKER_RE.search(head)
+        if m:
+            num = m.group(1) or m.group(2)
+            matched = m.group(0)
+            if re.search(r"\bke[\s\-]*0*" + re.escape(num) + r"\b", matched, re.I):
+                return f"Revisi Ke-{num}"
+            if re.match(r"rev\b", matched.strip(), re.I):
+                return f"Rev. {num}"
+            return f"Revisi {num}"
+    return ""
+
+
+def _has_revision_marker(pages):
+    """Return True when the document header carries a non-zero revision number."""
+    return bool(_extract_revision_label(pages))
 
 
 def _number_matches_form(meta, expected_number):
@@ -130,6 +142,7 @@ def make_row(
     reference_date_kind="",
     number_matched=False,
     has_revision=False,
+    revision_label="",
 ):
     status, score, reason = compare(expected, observed, kind)
     if expected and conflict:
@@ -151,6 +164,8 @@ def make_row(
         detail["threshold"] = threshold_label
     if kind == "date" and expected:
         detail["reference_date_kind"] = reference_date_kind or "document"
+        if revision_label:
+            detail["revision_label"] = revision_label
         uncertain_kind = reference_date_kind and (
             not evidence or any(e.get("date_kind") != reference_date_kind for e in evidence)
         )
@@ -171,12 +186,19 @@ def make_row(
             reason = "Tanggal berasal dari lampiran; tanggal dokumen utama belum terverifikasi."
         elif header_doc_match:
             reason = "Terbaca dari kop header dokumen yang nomor dokumennya sesuai."
-        elif status == "MISMATCH" and has_revision and not foreign_source:
+        elif status == "MISMATCH" and (has_revision or revision_label) and not foreign_source:
             status = "REVIEW"
-            reason = (
-                "Dokumen merupakan revisi; tanggal di kop header berbeda dengan tanggal pada formulir. "
-                "Periksa apakah formulir mengacu pada tanggal awal atau tanggal revisi."
-            )
+            if revision_label:
+                reason = (
+                    f"Kop header menunjukkan {revision_label} ({observed}), sedangkan formulir "
+                    f"mencantumkan {expected}. Pastikan apakah formulir mengacu pada tanggal awal "
+                    "atau tanggal revisi."
+                )
+            else:
+                reason = (
+                    "Dokumen merupakan revisi; tanggal di kop header berbeda dengan tanggal pada formulir. "
+                    "Periksa apakah formulir mengacu pada tanggal awal atau tanggal revisi."
+                )
         elif uncertain_kind:
             status = "REVIEW"
             reason = "Jenis tanggal pada bukti belum sesuai acuan formulir; periksa label dan halaman sumber."
@@ -239,7 +261,8 @@ def build_rows(document_id, application, pages, records, *, semantic=None):
         expected_date_kind=administration.get("date_kind") or "",
     )
     num_matched = _number_matches_form(meta, administration.get("number") or "")
-    has_rev = _has_revision_marker(pages)
+    rev_label = _extract_revision_label(pages)
+    has_rev = bool(rev_label)
     for key, title in (("number", "Nomor Dokumen"), ("date", "Tanggal Dokumen")):
         values = (
             _prune_truncated_doc_numbers(meta[key], administration.get("number") or "")
@@ -262,6 +285,7 @@ def build_rows(document_id, application, pages, records, *, semantic=None):
                 reference_date_kind=administration.get("date_kind") or "",
                 number_matched=num_matched if key == "date" else False,
                 has_revision=has_rev if key == "date" else False,
+                revision_label=rev_label if key == "date" else "",
             )
         )
         if (

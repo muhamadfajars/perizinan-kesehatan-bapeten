@@ -11,7 +11,7 @@ import unicodedata
 # House number explicitly tied to a No./Nomor label, not RT/RW, phone or ZIP.
 _HOUSE = re.compile(
     r"(?i)(?<![\w])(?:no|nomor)\b\s*[.:/\-]?\s*"
-    r"(\d+[a-z]?(?:(?:\s*[/\-]\s*\d+[a-z]?)|(?:\s*[/\-]\s*[a-z]))?)(?!\w)"
+    r"(\d+(?:\s+[a-z](?![a-z./]|-[a-z])|[a-z])?(?:(?:\s*[/\-]\s*\d+[a-z]?)|(?:\s*[/\-]\s*[a-z]))?)(?!\w)"
 )
 _STREET = re.compile(r"(?i)\b(?:jln?|jalan|ji|j1)(?:[.:-]\s*|\s+)(?=[a-z0-9])")
 _DOTTED = re.compile(r"(?<!\w)(?:[a-zA-Z]\.){2,}")
@@ -19,8 +19,39 @@ _RT_RW = re.compile(r"(?i)\brt\b[\s.:/-]*(\d+)(?:\s*/\s*(?:rw[\s.:/-]*)?(\d+))?"
 _RW = re.compile(r"(?i)\brw\b[\s.:/-]*(\d+)")
 
 
+def normalize_ocr_address_spacing(value: str) -> str:
+    """Repair common OCR spacing errors in Indonesian addresses without altering words."""
+    s = unicodedata.normalize("NFKC", str(value or ""))
+    # OCR frequently reads 'Jl.' (lowercase L) as 'JI.' (capital I).
+    s = re.sub(r"(?<![A-Za-z0-9])[Jj][Ii]\.\s*(?=[A-Za-z])", "Jl. ", s)
+    # Split glued letter + No./Nomor before digits (e.g. 'BeureuehNo.183E' -> 'Beureueh No.183E').
+    s = re.sub(r"(?<=[A-Za-z])(?=(?:no|nomor)\.\s*\d)", " ", s, flags=re.I)
+    # Split building number + single-letter suffix before a CamelCase word (e.g. '183EGp.' -> '183E Gp.').
+    s = re.sub(r"(\d[A-Za-z])(?=[A-Z][a-z])", r"\1 ", s)
+    # Split building number + optional suffix before glued RT/RW or all-caps admin markers.
+    s = re.sub(r"(?i)(\d[a-z]?)(?=(?:rt|rw)[.\s:/-]?\d)", r"\1 ", s)
+    s = re.sub(
+        r"(\d[A-Za-z]?)(?=(?:GP|KEL|DESA|KEC|KAB|KOTA|PROV|JL|JLN|GG|BLOK|KAV)(?:\.|\s|$))",
+        r"\1 ",
+        s,
+    )
+    # Split lowercase-to-uppercase camelCase joins (e.g. 'BandarBaruKec.KutaAlam').
+    s = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", s)
+    # Insert space after glued 'Nomor'/'No' before digits (e.g. 'Nomor183' -> 'Nomor 183').
+    s = re.sub(r"(?i)(?<![A-Za-z])(nomor|no)(?=\d)", r"\1 ", s)
+    # Insert space after abbreviated titles/admin markers followed immediately by a capitalized word.
+    s = re.sub(r"(?<![A-Za-z])([A-Z][a-z]{1,3})\.(?=[A-Z])", r"\1. ", s)
+    # Insert space after numeric address prefixes with dot followed immediately by digits (e.g. 'No.183E').
+    s = re.sub(
+        r"(?i)(?<![A-Za-z])(no|nomor|rt|rw|km|lt|kav|blok|gg|jl|jln|ji|j1)\.(?=\d)",
+        r"\1. ",
+        s,
+    )
+    return re.sub(r"[ \t]+", " ", s).strip()
+
+
 def house_number(value):
-    m = _HOUSE.search(str(value or ""))
+    m = _HOUSE.search(normalize_ocr_address_spacing(value))
     if not m:
         return None
     pieces = re.split(r"\s*([/-])\s*", m.group(1).casefold())
@@ -35,7 +66,7 @@ def house_number(value):
         if re.fullmatch("[a-z]", item) and index and pieces[index - 1] in ("/", "-"):
             normalized.append(item)
             continue
-        num = re.fullmatch(r"(\d+)([a-z]?)", item)
+        num = re.fullmatch(r"(\d+)\s*([a-z]?)", item)
         if num is None:
             return None
         normalized.append(str(int(num.group(1))) + num.group(2))
@@ -48,14 +79,14 @@ def _acronym(m):
 
 def street_words(value):
     """Street-name tokens, ignoring typographic punctuation, not identities."""
-    value = unicodedata.normalize("NFKC", str(value or "")).casefold()
+    value = normalize_ocr_address_spacing(value).casefold()
     value = _DOTTED.sub(_acronym, value)
     m = _STREET.search(value)
     if not m:
         return None
     tail = value[m.end() :]
     tail = re.split(
-        r"(?i)(?<!\w)(?:[il]{1,3}\s*/\s*)?(?:no|nomor)\b[\s.:/-]*\d|\s*/\s*\d|\b(?:rt|rw|kelurahan|kel|kecamatan|kec|kota|kabupaten|kab|provinsi|kode\s+pos)\b|[,;]",
+        r"(?i)(?<!\w)(?:[il]{1,3}\s*/\s*)?(?:no|nomor)\b[\s.:/-]*\d|\s*/\s*\d|\b(?:rt|rw|kelurahan|kel|kecamatan|kec|kota|kabupaten|kab|provinsi|gampong|kode\s+pos)\b|\bgp\.(?=\s|$)|[,;]",
         tail,
         maxsplit=1,
     )[0]
@@ -70,7 +101,7 @@ def canonical_text(value):
     Crucially, do *not* strip all digits or concatenate all numbers: No 2/4 is
     NOT equivalent to No 24; house suffix 2A is NOT equivalent to 2.
     """
-    s = unicodedata.normalize("NFKC", str(value or "")).casefold()
+    s = normalize_ocr_address_spacing(value).casefold()
     s = _DOTTED.sub(_acronym, s)
     s = _STREET.sub(" jalan ", s)
 
@@ -103,6 +134,7 @@ def shared_locality(left, right):
         "kecamatan",
         "kelurahan",
         "desa",
+        "gampong",
         "rt",
         "rw",
         "kode",

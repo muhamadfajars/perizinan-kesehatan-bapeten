@@ -6,6 +6,7 @@ from difflib import SequenceMatcher
 from .extraction import norm
 from .evidence import compact
 from .identity import person_key, person_similarity
+from ..address_equivalence import normalize_ocr_address_spacing
 
 MONTHS = {
     m: i
@@ -325,6 +326,7 @@ _ADMIN_STOPWORDS = {
     "daerah",
     "wilayah",
     "desa",
+    "gampong",
     "kelurahan",
     "kecamatan",
     "negara",
@@ -385,7 +387,7 @@ def _normalize_roman_lot(m: re.Match) -> str:
 
 
 def address_tokens(value):
-    text = str(value or "").lower()
+    text = normalize_ocr_address_spacing(value).lower()
     # Normalize decimal quantities (e.g. "KM 5,2" vs "KM. 5.2") and hyphenated house numbers ("183-E" vs "183E").
     text = re.sub(r"(\d+)[,.](\d+)", r"\1.\2", text)
     text = re.sub(r"\b(\d+)\s*-\s*([a-z])\b", r"\1\2", text)
@@ -408,8 +410,21 @@ def address_tokens(value):
         ("lt", "lantai"),
         (r"gdg|gd", "gedung"),
         (r"ds", "desa"),
+        (r"gp(?=\.)", "gampong"),
     ):
         text = re.sub(rf"\b{short}\b\.?", full + " ", text)
+    # Merge single-letter building suffix separated by space (e.g. "nomor 183 e" -> "nomor 183e"),
+    # while leaving dotted initials ("no 10 h. agus") and "d/a" intact.
+    text = re.sub(
+        r"\b((?:nomor|kavling|blok|lantai)\s+\d{1,4})\s+([a-z])(?![a-z./]|-[a-z])",
+        r"\1\2",
+        text,
+    )
+    text = re.sub(
+        r"(?<!\d)(\d{1,4})\s+([a-z])(?=(?:\s*[,;]|\s*$|\s+(?:rt|rw|kelurahan|kel|desa|gp|gampong|kecamatan|kec|kabupaten|kab|kota|provinsi|prov)\b))",
+        r"\1\2",
+        text,
+    )
     raw_tokens = re.findall(r"[a-z]+|\d+(?:\.\d+)?[a-z]?", text)
     normalized_tokens = set()
     for tok in raw_tokens:
@@ -463,13 +478,14 @@ def compare_address(expected, observed):
 
     # Street/landmark and numeric components must agree: high overlap alone can hide another outlet.
     def street(value, *, strip_parens: bool = False):
-        cleaned = re.sub(r"\([^)]*\)", " ", value) if strip_parens else value
+        cleaned = normalize_ocr_address_spacing(value)
+        cleaned = re.sub(r"\([^)]*\)", " ", cleaned) if strip_parens else cleaned
         # Preserve decimal commas inside KM markers (e.g. "KM 5,2") before comma-splitting street names.
         cleaned = re.sub(r"(\d),(\d)", r"\1.\2", cleaned)
         cleaned = re.sub(r"([a-z])no[,.:]?(\d)", r"\1 No. \2", cleaned, flags=re.I)
         normalized = re.sub(r"\bkomp(?:lek[s]?)?\b\.?", "komplek", cleaned, flags=re.I)
         normalized = re.sub(r"\b(?:gdg|gd)\b\.?", "gedung", normalized, flags=re.I)
-        stop_tail = r"(?=,|(?:\b[il]{1,3}\s*)?/\s*no(?:mor)?\.?\s*(?::\s*)?\d|\bno(?:mor)?\.?\s*(?::\s*)?\d|\b(?:rt|rw|kel(?:urahan)?|kec(?:amatan)?|kab(?:upaten)?|kota|prov(?:insi)?)\b|$)"
+        stop_tail = r"(?=,|(?:\b[il]{1,3}\s*)?/\s*no(?:mor)?\.?\s*(?::\s*)?\d|\bno(?:mor)?\.?\s*(?::\s*)?\d|\b(?:rt|rw|kel(?:urahan)?|kec(?:amatan)?|kab(?:upaten)?|kota|prov(?:insi)?|gampong)\b|\bgp\.(?=\s|$)|$)"
         hit = re.search(
             r"\b(?:jln?(?:\.\s*|\s+)|ji\.\s*|jalan\s+)(.+?)" + stop_tail, normalized, re.I
         )

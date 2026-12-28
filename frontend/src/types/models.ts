@@ -89,6 +89,7 @@ export type MatchRow = {
     parameters?: string[];
     shared_document?: boolean;
     co_owners?: string[];
+    revision_label?: string;
   } | null;
 };
 

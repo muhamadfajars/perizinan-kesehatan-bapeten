@@ -186,7 +186,16 @@ export function MatchingSection({
                       </button>
                     </td>
                     <td>{row.expected}</td>
-                    <td className={row.observed === '—' ? 'empty-observed' : ''}>{row.observed}</td>
+                    <td className={row.observed === '—' ? 'empty-observed' : ''}>
+                      {row.status === 'REVIEW' && row.detail?.revision_label ? (
+                        <div className="matching-observed-with-badge">
+                          <span>{row.observed}</span>
+                          <span className="revision-badge">{row.detail.revision_label}</span>
+                        </div>
+                      ) : (
+                        row.observed
+                      )}
+                    </td>
                     <td className="score-column">{row.score === null ? '—' : `${row.score.toFixed(1)}%`}</td>
                     <td>
                       <span className={`matching-status status-text-${row.status.toLowerCase()}`}>

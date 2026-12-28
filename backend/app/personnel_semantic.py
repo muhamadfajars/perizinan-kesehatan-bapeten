@@ -1205,6 +1205,9 @@ def enrich(parsed, rows, application, doc, *, today=None):
             duration = has_duration_phrase or has_since_only
             row["score"] = None
             if end_date is None or duration:
+                # Option A: on assignment/work letters, omit generic non-date validity phrases.
+                if dtype in ("ASSIGNMENT", "SPRINT", "WORK_LETTER"):
+                    continue
                 row.update(
                     status="REVIEW",
                     note="Tanggal akhir belum tunggal atau berupa durasi/rentang; periksa sumber.",

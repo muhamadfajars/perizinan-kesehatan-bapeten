@@ -28,6 +28,7 @@ import {
 import { MatchingSection } from '../components/MatchingSection';
 import { SourceDocumentViewer } from '../components/SourceDocumentViewer';
 import { CATEGORIES, categoryById } from '../data/categories';
+import { sortMatchingSections } from '../lib/matching';
 import { sizeLabel } from '../lib/presentation';
 import type { CategoryId, MatchRow, MatchSection } from '../types/models';
 import { PERSONNEL_TYPES } from '../types/models';
@@ -863,7 +864,7 @@ export function DevTesterPage({ onSelectDetail, announce }: Props) {
                           </div>
                         )}
                         <div className="matching-sections-list">
-                          {br.matching_sections.map((section) => (
+                          {sortMatchingSections(br.matching_sections).map((section) => (
                             <MatchingSection
                               key={`${br.batch}-${section.id}`}
                               section={section}

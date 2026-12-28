@@ -14,6 +14,7 @@ from .address_equivalence import (
     canonical_text,
     shared_locality,
     rt_rw_conflict,
+    normalize_ocr_address_spacing,
 )
 
 EMPTY = {"", "-", "—", "–", "none", "null", "n/a", "tidak ditemukan"}
@@ -152,6 +153,7 @@ def address_decision(expected, observed, original_status, score):
     )
     if not left or not right:
         return "REVIEW", None, "Alamat tidak terbaca lengkap atau tidak relevan"
+    left, right = normalize_ocr_address_spacing(left), normalize_ocr_address_spacing(right)
     if canonical_text(left) == canonical_text(right):
         if ROAD.search(left) or _number(left):
             return "MATCH", 100.0, ""

@@ -437,37 +437,41 @@ def conditional_rows(parsed, original, application, doc, *, today=None):
                 status="INFO", note="Periode pemakaian ditampilkan sebagai informasi dokumen."
             )
     elif evidence or dtype in PERMIT_TYPES:
-        result = add("Masa Berlaku", "", value, evidence)
         end_date = resolve_expiry_range_end([value] if value else [], dates)
-        if end_date is not None:
-            result["observed"] = (
-                format_date_id(end_date)
-                if len(dates) == 1
-                else f"{format_date_id(min(dates))} s/d {format_date_id(end_date)}"
-            )
-        if not evidence:
-            result.update(
-                status="REVIEW",
-                observed="Belum ditemukan dalam teks terbaca",
-                note="Masa berlaku wajib diperiksa pada dokumen izin.",
-            )
-        elif end_date is None:
-            result.update(
-                status="REVIEW",
-                note="Masa berlaku terbaca tetapi tanggal akhirnya belum pasti; periksa sumber.",
-            )
-        elif end_date < today:
-            result.update(
-                status="REVIEW",
-                note=f"Tanggal akhir masa berlaku ({format_date_id(end_date)}) telah lewat pada tanggal pemeriksaan {format_date_id(today)}.",
-            )
+        # Option A: on assignment/work letters, only show Masa Berlaku when a concrete end date exists.
+        if dtype in ("ASSIGNMENT", "SPRINT", "WORK_LETTER") and end_date is None:
+            pass
         else:
-            result["note"] = (
-                f"Tanggal akhir masa berlaku ({format_date_id(end_date)}) belum terlewati pada tanggal pemeriksaan {format_date_id(today)}."
-            )
+            result = add("Masa Berlaku", "", value, evidence)
+            if end_date is not None:
+                result["observed"] = (
+                    format_date_id(end_date)
+                    if len(dates) == 1
+                    else f"{format_date_id(min(dates))} s/d {format_date_id(end_date)}"
+                )
+            if not evidence:
+                result.update(
+                    status="REVIEW",
+                    observed="Belum ditemukan dalam teks terbaca",
+                    note="Masa berlaku wajib diperiksa pada dokumen izin.",
+                )
+            elif end_date is None:
+                result.update(
+                    status="REVIEW",
+                    note="Masa berlaku terbaca tetapi tanggal akhirnya belum pasti; periksa sumber.",
+                )
+            elif end_date < today:
+                result.update(
+                    status="REVIEW",
+                    note=f"Tanggal akhir masa berlaku ({format_date_id(end_date)}) telah lewat pada tanggal pemeriksaan {format_date_id(today)}.",
+                )
+            else:
+                result["note"] = (
+                    f"Tanggal akhir masa berlaku ({format_date_id(end_date)}) belum terlewati pada tanggal pemeriksaan {format_date_id(today)}."
+                )
 
     if parsed.get("document_type") == "SIP":
-        from .identity_policy import ROAD, address_decision
+        from .identity_policy import ROAD, address_decision, clean_evidence
         from .protection.matching import compare_address, threshold_label_for_kind
 
         general = application.get("general") or {}
@@ -492,7 +496,9 @@ def conditional_rows(parsed, original, application, doc, *, today=None):
                     )
                 )
                 if has_addr_structure:
-                    st_addr, sc_addr, note_addr = compare_address(expected_addr, practice_addr)
+                    exp_for_cmp = clean_evidence(expected_addr, "address") or expected_addr
+                    obs_for_cmp = clean_evidence(practice_addr, "address") or practice_addr
+                    st_addr, sc_addr, note_addr = compare_address(exp_for_cmp, obs_for_cmp)
                     st_final, sc_final, policy_note = address_decision(
                         expected_addr, practice_addr, st_addr, sc_addr
                     )
