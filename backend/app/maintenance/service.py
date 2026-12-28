@@ -52,7 +52,11 @@ def build_rows(document_id, application, pages, records, *, clauses=None, approv
                 else "",
                 kind=kind,
                 conflict=kind == "institution" and _has_institution_conflict(
-                    expected, best, candidates, general.get("alamat_proyek") or ""
+                    expected,
+                    best,
+                    candidates,
+                    general.get("alamat_proyek") or "",
+                    general.get("instansi_asli") or "",
                 ),
             )
         )

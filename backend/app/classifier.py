@@ -39,7 +39,11 @@ NAME_PATTERNS: list[tuple[str, str, Optional[str]]] = [
 
 # Layer 2: Regex on extracted text content
 CONTENT_PATTERNS: list[tuple[str, str, Optional[str]]] = [
-    (r"(?i)FOTO\s+(?:LABEL\s+)?(?:UNIT|TABUNG|GENERATOR)\b", "label", None),
+    (
+        r"(?i)FOTO\s+(?:LABEL\s+)?(?:PESAWAT(?:\s+(?:X[- ]?RAY|SINAR[- ]?X))?|X[- ]?RAY|SINAR[- ]?X|UNIT|TABUNG|GENERATOR)\b",
+        "label",
+        None,
+    ),
     (r"(?i)(?:[A-Z0-9-]+[ \t]+){0,2}RADIATION\s+SURVEY\s+CERTIFICATE", "paparan", None),
     # Formulir
     (
@@ -73,7 +77,7 @@ CONTENT_PATTERNS: list[tuple[str, str, Optional[str]]] = [
     # Personel
     (r"(?i)SURAT\s+KETERANGAN\s+(?:BE)?KERJA", "personel", "Surat Penugasan / Keterangan Kerja"),
     (
-        r"(?i)SURAT\s+PENUNJUK{1,2}AN\s+(?:TUGAS|(?:SEBAGAI\s+)?(?:PPR\b|PETUGAS\s+PROTEKSI(?:\s+RADIASI)?))|PENETAPAN\s+PEKERJA\s+RADIASI|PENUNJUKAN\s+(?:PPR\b|PETUGAS\s+PROTEKSI\s+RADIASI)|SURAT\s+KEPUTUSAN\s+PENUNJUKAN|PENGANGKATAN\s+PETUGAS\s+PROTEKSI",
+        r"(?i)SURAT\s+PENUNJUK{1,2}AN\s+(?:TUGAS|(?:SEBAGAI\s+)?(?:PPR\b|PETUGAS\s+PROTEKSI(?:\s+RADIASI)?))|PENETAPAN\s+(?:PEKERJA\s+RADIASI|PETUGAS\s+PROTEKSI(?:\s+RADIASI)?|PPR\b|RADIOGRAFER|FISIKAWAN\s+MEDIK)|PENUNJUKAN\s+(?:PPR\b|PETUGAS\s+PROTEKSI\s+RADIASI)|SURAT\s+KEPUTUSAN\s+PENUNJUKAN|PENGANGKATAN\s+PETUGAS\s+PROTEKSI",
         "personel",
         "Surat Penugasan / Keterangan Kerja",
     ),
@@ -214,7 +218,7 @@ def _heading_candidates(page_text: str) -> dict[tuple[str, Optional[str]], str]:
             if re.search(r"\.{3,}|…|\s\d{1,3}\s*$", suffix):
                 continue
             if re.fullmatch(
-                r"\s*(?:(?:[IVX]{1,4}|\d{1,2})\.\s*)?(?:(?:DOKUMEN|FORMULIR|LEMBAR(?:\s*HASIL)?|HASIL|BERITA\s*ACARA|LAPORAN(?:\s*HASIL)?)\s*)?",
+                r"\s*(?:(?:[IVX]{1,4}|\d{1,2})\.\s*)?(?:(?:DOKUMEN|FORMULIR|LEMBAR(?:\s*HASIL)?|HASIL|BERITA\s*ACARA|LAPORAN(?:\s*HASIL)?|TENTANG)\s*)?",
                 prefix,
                 re.IGNORECASE,
             ):

@@ -67,6 +67,7 @@ class DevJobRequest(BaseModel):
 
 class DevClearCacheRequest(BaseModel):
     clear_ocr_cache: bool = False
+    batches: list[str] = Field(default_factory=list, max_length=100)
 
 
 _JOBS_LOCK = threading.Lock()
@@ -249,8 +250,108 @@ def get_sample_file(relpath: str = Query(...)):
     )
 
 
+def _clear_batch_cache(batches: list[str], *, clear_ocr_cache: bool = False) -> int:
+    samples_root = SAMPLES_DIR.resolve()
+    target_batches: set[str] = set()
+    file_digests: set[str] = set()
+    for raw_name in batches:
+        name = str(raw_name or "").strip()
+        if not name:
+            continue
+        folder = (samples_root / name).resolve()
+        try:
+            folder.relative_to(samples_root)
+        except ValueError as exc:
+            raise HTTPException(400, f"Nama batch tidak valid: {name}") from exc
+        if not folder.is_dir():
+            raise HTTPException(404, f"Batch sample tidak ditemukan: {name}")
+        target_batches.add(folder.name)
+        for f in folder.rglob("*"):
+            if f.is_file() and not f.name.startswith("."):
+                try:
+                    file_digests.add(_sha256_file(f))
+                except OSError:
+                    pass
+
+    if not target_batches:
+        return 0
+
+    prefixes = tuple(f"{b}/" for b in target_batches)
+    removed = 0
+    cache_dir = _dev_cache_dir()
+    if cache_dir.is_dir():
+        for child in cache_dir.iterdir():
+            if not child.is_file():
+                continue
+            fname = child.name
+            should_remove = False
+            if fname.startswith("form_"):
+                parts = fname.split("_", 2)
+                if len(parts) >= 2 and parts[1] in file_digests:
+                    should_remove = True
+            elif fname.startswith("eval_") and fname.endswith(".json"):
+                try:
+                    data = json.loads(child.read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    data = None
+                if isinstance(data, dict):
+                    if data.get("batch") in target_batches:
+                        should_remove = True
+                    else:
+                        rows = data.get("rows")
+                        if isinstance(rows, list) and any(
+                            isinstance(r, dict)
+                            and str(r.get("document_id") or "").startswith(prefixes)
+                            for r in rows
+                        ):
+                            should_remove = True
+            if should_remove:
+                try:
+                    child.unlink()
+                    removed += 1
+                except OSError:
+                    pass
+
+    dev_ext_dir = storage.ROOT / "extraction_cache" / "dev"
+    if dev_ext_dir.is_dir():
+        for child in dev_ext_dir.rglob("*.json"):
+            try:
+                data = json.loads(child.read_text(encoding="utf-8"))
+                rows = data.get("rows") if isinstance(data, dict) else None
+                if isinstance(rows, list) and any(
+                    isinstance(r, dict)
+                    and str(r.get("document_id") or "").startswith(prefixes)
+                    for r in rows
+                ):
+                    child.unlink()
+                    removed += 1
+            except (OSError, ValueError):
+                pass
+
+    if clear_ocr_cache:
+        for directory in (storage.ROOT / "ocr_page_cache", storage.ROOT / "llm_response_cache"):
+            if directory.is_dir():
+                for child in directory.iterdir():
+                    try:
+                        if child.is_dir():
+                            shutil.rmtree(child)
+                        else:
+                            child.unlink()
+                        removed += 1
+                    except OSError:
+                        pass
+    return removed
+
+
 @router.post("/clear-cache", dependencies=[Depends(authorize)])
 def clear_cache(payload: DevClearCacheRequest):
+    if payload.batches:
+        removed = _clear_batch_cache(payload.batches, clear_ocr_cache=payload.clear_ocr_cache)
+        return {
+            "removed": removed,
+            "cleared_ocr_cache": payload.clear_ocr_cache,
+            "batches": payload.batches,
+        }
     removed = 0
     targets = [_dev_cache_dir(), storage.ROOT / "extraction_cache"]
     if payload.clear_ocr_cache:
@@ -267,7 +368,7 @@ def clear_cache(payload: DevClearCacheRequest):
                     removed += 1
                 except OSError:
                     pass
-    return {"removed": removed, "cleared_ocr_cache": payload.clear_ocr_cache}
+    return {"removed": removed, "cleared_ocr_cache": payload.clear_ocr_cache, "batches": []}
 
 
 def _execute_batch(
@@ -410,7 +511,7 @@ def _execute_batch(
                         rows = fn(group_docs, application, reference)
                         if use_cache:
                             try:
-                                _atomic_json_write(cache_file, {"rows": rows})
+                                _atomic_json_write(cache_file, {"batch": batch, "rows": rows})
                             except OSError:
                                 pass
                     sections.append(
@@ -499,7 +600,7 @@ def _execute_batch(
                         )
                         if use_cache:
                             try:
-                                _atomic_json_write(cache_file, {"rows": rows})
+                                _atomic_json_write(cache_file, {"batch": batch, "rows": rows})
                             except OSError:
                                 pass
 

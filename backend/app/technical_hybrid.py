@@ -928,7 +928,13 @@ def _extract_technical_identity_and_approval_rows(
             evidence,
             "Acuan identitas lokasi adalah Alamat Proyek pada formulir." if kind == "address" else "",
             kind=kind,
-            conflict=kind == "institution" and _has_institution_conflict(expected, best, candidates),
+            conflict=kind == "institution" and _has_institution_conflict(
+                expected,
+                best,
+                candidates,
+                expected_addr,
+                general.get("instansi_asli") or "",
+            ),
         )
         r["detail"]["type"] = "technical"
         if best:

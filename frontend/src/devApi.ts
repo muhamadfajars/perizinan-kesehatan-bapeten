@@ -86,12 +86,18 @@ export function devLatestJob() {
   return request<{ job: DevJob | null }>('/api/v1/dev/jobs/latest');
 }
 
-export function devClearCache(clearOcrCache = false) {
-  return request<{ removed: number; cleared_ocr_cache: boolean }>('/api/v1/dev/clear-cache', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ clear_ocr_cache: clearOcrCache }),
-  });
+export function devClearCache(options?: { clearOcrCache?: boolean; batches?: string[] }) {
+  return request<{ removed: number; cleared_ocr_cache: boolean; batches?: string[] }>(
+    '/api/v1/dev/clear-cache',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        clear_ocr_cache: options?.clearOcrCache ?? false,
+        batches: options?.batches ?? [],
+      }),
+    },
+  );
 }
 
 const SAMPLE_BLOB_CACHE_LIMIT = 24;

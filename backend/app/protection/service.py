@@ -12,7 +12,19 @@ from .evidence import information
 from .matching import compare, threshold_label_for_kind, choose, date_key
 
 
-def _has_institution_conflict(expected, best, found, expected_address=""):
+_LEGAL_ENTITY_PREFIX_RE = re.compile(
+    r"^\s*(?:pt|cv|ud|yayasan|perkumpulan|koperasi)\.?\s+\S",
+    re.I,
+)
+_HEALTHCARE_FACILITY_RE = re.compile(
+    r"\b(?:rsud|rsu|rsj|rsia|rumkit|rumah\s+sakit|rs\.?|klinik|puskesmas)\b",
+    re.I,
+)
+
+
+def _has_institution_conflict(
+    expected, best, found, expected_address="", expected_legal_entity=""
+):
     """Ignore shortened aliases/abbreviations of the same institution when best already matches."""
     if not found or len({norm(x["institution"]) for x in found}) <= 1:
         return False
@@ -26,9 +38,15 @@ def _has_institution_conflict(expected, best, found, expected_address=""):
 
     best_words = core_tokens(best["institution"])
     best_core = set(best_words)
+    best_is_facility = bool(_HEALTHCARE_FACILITY_RE.search(best["institution"]))
+    legal_words = core_tokens(expected_legal_entity) if expected_legal_entity else []
+    legal_joined = "".join(legal_words)
+    if legal_joined == "".join(best_words):
+        legal_joined = ""
     for item in found:
         cand = item["institution"]
-        cand_core = set(core_tokens(cand))
+        cand_words = core_tokens(cand)
+        cand_core = set(cand_words)
         if best_core and not cand_core:
             continue
         if best_core and cand_core and cand_core <= best_core:
@@ -44,10 +62,27 @@ def _has_institution_conflict(expected, best, found, expected_address=""):
             and core_tokens(other["institution"]) == best_words
             for other in found
         )
+        # Ignore an unlabeled owning legal entity (e.g. 'PT ...' / 'Yayasan ...')
+        # appearing alongside a matching healthcare facility on the same page.
+        if (
+            not labeled
+            and not explicit_branch
+            and same_page_support
+            and best_is_facility
+            and _LEGAL_ENTITY_PREFIX_RE.match(cand)
+        ):
+            cand_joined = "".join(cand_words)
+            if legal_joined and (
+                cand_joined == legal_joined
+                or compare(expected_legal_entity, cand, "institution")[0] == "MATCH"
+            ):
+                continue
+            if not legal_joined and best_core and (cand_core & best_core):
+                continue
         prefixes = {"".join(best_words[:i]) for i in range(1, len(best_words) + 1)}
         if (
             item.get("method") == "ocr" and not labeled and same_page_support
-            and len(cand_core) >= 2 and "".join(core_tokens(cand)) in prefixes
+            and len(cand_core) >= 2 and "".join(cand_words) in prefixes
         ):
             continue
         # Ignore unlabeled short OCR logo/stamp fragments (e.g. 'PT. REI') on a page that already carries the full institution name.
@@ -332,7 +367,11 @@ def build_rows(document_id, application, pages, records, *, semantic=None):
                 else "",
                 kind=kind,
                 conflict=kind == "institution" and _has_institution_conflict(
-                    expected, best, found, general.get("alamat_proyek") or ""
+                    expected,
+                    best,
+                    found,
+                    general.get("alamat_proyek") or "",
+                    general.get("instansi_asli") or "",
                 ),
             )
         )

@@ -304,13 +304,26 @@ export function DevTesterPage({ onSelectDetail, announce }: Props) {
 
   const handleClearCache = async (includeOcr: boolean) => {
     try {
-      const res = await devClearCache(includeOcr);
+      const res = await devClearCache({ clearOcrCache: includeOcr });
       announce(
         'info',
         `Cache dibersihkan (${res.removed} entri${includeOcr ? ', termasuk OCR cache' : ''}).`,
       );
     } catch (err) {
       announce('warning', err instanceof Error ? err.message : 'Gagal membersihkan cache.');
+    }
+  };
+
+  const handleClearBatchCache = async (batchName: string) => {
+    if (!batchName) return;
+    try {
+      const res = await devClearCache({ batches: [batchName] });
+      announce(
+        'info',
+        `Cache batch "${batchName}" dibersihkan (${res.removed} entri; cache OCR dan batch lain tetap disimpan).`,
+      );
+    } catch (err) {
+      announce('warning', err instanceof Error ? err.message : 'Gagal membersihkan cache batch.');
     }
   };
 
@@ -519,6 +532,17 @@ export function DevTesterPage({ onSelectDetail, announce }: Props) {
                   <span>Acuan: {currentBatch.form.filename}</span>
                 </button>
               )}
+
+              <button
+                type="button"
+                className="button button-secondary dev-util-btn"
+                disabled={isRunning || !selectedBatch}
+                onClick={() => void handleClearBatchCache(selectedBatch)}
+                title={`Hapus cache formulir dan hasil evaluasi khusus untuk batch ${selectedBatch}; cache OCR dan batch lain tetap disimpan`}
+              >
+                <Trash2 size={14} aria-hidden="true" />
+                Hapus Cache Batch Ini
+              </button>
             </div>
 
             <div className="dev-docs-toolbar">
