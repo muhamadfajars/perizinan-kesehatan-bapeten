@@ -33,8 +33,22 @@ def _has_institution_conflict(
     from .matching import _INSTITUTION_GENERIC_TOKENS, _expand_institution_abbr
 
     def core_tokens(val):
-        text = _expand_institution_abbr(val).lower()
+        text = str(val or "")
+        # Separate OCR-glued facility prefixes (e.g. 'RSUSyifa Medika' -> 'RSU Syifa Medika').
+        text = re.sub(r"(?i)^((?:rsud|rsu|rsia|rsj|rumkit|klinik))(?=[a-z])", r"\1 ", text.strip())
+        text = _expand_institution_abbr(text).lower()
         return [w for w in re.findall(r"[a-z0-9]+", text) if w and w not in _INSTITUTION_GENERIC_TOKENS]
+
+    def _strip_ocr_header_tail(val):
+        t = str(val or "")
+        t = re.split(
+            r"(?i)\s+(?:tangg?al|tgl\.?|revisi|rev\.?|halaman|hal\.?|nomor|no\.?\s*dok|jl\.?|jln\.?|ji\.?|jalan\b|jllingkar|jilingkar)",
+            t,
+            maxsplit=1,
+        )[0]
+        # Also split glued 'Jl'/'JI' + CamelCase street name (e.g. 'JlLingkarWalangsiKapar').
+        t = re.split(r"\s+(?:Jl|JI)[A-Z][a-z]", t, maxsplit=1)[0]
+        return t.strip()
 
     best_words = core_tokens(best["institution"])
     best_core = set(best_words)
@@ -51,6 +65,11 @@ def _has_institution_conflict(
             continue
         if best_core and cand_core and cand_core <= best_core:
             continue
+        # Ignore OCR header/address spill-over attached to the matching institution name.
+        if item.get("method") == "ocr" and best_core:
+            stripped_core = set(core_tokens(_strip_ocr_header_tail(cand)))
+            if stripped_core and stripped_core <= best_core:
+                continue
         extra = cand_core - best_core
         address_words = set(re.findall(r"[a-z0-9]+", expected_address.lower()))
         explicit_branch = re.search(r"\b(?:cabang|unit|outlet|site)\b", cand, re.I)

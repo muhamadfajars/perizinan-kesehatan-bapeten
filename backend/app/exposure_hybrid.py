@@ -66,7 +66,9 @@ _PAGE_CUE_RE = re.compile(
 )
 
 _GENERIC_DEVICE_NOUN_RE = re.compile(
-    r"(?i)\b(?:analyzer|analyzers|spectrometer|radiography|fluoroscopy|x-?ray\s+(?:system|unit|device|machine)|pesawat\s+sinar[- ]?x)\b"
+    r"(?i)\b(?:analyzer|analyzers|spectrometer|radiography|fluoroscopy|"
+    r"x[\s\-]?ray\s+(?:system|unit|device|machine|tube)|xray\s*tube|"
+    r"pesawat\s+sinar[\s\-]?x|tabung(?:\s+sinar[\s\-]?x)?)\b"
 )
 
 
@@ -332,8 +334,19 @@ def has_housing_serial_match(pages: list[dict], expected: str, observed: str) ->
 
 
 def annotate_housing_serial_crossrefs(sections: list[dict]) -> list[dict]:
-    """Unify status and score to REVIEW for tube-insert serial rows when another doc confirms Housing vs Insert."""
-    confirmed: dict[tuple[str, str], dict] = {}
+    """Unify status and score to REVIEW for tube serial and tube model rows when another doc confirms Housing vs Insert."""
+
+    def _tube_kind(field_name: str) -> str | None:
+        low = str(field_name or "").lower()
+        if "tabung" not in low:
+            return None
+        if "seri" in low:
+            return "serial"
+        if "tipe" in low:
+            return "model"
+        return None
+
+    confirmed: dict[tuple[str, str, str], dict] = {}
     for sec in sections or []:
         sec_name = (
             str(sec.get("name") or sec.get("category") or "").split("·", 1)[0].strip()
@@ -342,13 +355,13 @@ def annotate_housing_serial_crossrefs(sections: list[dict]) -> list[dict]:
         for r in sec.get("rows") or []:
             if r.get("status") != "REVIEW":
                 continue
-            field_low = str(r.get("field") or "").lower()
-            if "tabung" not in field_low or "seri" not in field_low:
+            kind = _tube_kind(r.get("field") or "")
+            if not kind:
                 continue
             det = r.get("detail") or {}
             note_low = str(r.get("note") or "").lower()
             is_housing_conflict = bool(det.get("housing_conflict")) or (
-                "housing" in note_low and ("wadah tabung" in note_low or "insersi" in note_low)
+                "housing" in note_low and ("wadah tabung" in note_low or "insersi" in note_low or "insert tabung" in note_low)
             )
             if not is_housing_conflict:
                 continue
@@ -358,7 +371,7 @@ def annotate_housing_serial_crossrefs(sections: list[dict]) -> list[dict]:
             if not exp_n or not obs_n or exp_n == obs_n:
                 continue
             entry = confirmed.setdefault(
-                (exp_n, obs_n),
+                (kind, exp_n, obs_n),
                 {
                     "sources": [],
                     "exp": exp_raw,
@@ -376,22 +389,28 @@ def annotate_housing_serial_crossrefs(sections: list[dict]) -> list[dict]:
         for r in sec.get("rows") or []:
             if r.get("status") != "MISMATCH":
                 continue
-            field_low = str(r.get("field") or "").lower()
-            if "tabung" not in field_low or "seri" not in field_low:
+            kind = _tube_kind(r.get("field") or "")
+            if not kind:
                 continue
-            key = (norm(r.get("expected") or ""), norm(r.get("observed") or ""))
+            key = (kind, norm(r.get("expected") or ""), norm(r.get("observed") or ""))
             info = confirmed.get(key)
             if not info:
                 continue
             src_list = " / ".join(info["sources"])
             r["status"] = "REVIEW"
             r["score"] = info["score"] if info["score"] is not None else round(
-                100.0 * SequenceMatcher(None, key[0], key[1]).ratio(), 1
+                100.0 * SequenceMatcher(None, key[1], key[2]).ratio(), 1
             )
-            r["note"] = (
-                f"No. seri formulir ({info['exp']}) terkonfirmasi sebagai No. Seri Wadah Tabung (Housing) "
-                f"pada {src_list}, sedangkan No. Seri Insersi terbaca {info['obs']} — perlu verifikasi evaluator."
-            )
+            if kind == "serial":
+                r["note"] = (
+                    f"No. seri formulir ({info['exp']}) terkonfirmasi sebagai No. Seri Wadah Tabung (Housing) "
+                    f"pada {src_list}, sedangkan No. Seri Insersi terbaca {info['obs']} — perlu verifikasi evaluator."
+                )
+            else:
+                r["note"] = (
+                    f"Kode formulir ({info['exp']}) terkonfirmasi sebagai kode Wadah Tabung (Housing) "
+                    f"pada {src_list}, sedangkan kode Insert Tabung terbaca {info['obs']} — perlu verifikasi evaluator."
+                )
             det = r.get("detail")
             if isinstance(det, dict):
                 det["housing_conflict"] = True
@@ -871,7 +890,8 @@ def extract_exposure_llm(
         "'Data Generator / Data Pesawat / Data Alat' mengisi merk_unit, tipe_unit, nomor_seri_unit; "
         "'Data Tabung / Model Insert / No. Seri Insert' mengisi merk_tabung, tipe_tabung, nomor_seri_tabung; "
         "JANGAN menyalin Model/SN Wadah Tabung (Housing) atau Kolimator ke tipe_tabung/tipe_unit bila Model Tabung/Insert atau Data Generator tersedia. "
-        "PENTING - Bedakan PEMOHON/FASILITAS LOKAL vs PABRIKAN/PENGUJI: jangan menyalin nama atau alamat footer pabrikan maupun laboratorium penguji ke facility_name atau facility_address; bila dokumen adalah sertifikat pabrik tanpa fasilitas pemohon, biarkan facility_name dan facility_address kosong \"\". "
+        "PENTING - Bedakan PEMOHON/FASILITAS LOKAL vs PABRIKAN/PENGUJI/VENDOR: untuk Service Report / Acceptance Test, ambil facility_name dari label 'Customer Name' / 'Customers' / 'Client' / 'Pelanggan' (bukan kop PT vendor di kanan atas!). Jangan menyalin nama atau alamat footer/kop pabrikan, vendor servis, maupun laboratorium penguji ke facility_name atau facility_address; bila dokumen adalah sertifikat pabrik tanpa fasilitas pemohon, biarkan facility_name dan facility_address kosong \"\". "
+        "PENTING - Baris aksesori non-tabung pada tabel NOTE/checklist (seperti 'AP' / 'Access Point', 'Console', 'FPD', 'GPU', 'Collimator', 'Monitor', 'Battery', 'UPS') BUKAN tabung sinar-X; jangan salin merek atau tipe aksesori tersebut ke merk_tabung / tipe_tabung. "
         "Untuk approval_quote: kutip HANYA blok persetujuan atau tanda tangan resmi (mis. 'Approved by: ...', 'Authorized by: ...', 'Signed by: ...', 'Checked by: ...', 'Verified by: ...', 'Mengetahui ...', 'Disahkan ...', 'Tanda Tangan ...'); JANGAN mengutip label pelaksana biasa seperti 'Conducted by:' tanpa blok tanda tangan/pengesahan. "
         "quote wajib merupakan kutipan persis (maksimal 260 karakter) dari halaman tersebut yang mendukung nilai record."
     )
@@ -924,6 +944,15 @@ def extract_exposure_llm(
                     continue
                 if eq_key in ("merk_unit", "merk_tabung") and _is_invalid_brand_candidate(val, text):
                     continue
+                if eq_key in ("merk_tabung", "tipe_tabung") and _in_non_tube_accessory_context(val, text):
+                    continue
+                if (
+                    eq_key == "merk_tabung"
+                    and norm(val)
+                    and norm(val) == norm(item.get("merk_unit") or "")
+                    and not _appears_on_explicit_tube_line(val, text)
+                ):
+                    continue
                 if eq_key in ("tipe_unit", "tipe_tabung") and _is_generic_device_noun(val):
                     continue
                 # Never allow an explicit 'Model: <val>' (e.g. 'Equipment Model: TrueX') into nomor_seri_*.
@@ -931,9 +960,11 @@ def extract_exposure_llm(
                     target_type = "tipe_unit" if eq_key == "nomor_seri_unit" else "tipe_tabung"
                     if not cleaned.get(target_type) and not _is_generic_device_noun(val):
                         cleaned[target_type] = val
+                        cleaned[f"{target_type}_quote"] = _ground_field_quote(val, text, quote)
                         has_any = True
                     continue
                 cleaned[eq_key] = val
+                cleaned[f"{eq_key}_quote"] = _ground_field_quote(val, text, quote)
                 has_any = True
 
             for fac_key in ("facility_name", "facility_address"):
@@ -942,7 +973,12 @@ def extract_exposure_llm(
                     continue
                 if _is_contractor_or_oem(val, text):
                     continue
+                if fac_key == "facility_name" and _is_vendor_letterhead_facility(
+                    val, text, str(cleaned.get("merk_unit") or item.get("merk_unit") or "")
+                ):
+                    continue
                 cleaned[fac_key] = val
+                cleaned[f"{fac_key}_quote"] = _ground_field_quote(val, text, quote)
                 has_any = True
 
             app_val = _space(item.get("approval_quote"))
@@ -1007,6 +1043,145 @@ _FACILITY_ADDR_CONT_RE = re.compile(
 _VENDOR_FOOTER_RE = re.compile(
     r"(?i)\b(?:philips|siemens|canon|shimadzu|ge\s+healthcare|cibis|simatupang|www\.|telp?:|fax:|made\s+in|laboratorium\s+penguji)\b"
 )
+
+
+_NON_TUBE_ACCESSORY_RE = re.compile(
+    r"(?i)(?:\b(?:access\s*point|ap\s*e?\b|gpu(?:\s*kit)?|console|fpd|"
+    r"detector|monitor|battery|ups|printer|collimator|workstation|cassette|software|"
+    r"wireless|wired|ip\s*address|pt\.?\s+|cv\.?\s+|e?mail\s*:|www\.)|@)"
+)
+_EXPLICIT_TUBE_LINE_RE = re.compile(
+    r"(?i)\b(?:x[\s\-]?ray\s*tube|xray\s*tube|tabung(?:\s+sinar[\s\-]?x)?|tube\s+(?:model|type|brand|merk|insert|housing|s/?n|serial))\b"
+)
+_TUBE_SECTION_HEADER_RE = re.compile(
+    r"(?i)\b(?:tube\s+assembly|x[\s\-]?ray\s*tube|xray\s*tube|tabung(?:\s+sinar[\s\-]?x)?|wadah\s+tabung|insert\s+tabung|tube\s+housing|tube\s+insert)\b"
+)
+_NON_TUBE_SECTION_BARRIER_RE = re.compile(
+    r"(?i)^\s*(?:collimator|kolimator|generator|tube\s*stand|patient\s*table|bucky|x[\s\-]?ray\s*control|"
+    r"(?:fdr\s+)?console|detector|fpd|workstation|printer|monitor|battery|ups|optional|access\s*point|gpu|"
+    r"customer|pelanggan|alamat|address|signature|approved|ttd)\b"
+)
+_CUSTOMER_LABEL_RE = re.compile(
+    r"(?im)^\s*(?:customer(?:\s*name)?|customers|client(?:\s*name)?|pelanggan|"
+    r"nama\s+(?:fasilitas|instansi|pelanggan|rumah\s+sakit|rs|klinik))\s*[:|]\s*([^\n]{3,90})"
+)
+_CORPORATE_VENDOR_PREFIX_RE = re.compile(
+    r"(?i)^\s*(?:pt|cv|ud|inc|corp|ltd|llc|gmbh)\.?\s+\S"
+)
+_VENDOR_OFFICE_CUE_RE = re.compile(
+    r"(?i)\b(?:building|tower|floor|kav\.?|mail|email|phone|telp|fax|www\.|office)\b|@"
+)
+
+
+def _in_non_tube_accessory_context(value: str, page_text: str) -> bool:
+    """True when value never sits on an explicit tube line and only appears on accessory/vendor lines."""
+    vn = norm(value)
+    if len(vn) < 2:
+        return False
+    lines = [ln for ln in (page_text or "").splitlines() if vn in norm(ln)]
+    if not lines:
+        return False
+    if any(_EXPLICIT_TUBE_LINE_RE.search(ln) for ln in lines):
+        return False
+    return all(_NON_TUBE_ACCESSORY_RE.search(ln) for ln in lines)
+
+
+def _appears_on_explicit_tube_line(value: str, page_text: str) -> bool:
+    vn = norm(value)
+    if len(vn) < 2:
+        return False
+    tube_window = 0
+    for raw_ln in (page_text or "").splitlines():
+        ln = _space(raw_ln)
+        if not ln:
+            continue
+        if vn in norm(ln) and _EXPLICIT_TUBE_LINE_RE.search(ln):
+            return True
+        if _NON_TUBE_SECTION_BARRIER_RE.match(ln):
+            tube_window = 0
+            continue
+        if _TUBE_SECTION_HEADER_RE.search(ln):
+            tube_window = 10
+            continue
+        if tube_window > 0:
+            if _NON_TUBE_ACCESSORY_RE.search(ln):
+                tube_window = 0
+                continue
+            if vn in norm(ln):
+                return True
+            tube_window -= 1
+    return False
+
+
+def _is_vendor_letterhead_facility(value: str, page_text: str, unit_brand: str = "") -> bool:
+    """Reject corporate vendor letterheads mistakenly extracted as facility_name."""
+    s = _space(value)
+    if not s or not _CORPORATE_VENDOR_PREFIX_RE.match(s):
+        return False
+    lines = [_space(ln) for ln in (page_text or "").splitlines() if _space(ln)]
+    vn = norm(s)
+    # Never reject when explicitly labeled as Customer/Client/Facility.
+    for ln in lines:
+        cm = _CUSTOMER_LABEL_RE.match(ln)
+        if cm and vn in norm(cm.group(1)):
+            return False
+    # Reject if the page explicitly names a different Customer/Client/Facility.
+    for ln in lines:
+        cm = _CUSTOMER_LABEL_RE.match(ln)
+        if cm:
+            cand = _space(re.split(r"(?i)\b(?:report\s*no|date|equipment|serial|address)\b", cm.group(1))[0])
+            cn = norm(cand)
+            if len(cn) >= 4 and cn != vn and not _CORPORATE_VENDOR_PREFIX_RE.match(cand):
+                return True
+    # Reject if candidate shares the unit brand or sits above vendor office/contact lines.
+    bn = norm(unit_brand)
+    if len(bn) >= 3 and bn in vn:
+        return True
+    for i, ln in enumerate(lines):
+        if vn in norm(ln):
+            near = " ".join(lines[i : i + 5])
+            if _VENDOR_OFFICE_CUE_RE.search(near):
+                return True
+    return False
+
+
+def _ground_field_quote(value: str, page_text: str, fallback_quote: str) -> str:
+    """Return the actual line containing value when fallback_quote doesn't include it."""
+    vn = norm(value)
+    if vn and fallback_quote and vn in norm(fallback_quote):
+        return fallback_quote
+    if vn:
+        for ln in (page_text or "").splitlines():
+            s = _space(ln)
+            if s and vn in norm(s):
+                return s[:220]
+    return fallback_quote
+
+
+def _extract_customer_facility_name_from_pages(pages: list[dict]) -> tuple[str, int, str] | None:
+    """Deterministically extract Customer/Client/Facility name on early pages of Service Reports."""
+    for p in pages or []:
+        if int(p.get("page") or 0) > 3:
+            continue
+        for ln in (p.get("text") or "").splitlines():
+            s = _space(ln)
+            cm = _CUSTOMER_LABEL_RE.match(s)
+            if not cm:
+                continue
+            val = _space(
+                re.split(
+                    r"(?i)\s+(?:report\s*no|date|time|equipment\s*name|serial\s*no|address|telp|phone)\b",
+                    cm.group(1),
+                )[0]
+            ).strip(" :|,;-")
+            if (
+                len(val) >= 4
+                and not _is_generic_facility(val)
+                and not _CORPORATE_VENDOR_PREFIX_RE.match(val)
+                and re.search(r"[A-Za-z]{3,}", val)
+            ):
+                return (val, int(p.get("page") or 1), s[:220])
+    return None
 
 
 def _is_generic_facility(value: str) -> bool:
@@ -1090,12 +1265,12 @@ def _choose_record_and_form_idx(
         merged: dict = {"page": records[0]["page"], "quote": records[0].get("quote", "")}
         for rec in records:
             for k, v in rec.items():
-                if k in ("page", "quote"):
+                if k in ("page", "quote") or k.endswith("_quote") or k.endswith("_page"):
                     continue
                 if v and not merged.get(k):
                     merged[k] = v
-                    merged.setdefault(f"{k}_page", rec["page"])
-                    merged.setdefault(f"{k}_quote", rec.get("quote") or v)
+                    merged.setdefault(f"{k}_page", rec.get(f"{k}_page") or rec["page"])
+                    merged.setdefault(f"{k}_quote", rec.get(f"{k}_quote") or rec.get("quote") or v)
         return 0, merged
 
     # Multiple reference equipments: select ONLY by unique exact unit/tube serial.
@@ -1155,8 +1330,29 @@ def enrich_exposure_rows(doc: dict, app: dict, path: str, raw: dict) -> tuple[di
         doc["_observed_pages"] = [(p["page"], p.get("text") or "") for p in pages]
     records, warning = extract_exposure_llm(pages, needed, equipments)
     det_addr = _extract_facility_address_from_pages(pages) if "facility_address" in needed else None
+    det_fac = _extract_customer_facility_name_from_pages(pages) if "facility_name" in needed else None
     if not records:
         _apply_det_facility_address(raw_rows, det_addr)
+        if det_fac:
+            from src.matching.suitability_matcher import compare_institution
+
+            for row in raw_rows:
+                if "nama fasilitas" in _space(row.get("field")).casefold() and (
+                    _absent(row.get("observed")) or _is_generic_facility(row.get("observed") or "")
+                ):
+                    exp = row.get("expected") or ""
+                    comp = compare_institution(exp, det_fac[0]) if exp else {"status": "REVIEW", "score": None}
+                    row.update(
+                        {
+                            "observed": det_fac[0],
+                            "status": comp.get("status", "REVIEW"),
+                            "score": comp.get("score"),
+                            "page": det_fac[1],
+                            "quote": det_fac[2],
+                            "reason": "Terbaca otomatis dari label Customer/Client pada dokumen",
+                            "evidence": [{"page": det_fac[1], "quote": det_fac[2]}],
+                        }
+                    )
         from .equipment_ocr_retry import retry_handwritten_equipment_rows
 
         raw_rows = retry_handwritten_equipment_rows(doc, path, equipments, raw_rows)
@@ -1195,14 +1391,20 @@ def enrich_exposure_rows(doc: dict, app: dict, path: str, raw: dict) -> tuple[di
                     _absent(row.get("observed"))
                     or (row.get("status") != "MATCH" and _is_generic_facility(row.get("observed") or ""))
                 )
-                and chosen.get("facility_name")
-                and not _is_generic_facility(chosen["facility_name"])
+                and (chosen.get("facility_name") or det_fac)
             ):
-                obs = chosen["facility_name"]
+                obs = (
+                    chosen["facility_name"]
+                    if chosen.get("facility_name") and not _is_generic_facility(chosen["facility_name"])
+                    else (det_fac[0] if det_fac else "")
+                )
+                if not obs:
+                    continue
                 exp = row.get("expected") or ""
                 comp = compare_institution(exp, obs) if exp else {"status": "REVIEW", "score": None}
-                pg = chosen.get("facility_name_page") or chosen["page"]
-                q = chosen.get("facility_name_quote") or chosen.get("quote") or obs
+                use_chosen = chosen.get("facility_name") and obs == chosen["facility_name"]
+                pg = (chosen.get("facility_name_page") or chosen["page"]) if use_chosen else det_fac[1]
+                q = (chosen.get("facility_name_quote") or chosen.get("quote") or obs) if use_chosen else det_fac[2]
                 row.update(
                     {
                         "observed": obs,
@@ -1210,7 +1412,7 @@ def enrich_exposure_rows(doc: dict, app: dict, path: str, raw: dict) -> tuple[di
                         "score": comp.get("score"),
                         "page": pg,
                         "quote": q,
-                        "reason": "Terbaca otomatis dari teks dokumen",
+                        "reason": "Terbaca otomatis dari teks dokumen" if use_chosen else "Terbaca otomatis dari label Customer/Client pada dokumen",
                         "evidence": [{"page": pg, "quote": q}],
                     }
                 )

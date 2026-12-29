@@ -22,8 +22,9 @@ _RW = re.compile(r"(?i)\brw\b[\s.:/-]*(\d+)")
 def normalize_ocr_address_spacing(value: str) -> str:
     """Repair common OCR spacing errors in Indonesian addresses without altering words."""
     s = unicodedata.normalize("NFKC", str(value or ""))
-    # OCR frequently reads 'Jl.' (lowercase L) as 'JI.' (capital I).
+    # OCR frequently reads 'Jl.' (lowercase L) as 'JI.' (capital I), with or without a dot.
     s = re.sub(r"(?<![A-Za-z0-9])[Jj][Ii]\.\s*(?=[A-Za-z])", "Jl. ", s)
+    s = re.sub(r"(?<![A-Za-z0-9])(?:[Jj][Ii]|[Jj][Ll])(?=[A-Z][a-z])", "Jl. ", s)
     # Split glued letter + No./Nomor before digits (e.g. 'BeureuehNo.183E' -> 'Beureueh No.183E').
     s = re.sub(r"(?<=[A-Za-z])(?=(?:no|nomor)\.\s*\d)", " ", s, flags=re.I)
     # Split building number + single-letter suffix before a CamelCase word (e.g. '183EGp.' -> '183E Gp.').
@@ -47,6 +48,8 @@ def normalize_ocr_address_spacing(value: str) -> str:
         r"\1. ",
         s,
     )
+    # Insert space before a 5-digit Indonesian postal code glued to a word (e.g. 'Aceh24415').
+    s = re.sub(r"(?<=[A-Za-z])(?=\d{5}(?:\b|$))", " ", s)
     return re.sub(r"[ \t]+", " ", s).strip()
 
 
