@@ -65,7 +65,8 @@ SIGNER_TITLE_NEAR_NAME = re.compile(
 )
 TABLE_HOLDER_HEADER = re.compile(
     r"\bnama\s+(?:pekerja(?:\s+radiasi)?|personel|petugas|pemakai|peserta|karyawan)\b|"
-    r"\bnama\s*[/|i1l]?\s*nik\b|\bnama\b.{0,20}\bjabatan\b",
+    r"\bnama\s*[/|i1l]?\s*nik\b|\bnama\b.{0,20}\bjabatan\b|"
+    r"\b(?:user|worker|employee|personnel|participant|full)\s+name\b",
     re.I,
 )
 TABLE_SECTION_BARRIER = re.compile(
@@ -379,7 +380,7 @@ def _extend_holder_lines(lines, start, end, person):
             if not line:
                 continue
             scanned_table += 1
-            if scanned_table > 18:
+            if scanned_table > 60:
                 break
             if TABLE_SECTION_BARRIER.search(line):
                 break

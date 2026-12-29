@@ -29,6 +29,8 @@ def usage_periods(pages):
             for following in lines[index + 1:index + 5]:
                 if stop.search(following) or USAGE_PERIOD_LABEL.search(following):
                     break
+                if re.match(r"^\s*(?:set\s+\d+\b|\d+[.)]\s*$)", following, re.I):
+                    break
                 if soft_skip.search(following):
                     continue
                 parts.append(following)

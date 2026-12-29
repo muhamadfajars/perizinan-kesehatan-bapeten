@@ -38,7 +38,9 @@ def format_date_id(value) -> str:
 PERMIT_TYPES = {"SIB", "SIP"}
 USAGE_PERIOD_LABEL = re.compile(
     r"periode\s*(?:pemakaian|penggunaan|pemantauan|pengukuran|evaluasi)|"
-    r"masa\s*(?:pemakaian|penggunaan|pemantauan)",
+    r"masa\s*(?:pemakaian|penggunaan|pemantauan)|"
+    r"(?:monitoring|usage|measurement|evaluation)\s+period|"
+    r"\bfor\s+period\b|^\s*period\s*:?\s*$",
     re.I,
 )
 MONTH_RANGE = re.compile(

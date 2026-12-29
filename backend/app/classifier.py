@@ -283,6 +283,30 @@ def classify_by_content(
         r"daftar\s+unit\s+kompetensi|mata\s+ajar|subjects\s+of\s+the\s+training", text[:1200], re.I
     ):
         return None, None, None
+    # Personal radiation dosimetry registration forms (TLD/OSL monitoring).
+    if (
+        re.search(
+            r"(?i)\b(?:registration(?:\s+form)?|pendaftaran|monitoring\s+period|periode\s+pemantauan)\b",
+            text[:2000],
+        )
+        and re.search(
+            r"(?i)\b(?:personal\s+monitoring|pemantauan\s+(?:dosis\s+)?perorangan|dosimet(?:er|ry)|tld|osl)\b",
+            text[:2000],
+        )
+        and re.search(
+            r"(?i)\b(?:osl\s*id|tld\s*id|badge\s*id|lens\s+dose\s+monitoring|user\s+information|p[-\s]*badan)\b",
+            text,
+        )
+        and not re.search(
+            r"(?i)\b(?:formulir\s+permohonan|program\s+proteksi|sistem\s+manajemen|program\s+perawatan|rencana\s+teknis)\b",
+            text[:1500],
+        )
+    ):
+        return (
+            "personel",
+            "Evaluasi Dosis / Zero Check",
+            "Formulir pendaftaran pemantauan dosis personal (TLD/OSL) terdeteksi",
+        )
     # STR (Konsil Kesehatan Indonesia / KTKI) — handles new KKI PDFs where title may be graphic.
     if (
         re.search(r"(?i)\bkonsil\s+(?:tenaga\s+)?kesehatan\s+indonesia\b", text[:1500])
