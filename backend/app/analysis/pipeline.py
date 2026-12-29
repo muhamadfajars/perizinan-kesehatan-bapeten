@@ -364,6 +364,9 @@ def analyze_application(aid, progress):
     from ..personnel_policy import group_sections
 
     sections = group_sections(sections, personnel=application.get("personnel") or [])
+    from ..exposure_hybrid import annotate_housing_serial_crossrefs
+
+    sections = annotate_housing_serial_crossrefs(sections)
     duration = round(time.perf_counter() - started, 3)
     return {
         "application_id": aid,

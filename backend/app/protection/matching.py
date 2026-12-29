@@ -167,10 +167,16 @@ def compare(expected, observed, kind="text"):
         return "MATCH", 100, "Nilai sesuai setelah normalisasi format."
     if kind == "address":
         return compare_address(expected, observed)
-    if kind in ("brand", "model"):
+    if kind in ("brand", "model", "tube_model"):
         from ..exposure_hybrid import evaluate_exposure_field
 
-        field_key = "merk_unit" if kind == "brand" else "tipe_unit"
+        field_key = (
+            "merk_unit"
+            if kind == "brand"
+            else "tipe_tabung"
+            if kind == "tube_model"
+            else "tipe_unit"
+        )
         status, eq_score, note = evaluate_exposure_field(field_key, expected, observed)
         return status, eq_score, note or "Ada perbedaan nilai; periksa bukti sumber."
     score = similarity(a, b)

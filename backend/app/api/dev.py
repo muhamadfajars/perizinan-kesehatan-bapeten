@@ -652,6 +652,9 @@ def _execute_batch(
                 os.environ["BAPETEN_OCR_PAGE_CACHE"] = prev_ocr_cache
 
     sections = _group_personnel_sections(sections, personnel=form.get("personnel") or [])
+    from ..exposure_hybrid import annotate_housing_serial_crossrefs
+
+    sections = annotate_housing_serial_crossrefs(sections)
     return {
         "batch": batch,
         "form_reference": form,

@@ -186,7 +186,9 @@ def _negative_field(expected, old, candidates, kind, meta):
         "status": status,
         "expected": expected,
         "evidence": val,
-        "score": round(fuzz.ratio(expected_compact, compact_text(val)), 1),
+        "score": 0.0
+        if (kind == "serial_number" and status == "MISMATCH")
+        else round(fuzz.ratio(expected_compact, compact_text(val)), 1),
         "variant": best["variant"],
         "box": best["box"],
         "reason": "Nilai alternatif diperoleh dari label field dokumen",

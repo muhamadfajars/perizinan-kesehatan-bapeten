@@ -143,7 +143,7 @@ def _comparator(field, expected, actual):
         )
         if conf(a) == conf(b):
             return score, "REVIEW"
-        return score, "MISMATCH"
+        return 0.0, "MISMATCH"
     if score >= 90:
         return score, "REVIEW"
     return score, "MISMATCH"

@@ -179,7 +179,8 @@ def make_row(
     has_revision=False,
     revision_label="",
 ):
-    status, score, reason = compare(expected, observed, kind)
+    compare_kind = "tube_model" if (kind == "model" and "tabung" in str(field or "").lower()) else kind
+    status, score, reason = compare(expected, observed, compare_kind)
     if expected and conflict:
         status, reason = (
             "REVIEW",

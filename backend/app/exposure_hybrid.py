@@ -297,6 +297,107 @@ def has_housing_vs_insert_match(pages: list[dict], expected: str, observed: str)
     return False
 
 
+def has_housing_serial_match(pages: list[dict], expected: str, observed: str) -> bool:
+    """True when the same document lists expected as a Tube Housing serial alongside observed."""
+    exp_n = norm(expected)
+    obs_n = norm(observed)
+    if not exp_n or not obs_n or exp_n == obs_n or not pages:
+        return False
+    housing_re = re.compile(r"(?i)\b(?:wadah\s+tabung|tube\s+housing|housing)\b")
+    section_stop_re = re.compile(r"^\s*(?:[C-Z]|[IVX]+)\.\s+[A-Za-z]")
+    serial_re = re.compile(
+        r"(?i)\b(?:nomor\s+seri|no\.?\s*seri|serial\s*(?:no\.?|number)?|s/n)\b"
+    )
+    for page in pages[:4]:
+        text = page.get("text") or ""
+        if not re.search(rf"(?<![a-z0-9]){re.escape(exp_n)}(?![a-z0-9])", text.lower().replace("-", "")):
+            continue
+        if obs_n not in norm(text):
+            continue
+        lines = [l for l in text.splitlines() if l.strip()]
+        for idx, line in enumerate(lines):
+            if housing_re.search(line):
+                window_lines = [line]
+                for nxt in lines[idx + 1 : idx + 10]:
+                    if section_stop_re.match(nxt):
+                        break
+                    window_lines.append(nxt)
+                window_text = " ".join(window_lines)
+                if serial_re.search(window_text) and re.search(
+                    rf"(?<![a-z0-9]){re.escape(exp_n)}(?![a-z0-9])",
+                    window_text.lower().replace("-", ""),
+                ):
+                    return True
+    return False
+
+
+def annotate_housing_serial_crossrefs(sections: list[dict]) -> list[dict]:
+    """Unify status and score to REVIEW for tube-insert serial rows when another doc confirms Housing vs Insert."""
+    confirmed: dict[tuple[str, str], dict] = {}
+    for sec in sections or []:
+        sec_name = (
+            str(sec.get("name") or sec.get("category") or "").split("·", 1)[0].strip()
+            or "dokumen lain"
+        )
+        for r in sec.get("rows") or []:
+            if r.get("status") != "REVIEW":
+                continue
+            field_low = str(r.get("field") or "").lower()
+            if "tabung" not in field_low or "seri" not in field_low:
+                continue
+            det = r.get("detail") or {}
+            note_low = str(r.get("note") or "").lower()
+            is_housing_conflict = bool(det.get("housing_conflict")) or (
+                "housing" in note_low and ("wadah tabung" in note_low or "insersi" in note_low)
+            )
+            if not is_housing_conflict:
+                continue
+            exp_raw = str(r.get("expected") or "").strip()
+            obs_raw = str(r.get("observed") or "").strip()
+            exp_n, obs_n = norm(exp_raw), norm(obs_raw)
+            if not exp_n or not obs_n or exp_n == obs_n:
+                continue
+            entry = confirmed.setdefault(
+                (exp_n, obs_n),
+                {
+                    "sources": [],
+                    "exp": exp_raw,
+                    "obs": obs_raw,
+                    "score": r.get("score"),
+                },
+            )
+            if entry["score"] is None and r.get("score") is not None:
+                entry["score"] = r.get("score")
+            if sec_name not in entry["sources"]:
+                entry["sources"].append(sec_name)
+    if not confirmed:
+        return sections
+    for sec in sections or []:
+        for r in sec.get("rows") or []:
+            if r.get("status") != "MISMATCH":
+                continue
+            field_low = str(r.get("field") or "").lower()
+            if "tabung" not in field_low or "seri" not in field_low:
+                continue
+            key = (norm(r.get("expected") or ""), norm(r.get("observed") or ""))
+            info = confirmed.get(key)
+            if not info:
+                continue
+            src_list = " / ".join(info["sources"])
+            r["status"] = "REVIEW"
+            r["score"] = info["score"] if info["score"] is not None else round(
+                100.0 * SequenceMatcher(None, key[0], key[1]).ratio(), 1
+            )
+            r["note"] = (
+                f"No. seri formulir ({info['exp']}) terkonfirmasi sebagai No. Seri Wadah Tabung (Housing) "
+                f"pada {src_list}, sedangkan No. Seri Insersi terbaca {info['obs']} — perlu verifikasi evaluator."
+            )
+            det = r.get("detail")
+            if isinstance(det, dict):
+                det["housing_conflict"] = True
+    return sections
+
+
 def has_alphabetic_variant_suffix(expected: str, observed: str) -> str | None:
     """Return short trailing alphabetic variant suffix (e.g. 'MC' in 'RADspeedProMC' vs 'Radspeed Pro')."""
     exp_words = _tokens(expected)
@@ -407,6 +508,16 @@ def evaluate_exposure_field(field_key: str, expected: str, observed: str, *, bra
                 seq_score,
                 f"Tipe alat sesuai pada nama dasar dengan tambahan varian '{variant_suffix}'; periksa kesesuaian model.",
             )
+        # For tube models (tipe_tabung only), a single trailing 'X' commonly distinguishes
+        # the tube housing/assembly code from the insert code (e.g. E7894 vs E7894X).
+        if field_key == "tipe_tabung" and exp_norm and obs_norm:
+            short, long = (exp_norm, obs_norm) if len(exp_norm) < len(obs_norm) else (obs_norm, exp_norm)
+            if len(short) >= 4 and re.search(r"\d", short) and long == short + "x":
+                return (
+                    "REVIEW",
+                    seq_score,
+                    "Kode dasar tipe tabung sama; akhiran 'X' umumnya menandakan wadah tabung (housing/assembly), bukan insersi tabung. Periksa kesesuaian pada dokumen sumber.",
+                )
         return ("MISMATCH", seq_score, "Kode model berbeda.")
 
     if field_key.startswith("nomor_seri"):
@@ -414,7 +525,7 @@ def evaluate_exposure_field(field_key: str, expected: str, observed: str, *, bra
             return ("MATCH", 100.0, "")
         if _ocr_serial_key(exp) and _ocr_serial_key(exp) == _ocr_serial_key(obs):
             return ("REVIEW", seq_score, "Kemungkinan ambiguitas karakter OCR pada nomor seri; periksa visual.")
-        return ("MISMATCH", seq_score, "Nomor seri berbeda.")
+        return ("MISMATCH", 0.0, "Nomor seri berbeda.")
 
     return ("REVIEW", seq_score, "")
 

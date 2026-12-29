@@ -510,6 +510,7 @@ def evaluate(doc: dict, app: dict, ref: dict) -> list[dict]:
             info = meta.get(ek) or {}
             page_no = info.get("page") or 1
             page_source = source_by_page.get(page_no)
+            housing_conflict_flag = False
             if ek.startswith("merk") and status == "MISMATCH" and score is not None and score >= 88.0:
                 status = "REVIEW"
                 note = "Kemungkinan perbedaan karakter OCR pada merek; periksa visual."
@@ -523,6 +524,25 @@ def evaluate(doc: dict, app: dict, ref: dict) -> list[dict]:
                         f"pada dokumen yang sama, kode Wadah Tabung (Housing) sesuai dengan formulir ({exp_val}). "
                         "Periksa apakah formulir mengacu pada Housing atau Insert."
                     )
+            elif ek == "nomor_seri_tabung" and status == "MISMATCH":
+                from difflib import SequenceMatcher
+                from .exposure_hybrid import has_housing_serial_match
+
+                if has_housing_serial_match(pages, exp_val, obs_val):
+                    status = "REVIEW"
+                    score = round(
+                        100.0 * SequenceMatcher(None, norm(exp_val), norm(obs_val)).ratio(), 1
+                    )
+                    note = (
+                        f"No. seri formulir ({exp_val}) cocok dengan No. Seri Wadah Tabung (Housing) "
+                        f"pada dokumen, sedangkan No. Seri Insersi terbaca {obs_val} — perlu verifikasi evaluator."
+                    )
+                    housing_conflict_flag = True
+                elif page_source in ("ocr", "hybrid"):
+                    en, on = norm(exp_val), norm(obs_val)
+                    if len(en) >= 5 and len(en) == len(on) and sum(a != b for a, b in zip(en, on)) == 1:
+                        status = "REVIEW"
+                        note = "Kemungkinan perbedaan 1 karakter OCR pada nomor seri (halaman hasil scan); periksa visual."
             elif (
                 ek == "nomor_seri_unit"
                 and status == "MISMATCH"
@@ -538,7 +558,7 @@ def evaluate(doc: dict, app: dict, ref: dict) -> list[dict]:
                     "Periksa kesesuaian dengan label unit."
                 )
             elif (
-                ek.startswith("nomor_seri")
+                ek == "nomor_seri_unit"
                 and status == "MISMATCH"
                 and page_source in ("ocr", "hybrid")
             ):
@@ -562,6 +582,8 @@ def evaluate(doc: dict, app: dict, ref: dict) -> list[dict]:
 
             th_label = threshold_label_for_kind(th_kind)
             detail = {"type": "conformity", "group": "Pesawat Sinar-X"}
+            if housing_conflict_flag:
+                detail["housing_conflict"] = True
             if th_label:
                 detail["threshold"] = th_label
             rows.append(

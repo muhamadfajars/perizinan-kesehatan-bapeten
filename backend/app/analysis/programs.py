@@ -79,6 +79,8 @@ def _supp(doc, app, ref):
                 status = "REVIEW"
                 if score is None and check.get("score") is not None:
                     score = check["score"]
+                if "wadah tabung" in str(check.get("reason") or "").lower():
+                    reason = check["reason"]
         if (
             "alamat fasilitas" in field_name.lower()
             and status == "REVIEW"

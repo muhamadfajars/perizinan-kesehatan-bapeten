@@ -86,16 +86,26 @@ def compare_field(field, expected, actual):
         }
     score = round(float(fuzz.ratio(a, b)), 2)
     if field in {"tipe_unit", "tipe_tabung"}:
-        # Exact model designation. An extra trailing X is a different model.
-        # Only a proven OCR O/0, I/1, S/5, Z/2, or B/8 confusion is eligible for REVIEW.
+        # Exact model designation. Only OCR confusions or a tube housing/insert
+        # single trailing 'X' variant on tipe_tabung are eligible for REVIEW.
         trans = str.maketrans({"o": "0", "i": "1", "l": "1", "s": "5", "z": "2", "b": "8"})
         ambiguity = len(a) == len(b) and a.translate(trans) == b.translate(trans)
-        status = "REVIEW" if ambiguity else "MISMATCH"
-        reason = (
-            "Potensi salah baca karakter OCR; periksa model."
-            if ambiguity
-            else "Kode model berbeda."
+        short, long = (a, b) if len(a) < len(b) else (b, a)
+        tube_x_variant = (
+            field == "tipe_tabung"
+            and len(short) >= 4
+            and bool(re.search(r"\d", short))
+            and long == short + "x"
         )
+        if ambiguity:
+            status = "REVIEW"
+            reason = "Potensi salah baca karakter OCR; periksa model."
+        elif tube_x_variant:
+            status = "REVIEW"
+            reason = "Kode dasar tipe tabung sama; akhiran 'X' umumnya menandakan wadah tabung (housing/assembly), bukan insersi tabung. Periksa kesesuaian pada dokumen sumber."
+        else:
+            status = "MISMATCH"
+            reason = "Kode model berbeda."
     elif field == "nomor_seri_tabung":
         status = "REVIEW"
         reason = "Serial pada persetujuan impor adalah Tube S/N (housing/assembly); bukan bukti serial insersi."
@@ -103,6 +113,8 @@ def compare_field(field, expected, actual):
         trans = str.maketrans({"o": "0", "i": "1", "l": "1", "s": "5", "z": "2", "b": "8"})
         maybe_ocr = len(a) == len(b) and a.translate(trans) == b.translate(trans)
         status = "REVIEW" if maybe_ocr else "MISMATCH"
+        if status == "MISMATCH":
+            score = 0.0
         reason = "Kemungkinan ambiguitas OCR." if maybe_ocr else "Nomor seri berbeda."
     elif (
         field == "tipe_tabung"

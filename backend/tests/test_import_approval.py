@@ -45,8 +45,15 @@ class ImportApprovalTests(unittest.TestCase):
         self.assertEqual(status, "MATCH")
         self.assertEqual(score, 100.0)
 
-        status_m, _, _ = evaluate_exposure_field("tipe_tabung", "E7252", "E7252X")
+        status_x, _, note_x = evaluate_exposure_field("tipe_tabung", "E7252", "E7252X")
+        self.assertEqual(status_x, "REVIEW")
+        self.assertIn("wadah tabung", note_x.lower())
+
+        status_m, _, _ = evaluate_exposure_field("tipe_tabung", "E7252", "E7252B")
         self.assertEqual(status_m, "MISMATCH")
+
+        status_u, _, _ = evaluate_exposure_field("tipe_unit", "E7252", "E7252X")
+        self.assertEqual(status_u, "MISMATCH")
 
     def test_multi_equipment_form_scopes_to_matched_unit_and_skips_llm(self):
         parsed = {

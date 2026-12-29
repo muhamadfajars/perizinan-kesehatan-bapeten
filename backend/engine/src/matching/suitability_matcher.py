@@ -117,7 +117,7 @@ def compare_equipment_value(left, right, kind="type"):
     if aa == bb:
         return _result("MATCH", 100)
     if kind == "serial":
-        return _result("MISMATCH", SequenceMatcher(None, aa, bb).ratio() * 100)
+        return _result("MISMATCH", 0.0)
     score = _score(left, right)
     if kind == "brand":
         words_left = set(_words(left))
