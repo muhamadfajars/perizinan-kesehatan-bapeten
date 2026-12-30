@@ -610,6 +610,21 @@ def compare_address(expected, observed):
                 "Nama jalan sesuai dengan Alamat Proyek pada formulir; kota/provinsi tidak tercantum lengkap pada dokumen.",
             )
 
+    if (
+        not a
+        and not b
+        and not conflict
+        and not admin_conflict
+        and min_content >= 3
+        and content_overlap >= 0.90
+        and ((postal_a and postal_a == postal_b) or (same_admin_city and score >= 85.0))
+    ):
+        return (
+            "MATCH",
+            min(score, 99.0) if score >= 85.0 else max(score, round(min(95.0, content_overlap * 100), 1)),
+            "Komponen wilayah dan kode pos alamat sesuai; tanpa nama jalan pada kedua sumber.",
+        )
+
     loc_a = left - _ADDRESS_GENERIC_TOKENS
     loc_b = right - _ADDRESS_GENERIC_TOKENS
     min_loc = min(len(loc_a), len(loc_b))

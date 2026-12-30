@@ -382,6 +382,24 @@ def _despace_equipment_value(value: str, field: str | None) -> str:
     return text
 
 
+def _equipment_field_for_header(h: str) -> str | None:
+    field = EQUIPMENT_ALIASES.get(h)
+    if field:
+        return field
+    if re.search(
+        r"(?:tabung|tube|insert|insersi|housing|wadah|detektor|detector|surveymeter|alatukur|dosimeter|kalibrasi|generator|kolimator|collimator)",
+        h,
+    ):
+        return None
+    if re.match(r"^(?:merk|merek)(?:pesawat|alat)[a-z]{3,40}$", h):
+        return "merk_unit"
+    if re.match(r"^(?:tipe|type|model|tipemodel|modeltipe|modeltype|typemodel)(?:pesawat|alat)[a-z]{3,40}$", h):
+        return "tipe_unit"
+    if re.match(r"^(?:no|nomor)seri(?:pesawat|alat)[a-z]{3,40}$", h):
+        return "nomor_seri_unit"
+    return None
+
+
 def _apply_equipment_cell(item: dict, h: str, value: str, *, allow_overwrite: bool = False) -> None:
     if not value:
         return
@@ -403,7 +421,7 @@ def _apply_equipment_cell(item: dict, h: str, value: str, *, allow_overwrite: bo
             if allow_overwrite or not item.get(k):
                 item[k] = _despace_equipment_value(v, k)
         return
-    field = EQUIPMENT_ALIASES.get(h)
+    field = _equipment_field_for_header(h)
     if field == "tipe_tabung":
         m_ins = re.search(r"\b(?:model|tipe|type)\s*insert\s*[:=]\s*([A-Za-z0-9][A-Za-z0-9._/-]*)", value, re.I)
         if not m_ins:
@@ -888,7 +906,7 @@ def _kv_equipment_records(pages: list[dict], existing: list[dict] | None = None)
                 if raw_line.strip() and compact(raw_line) not in quote_lines:
                     quote_lines.append(compact(raw_line))
                 return True
-            field = EQUIPMENT_ALIASES.get(nk)
+            field = _equipment_field_for_header(nk)
             if not field and nk not in _TIPE_SN_HEADERS and nk not in _MERK_TIPE_HEADERS and nk not in _MERK_TIPE_SN_HEADERS:
                 return False
             if field == "nomor_seri_tabung":
@@ -901,7 +919,8 @@ def _kv_equipment_records(pages: list[dict], existing: list[dict] | None = None)
                 quote_lines.append(compact(raw_line))
             return True
 
-        # Pre-join lines where a KV label wraps onto 2 lines (e.g. 'Merk Pesawat' / 'Sinar - X' / ': Hitachi')
+        # Pre-join lines where a KV label wraps onto 2 lines (e.g. 'Merk Pesawat' / 'Sinar - X' / ': Hitachi'
+        # or 'Tipe/model pesawat Gigi' / 'Intraoral' / ': Spectro 70X')
         # or ends with ':' before a single-token value on the next line.
         src_lines = raw_text.splitlines()
         joined_lines: list[str] = []
@@ -913,8 +932,8 @@ def _kv_equipment_records(pages: list[dict], existing: list[dict] | None = None)
                 li + 2 < len(src_lines)
                 and cur_s
                 and ":" not in cur_s
-                and re.match(r"^(?:merk|merek|tipe|type|model|no\.?\s*seri|nomor\s+seri)\s+pesawat\s*$", cur_s, re.I)
-                and re.match(r"^sinar[\s–-]*x\s*$", src_lines[li + 1].strip(), re.I)
+                and re.match(r"^(?:merk|merek|tipe|type|model|tipe/model|model/tipe|no\.?\s*seri|nomor\s+seri)\s+pesawat(?:\s+[A-Za-z]{2,20})?\s*$", cur_s, re.I)
+                and re.match(r"^(?:sinar[\s–-]*x|[A-Za-z][A-Za-z\-]{2,20})\s*$", src_lines[li + 1].strip(), re.I)
                 and src_lines[li + 2].lstrip().startswith(":")
             ):
                 val_s = src_lines[li + 2].lstrip()[1:].strip()
@@ -925,17 +944,32 @@ def _kv_equipment_records(pages: list[dict], existing: list[dict] | None = None)
                 li + 1 < len(src_lines)
                 and cur_s
                 and ":" not in cur_s
-                and len(cur_s) <= 42
+                and len(cur_s) <= 48
                 and re.match(
-                    r"^(?:merk|merek|tipe|type|model|no\.?\s*seri|nomor\s+seri)\s+(?:pesawat\s+sinar[\s–-]*x|tabung|generator|unit)\s*$",
+                    r"^(?:merk|merek|tipe|type|model|tipe/model|model/tipe|no\.?\s*seri|nomor\s+seri)\s+(?:pesawat(?:\s+[A-Za-z][A-Za-z\-]{1,20}){0,3}|tabung|generator|unit)\s*$",
                     cur_s,
                     re.I,
                 )
                 and src_lines[li + 1].lstrip().startswith(":")
             ):
                 val_s = src_lines[li + 1].lstrip()[1:].strip()
+                consumed = 2
+                if (
+                    re.match(r"^(?:merk|merek)\b", cur_s, re.I)
+                    and li + 2 < len(src_lines)
+                    and src_lines[li + 2].strip()
+                    and ":" not in src_lines[li + 2]
+                    and not re.match(
+                        r"^(?:merk|merek|tipe|type|model|tipe/model|model/tipe|no\.?\s*seri|nomor\s+seri|tahun|data|beda|arus|lokasi|kapasitas|tegangan)\b",
+                        src_lines[li + 2].strip(),
+                        re.I,
+                    )
+                    and len(src_lines[li + 2].strip()) <= 50
+                ):
+                    val_s = f"{val_s} {src_lines[li + 2].strip()}".strip()
+                    consumed = 3
                 joined_lines.append(f"{cur_s} : {val_s}")
-                li += 2
+                li += consumed
                 continue
             if (
                 ":" in cur
@@ -1233,16 +1267,28 @@ def native_identity(pages):
                         ):
                             address = embedded.group(2)
                             unlabeled_match = embedded
+            unlabeled_admin_postal = False
+            if not has_addr_label and not unlabeled_match and identity_context and page["page"] <= 3:
+                lookahead_addr = address + (" " + lines[i + 1] if i + 1 < len(lines) else "")
+                if (
+                    address.count(",") >= 2
+                    and re.search(r"\b[1-9]\d{4}\b", lookahead_addr)
+                    and not re.match(r"^(?:no\.?|nomor|tanggal|date|revisi|hal(?:aman)?|telp|telepon|fax|e-?mail|website|bab|" + INSTITUTION + r")\b", address, re.I)
+                    and not re.search(r"(?:@|\b(?:telp\.?|telepon|fax|www\.|http|revisi|halaman|tanggal)\b)", address, re.I)
+                    and re.search(r"^[A-Za-z][A-Za-z0-9\s.,'\-/]+$", address)
+                    and len(address.split()) <= 16
+                ):
+                    unlabeled_admin_postal = True
             unlabeled_ok = (
                 identity_context
-                and bool(unlabeled_match)
+                and (bool(unlabeled_match) or unlabeled_admin_postal)
                 and not re.search(
                     r"\b(?:merupakan|adalah|saat|telah|akan|memiliki|mempunyai|melakukan|menggunakan|menetapkan|bertanggung|menerapkan|harus|wajib|evakuasi|personel|personil|pekerja|radiografer|apabila)\b|[•●]",
                     address,
                     re.I,
                 )
             )
-            if re.match(ADDRESS, address, re.I) and (has_addr_label or unlabeled_ok):
+            if (re.match(ADDRESS, address, re.I) or unlabeled_admin_postal) and (has_addr_label or unlabeled_ok):
                 # Explicit office addresses must not become project addresses.
                 previous = lines[i - 1] if i else ""
                 if re.search(OFFICE_LABEL, line + "\n" + previous, re.I) and not project:
@@ -1853,6 +1899,21 @@ def _select_metadata(candidates, expected, key):
     deduped = list(per_page.values())
     if not deduped:
         return []
+    # Drop OCR-only candidates on a page when a native candidate on the same page
+    # with equal label_score matches after OCR homoglyph normalization (e.g. XI vs X1).
+    _hmap = str.maketrans({"l": "i", "1": "i", "0": "o"})
+    native_by_page_score = {
+        (c["page"], c["label_score"], c["identity"].translate(_hmap))
+        for c in deduped
+        if c.get("from_native")
+    }
+    if native_by_page_score:
+        deduped = [
+            c
+            for c in deduped
+            if c.get("from_native")
+            or (c["page"], c["label_score"], c["identity"].translate(_hmap)) not in native_by_page_score
+        ]
 
     best = max(c["score"] for c in deduped)
     top = [c for c in deduped if c["score"] == best]
@@ -2081,7 +2142,7 @@ def metadata(pages, *, expected_number="", expected_date="", expected_date_kind=
                 source_numbers.append((match.start(), value))
             if page["page"] <= 3:
                 for match in re.finditer(
-                    r"\b(?P<value>[A-Z]{2,}(?:\s*[-/]\s*(?:(?!Rev(?:isi)?\b)[A-Za-z]{2,}|\d+[A-Za-z]*)){2,}"
+                    r"\b(?P<value>(?:\d{1,5}|[A-Z]{2,})(?:\s*[-/]\s*(?:(?!Rev(?:isi)?\b)[A-Za-z]+|\d+[A-Za-z]*)){2,}"
                     r"(?:\s*[-/]\s*Rev(?:isi)?\.?\s*\d+[A-Za-z]?)?)\b(?![-/][A-Za-z0-9])",
                     text,
                 ):
@@ -2090,7 +2151,7 @@ def metadata(pages, *, expected_number="", expected_date="", expected_date_kind=
                     value = compact(match.group("value")).strip(" -–—/:.")
                     if not (re.search(r"[A-Za-z]", value) and re.search(r"\d", value)):
                         continue
-                    nearby = text[max(0, match.start() - 160) : min(len(text), match.end() + 160)]
+                    nearby = text[max(0, match.start() - 320) : min(len(text), match.end() + 320)]
                     if not header_context_re.search(nearby):
                         continue
                     number.append(
@@ -2098,7 +2159,7 @@ def metadata(pages, *, expected_number="", expected_date="", expected_date_kind=
                             "value": value,
                             "page": page["page"],
                             "quote": match.group(0),
-                            "label_score": 60,
+                            "label_score": 75 if (from_native and not is_attachment_page) else 60,
                             "from_native": from_native,
                             "attachment_page": is_attachment_page,
                         }

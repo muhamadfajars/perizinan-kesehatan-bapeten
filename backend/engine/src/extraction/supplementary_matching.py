@@ -306,6 +306,15 @@ def _address(pages, expected, kind=None):
             text = text[: end.start()]
         if pg.get("source") == "ocr":
             text = re.sub(r"(?i)\bJi\.\s+(?=[A-Z])", "Jl. ", text)
+        # Drop corporate/vendor contact footer lines before facility address search.
+        text = "\n".join(
+            ln
+            for ln in text.splitlines()
+            if not re.search(
+                r"(?i)(?:\b[tf]\.\s*\+?\d|\be\.\s*\S+@|@|\bwww\.|\blaboratorium\s+penguji\b)",
+                ln,
+            )
+        )
         if text.strip():
             scoped.append(dict(pg, text=text))
     matching = program.address_result(scoped, expected) if scoped else {}
@@ -472,7 +481,7 @@ def _equipment_for_document(path, pages, ref_list, kind):
                 "tipe_tabung": r"(?:tipe\s+tabung|model\s+(?:tabung|insert)|model\s*/\s*type\s+tabung)",
                 "nomor_seri_tabung": r"(?:no\.?\s*seri\s*(?:insert|insersi|tabung)|serial\s+number\s*(?:insert|insersi|tabung))",
                 "merk_unit": r"(?:merk\s+unit|merek\s+unit|pabrikan\s+generator|merk\s+pesawat)",
-                "merk_tabung": r"(?:nama\s+pabrik|merk\s+tabung|pabrikan\s+tabung)",
+                "merk_tabung": r"(?:mer(?:e)?k\s+tabung|pabrikan\s+tabung|tube\s+(?:brand|manufacturer))",
             }
             pattern = re.compile(specs.get(key, r"(?!)"), re.I)
             for pg in pages[:4]:
@@ -495,6 +504,28 @@ def _equipment_for_document(path, pages, ref_list, kind):
                     # presenting the entire OCR table line as a field value.
                     pieces = re.findall(r"[A-Za-z0-9][A-Za-z0-9./\-]*", value)
                     candidates.append((similarity, value, pg["page"], space(line)[:180]))
+            if key == "merk_tabung" and not candidates:
+                fallback_pat = re.compile(r"\bnama\s+pabrik\b", re.I)
+                for pg in pages[:4]:
+                    if pg.get("source") != "ocr":
+                        continue
+                    pg_text = pg.get("text") or ""
+                    lines = pg_text.splitlines()
+                    for i, line in enumerate(lines):
+                        m = fallback_pat.search(line)
+                        if not m:
+                            continue
+                        prev_ctx = "\n".join(lines[max(0, i - 6) : i])
+                        if not re.search(r"(?i)\b(?:tabung|tube|insersi|insert)\b", prev_ctx):
+                            continue
+                        after = space(line[m.end() :]).strip(":|-. ")
+                        if len(after) < 3 and i + 1 < len(lines):
+                            after = space(lines[i + 1]).strip(":|-. ")
+                        if not after:
+                            continue
+                        value = after[:85]
+                        similarity = 100 * SequenceMatcher(None, norm(expected), norm(value)).ratio()
+                        candidates.append((similarity, value, pg["page"], space(line)[:180]))
             # In OCR reading order the left-column labels sometimes precede
             # the *entire* right-column value block. Recover only close
             # candidates, marked REVIEW because OCR may confuse 5/S, 0/O.
@@ -563,7 +594,8 @@ def _equipment_for_document(path, pages, ref_list, kind):
                     r"(?i)(?<!wadah\s)\b(?:s\s*/\s*n|no\.?\s*seri)\s+tabung\s*(?:[:>]\s*|\s+)([A-Z0-9][A-Z0-9-]{3,30})",
                 ),
                 "merk_tabung": (
-                    r"(?i)\b(?:nama\s+pabrik|merk\s+tabung|pabrikan\s+tabung)\s*(?:[:>]\s*|\s+)([A-Z][A-Z ]{2,40})",
+                    r"(?i)\b(?:mer(?:e)?k\s+tabung|pabrikan\s+tabung|tube\s+(?:brand|manufacturer))\s*(?:[:>]\s*|\s+)([A-Z][A-Za-z0-9 &.,/\-]{2,80})",
+                    r"(?i)\bnama\s+pabrik\s*(?:[:>]\s*|\s+)([A-Z][A-Za-z0-9 &.,/\-]{2,80})",
                 ),
             }
             pattern_list = patterns.get(key) or ()
@@ -572,8 +604,20 @@ def _equipment_for_document(path, pages, ref_list, kind):
             trans = str.maketrans({"o": "0", "i": "1", "l": "1"})
             matched_roi = False
             for pattern in pattern_list:
+                is_generic_factory = key == "merk_tabung" and "nama\\s+pabrik" in pattern
                 for pg in pages[:3]:
-                    match = re.search(pattern, pg.get("text") or "")
+                    pg_text = pg.get("text") or ""
+                    match = None
+                    if is_generic_factory:
+                        for cand_m in re.finditer(pattern, pg_text):
+                            if re.search(
+                                r"(?i)\b(?:tabung|tube|insersi|insert)\b",
+                                pg_text[max(0, cand_m.start() - 250) : cand_m.start()],
+                            ):
+                                match = cand_m
+                                break
+                    else:
+                        match = re.search(pattern, pg_text)
                     if not match:
                         continue
                     raw = space(match.group(1)).split("  ")[0]
@@ -597,7 +641,14 @@ def _equipment_for_document(path, pages, ref_list, kind):
                         if stat == "REVIEW" and norm(raw).translate(trans) == norm(expected).translate(trans):
                             is_ocr_homoglyph = True
                     elif key == "merk_tabung":
-                        stat = "MATCH" if norm(expected) and norm(expected) in norm(raw) else "REVIEW"
+                        exp_n, raw_n = norm(expected), norm(raw)
+                        if exp_n and exp_n in raw_n:
+                            stat = "MATCH"
+                        else:
+                            ratio = SequenceMatcher(None, exp_n, raw_n).ratio() * 100 if (exp_n and raw_n) else 0.0
+                            exp_toks = {t for t in re.findall(r"[a-z0-9]+", expected.casefold()) if len(t) >= 2}
+                            raw_toks = {t for t in re.findall(r"[a-z0-9]+", raw.casefold()) if len(t) >= 2}
+                            stat = "MISMATCH" if (exp_n and raw_n and not (exp_toks & raw_toks) and ratio < 50.0) else "REVIEW"
                     else:
                         if norm(raw) == norm(expected):
                             stat = "MATCH"
@@ -618,7 +669,7 @@ def _equipment_for_document(path, pages, ref_list, kind):
                         row_reason = (
                             "Kemungkinan ambiguitas karakter OCR (0/O, 1/I/l); periksa visual."
                             if is_ocr_homoglyph
-                            else row.get("reason", "")
+                            else ("Merek tabung berbeda dengan formulir." if stat == "MISMATCH" and key == "merk_tabung" else row.get("reason", ""))
                         )
                     row.update(
                         {

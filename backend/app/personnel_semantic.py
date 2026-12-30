@@ -58,6 +58,15 @@ HOLDER_CONTEXT_BARRIER = re.compile(
     r"\b(?:dipindai\s+dengan|scanned\s+with)\b",
     re.I,
 )
+_GRANTING_LINE_RE = re.compile(
+    r"\b(?:memberikan|diberikan)\s+(?:ijin|izin)(?:\s+praktik)?\s+kepada\b|\b(?:ijin|izin)\s+praktik\s+kepada\b",
+    re.I,
+)
+_NON_NAME_BIODATA_RE = re.compile(
+    r"\b(?:jenis\s+kelamin|laki[\s\-]*laki|perempuan|golongan\s+darah|status\s+perkawinan|"
+    r"kewarganegaraan|tempat(?:/|\s*,?\s*)t(?:gl|anggal)\s+lahir|agama|belum\s+kawin|wni|wna)\b",
+    re.I,
+)
 SIGNER_TITLE_NEAR_NAME = re.compile(
     r"\b(?:direktur|director|pimpinan|ketua|penguji|manajer|manager|"
     r"kepala\s+(?:bapeten|lab|balai|instalasi)|mengetahui|ditandatangani|nip\.?\s*\d)\b",
@@ -329,7 +338,9 @@ def _extend_holder_lines(lines, start, end, person):
             scanned += 1
             if scanned > 3:
                 break
-            if HOLDER_CONTEXT_BARRIER.search(line) or HOLDER_PREDICATE.search(line):
+            if (
+                HOLDER_CONTEXT_BARRIER.search(line) and not _GRANTING_LINE_RE.search(line)
+            ) or HOLDER_PREDICATE.search(line):
                 break
             if HOLDER_ANCHOR.search(line):
                 best_start = idx + 1
@@ -517,6 +528,7 @@ def recover(pages):
                 valid = (
                     valid
                     and person_key(person) == person_key(value)
+                    and not _NON_NAME_BIODATA_RE.search(person)
                     and _has_holder_evidence(quote, person)
                     and not is_nip_signer
                 )
@@ -628,7 +640,56 @@ def assigned_holder(pages):
                 continue
             found.append(dict(kind='holder', page=page['page'], person=name,
                               value=name, quote=compact(match.group()), method='layout'))
+        if not found:
+            grant_pat = re.compile(
+                r"(?:memberikan|diberikan)\s+(?:ijin|izin)(?:\s+praktik)?\s+kepada\s*:?\s*\n+"
+                r"\s*([^\n:]{3,100})",
+                re.I,
+            )
+            for match in grant_pat.finditer(page["text"]):
+                name = compact(match.group(1))
+                if not re.fullmatch(r"[^\W\d_][^\d:;|]{2,100}", name) or re.search(
+                    r"\b(?:nama|jabatan|direktur|kepala|tanggal|lahir|identitas|petugas|alamat|tempat|nomor|untuk|dengan|dasar|surat)\b",
+                    name,
+                    re.I,
+                ):
+                    continue
+                found.append(
+                    dict(
+                        kind="holder",
+                        page=page["page"],
+                        person=name,
+                        value=name,
+                        quote=compact(match.group(0)),
+                        method="layout",
+                    )
+                )
     return found
+
+
+def sip_role_evidence(pages, owner_name):
+    """Extract grounded SIP profession/role from explicit SIP clauses or title line."""
+    patterns = (
+        re.compile(r"(?im)^\s*Untuk\s+Praktik\s+Sebagai\s*[:.]?\s*([^\n]{3,80})$"),
+        re.compile(r"(?im)Untuk\s+menjalankan\s+Praktik\s+([A-Za-z][A-Za-z\s]{2,45}?)\s+pada\b"),
+        re.compile(r"(?im)^\s*Surat\s+(?:Ijin|Izin)\s+Praktik\s+([A-Za-z][A-Za-z\s]{2,45}?)\s*$"),
+    )
+    for pat in patterns:
+        for page in pages:
+            m = pat.search(page["text"])
+            if not m:
+                continue
+            val = compact(m.group(1)).strip(" .:-")
+            if 3 <= len(val) <= 60 and not re.search(r"\b(?:ini|tersebut|yang|nomor|berlaku|pada)\b", val, re.I):
+                return {
+                    "kind": "role",
+                    "page": page["page"],
+                    "person": owner_name,
+                    "value": val,
+                    "quote": compact(m.group(0)),
+                    "method": "layout",
+                }
+    return None
 
 
 _OCR_HOMOGLYPH_TRANS = str.maketrans({"l": "i", "1": "i", "0": "o"})
@@ -908,6 +969,15 @@ def enrich(parsed, rows, application, doc, *, today=None):
     dtype = parsed.get("document_type")
     if dtype == "DOSE":
         rows = [r for r in rows if r["field"] != "Profesi / Keahlian"]
+        matched_dose_names = {
+            r["detail"].get("person_id")
+            for r in rows
+            if r["field"] == "Nama"
+            and r.get("status") == "MATCH"
+            and r.get("detail", {}).get("person_id")
+        }
+        if len(matched_dose_names) >= 1:
+            return rows
 
     pages = [
         {"page": p["page"], "text": _semantic_page_text(p)}
@@ -1057,6 +1127,8 @@ def enrich(parsed, rows, application, doc, *, today=None):
     ]
     if not any(r["kind"] == "role" and person_key(r["person"]) == owner_key for r in records):
         layout_role = permit_role_evidence(pages, owner_name)
+        if not layout_role and dtype == "SIP":
+            layout_role = sip_role_evidence(pages, owner_name)
         if layout_role:
             records.append(layout_role)
     if dtype == "ASSIGNMENT":
@@ -1120,6 +1192,34 @@ def enrich(parsed, rows, application, doc, *, today=None):
             continue
         if kind == "role" and not evidence and dtype not in PERMIT_TYPES:
             continue
+        if kind == "expiry" and not evidence and dtype in PERMIT_TYPES:
+            from .personnel_policy import EXPIRY_LABEL
+
+            for pg in pages:
+                pg_lines = pg["text"].splitlines()
+                for idx_l, raw_l in enumerate(pg_lines):
+                    if not EXPIRY_LABEL.search(raw_l):
+                        continue
+                    q_exp = compact(raw_l)
+                    ds_exp = find_all_dates(q_exp)
+                    if not ds_exp and idx_l + 1 < len(pg_lines):
+                        q_exp = compact(raw_l + " " + pg_lines[idx_l + 1])
+                        ds_exp = find_all_dates(q_exp)
+                    if ds_exp:
+                        evidence = [
+                            {
+                                "kind": "expiry",
+                                "page": pg["page"],
+                                "person": owner_name,
+                                "value": q_exp,
+                                "quote": q_exp,
+                                "method": "layout",
+                            }
+                        ]
+                        values = [q_exp]
+                        break
+                if evidence:
+                    break
         if kind == "expiry" and not evidence and dtype not in PERMIT_TYPES:
             continue
         row_expected = expected

@@ -111,7 +111,7 @@ def clean_evidence(value, kind):
         value = value[road.start() :]
     # Address must be place-specific, not a person's name or document ID.
     if not ROAD.search(value) and not re.search(
-        r"(?i)\b(?:rt\s*\d|rw\s*\d|kecamatan|kelurahan|desa|kota|kabupaten|regency)\b", value
+        r"(?i)\b(?:rt\s*\d|rw\s*\d|kec(?:amatan)?|kel(?:urahan)?|desa|kota|kab(?:upaten)?|regency)\b", value
     ):
         return ""
     return re.sub(r"\s+", " ", value).strip(" ,;:-")[:380]
@@ -189,6 +189,8 @@ def address_decision(expected, observed, original_status, score):
             "Kota atau wilayah administratif berbeda; periksa alamat asli",
         )
     st1, st2 = _street(left), _street(right)
+    if not st1 and not st2 and addr_status == "MATCH" and (p1 and p1 == p2):
+        return "MATCH", addr_score, addr_note
     if not st1 or not st2:
         return (
             "REVIEW",

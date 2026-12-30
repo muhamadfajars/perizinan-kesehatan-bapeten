@@ -1056,6 +1056,141 @@ class ExposureHybridTests(unittest.TestCase):
         self.assertFalse(_is_invalid_brand_candidate("3M", text))
         self.assertFalse(_is_invalid_brand_candidate("MerkPabrik", text))
 
+    def test_exposure_strips_vendor_footer_address_in_deterministic_and_llm_paths(self):
+        from app.exposure_hybrid import enrich_exposure_rows
+        from src.extraction.supplementary_matching import analyze
+
+        with tempfile.TemporaryDirectory() as tmp:
+            pdf_path = Path(tmp) / "vendor_footer_exposure.pdf"
+            _make_pdf(
+                pdf_path,
+                [
+                    "PT. CONTOH VENDOR",
+                    "Jl. Vendor Raya No. 20-A, Jakarta 10130 • T. +62-21-555 12 34 • F. +62-21-555 5678 • E. sales@vendor.co.id",
+                    "BERITA ACARA PENGUKURAN PAPARAN RADIASI",
+                    "Tempat : RS Harapan Contoh",
+                    "Nama Pabrik : BrandUnit",
+                    "Merk Tabung : BrandTube",
+                ],
+            )
+            ref = {
+                "general": {
+                    "nama_fasilitas": "Rumah Sakit Harapan Contoh",
+                    "alamat_proyek": "Jl. Rumah Sakit No. 1, Kota Contoh",
+                },
+                "equipment": [{"merk_unit": "BrandUnit", "merk_tabung": "BrandUnit"}],
+            }
+            res = analyze(str(pdf_path), "radiation_exposure_upload", ref)
+            by_field = {r["field"]: r for r in res["rows"]}
+            # Vendor footer must never leak through supplementary_matching._address().
+            self.assertNotIn("vendor.co.id", str(by_field["Alamat Fasilitas"].get("observed") or ""))
+
+            # Even if a caller/prior stage passed a vendor footer address row, enrich_exposure_rows strips it.
+            raw = {
+                "rows": [
+                    {
+                        "field": "Alamat Fasilitas",
+                        "expected": "Jl. Rumah Sakit No. 1, Kota Contoh",
+                        "observed": "Jl. Vendor Raya No. 20-A, Jakarta 10130 • T. +62-21-555 12 34 • E. sales@vendor.co.id",
+                        "status": "MISMATCH",
+                        "score": 5.9,
+                        "page": 1,
+                        "quote": "Jl. Vendor Raya No. 20-A",
+                        "reason": "Berbeda",
+                        "evidence": [{"page": 1, "quote": "Jl. Vendor Raya No. 20-A"}],
+                    }
+                ]
+            }
+            llm_vendor = [
+                {
+                    "page": 1,
+                    "quote": "Jl. Vendor Raya No. 20-A, Jakarta 10130 • T. +62-21-555 12 34 • E. sales@vendor.co.id",
+                    "facility_name": "RS Harapan Contoh",
+                    "facility_address": "Jl. Vendor Raya No. 20-A, Jakarta 10130 • T. +62-21-555 12 34 • E. sales@vendor.co.id",
+                }
+            ]
+            with patch("app.exposure_hybrid.llm.request_records", return_value=llm_vendor):
+                enriched, _ = enrich_exposure_rows(
+                    {"id": "doc-vf", "category": "paparan"}, ref, str(pdf_path), raw
+                )
+            addr_row = next(r for r in enriched["rows"] if r["field"] == "Alamat Fasilitas")
+            self.assertEqual(addr_row["observed"], "—")
+            self.assertEqual(addr_row["status"], "REVIEW")
+            self.assertIsNone(addr_row["score"])
+            self.assertEqual(addr_row["evidence"], [])
+
+    def test_supplementary_prefers_explicit_tube_brand_over_unit_nama_pabrik(self):
+        from src.extraction.supplementary_matching import analyze
+
+        with tempfile.TemporaryDirectory() as tmp:
+            pdf_both = Path(tmp) / "both_labels.pdf"
+            _make_pdf(
+                pdf_both,
+                [
+                    "BERITA ACARA PENGUKURAN PAPARAN RADIASI",
+                    "A. Spesifikasi Pesawat Sinar-X",
+                    "Nama Pabrik : AlphaCorp",
+                    "Tipe : MODEL-A",
+                    "Tabung Sinar X",
+                    "Merk Tabung : ZetaLabs",
+                    "Model Tabung : T-100",
+                ],
+            )
+            ref = {
+                "general": {},
+                "equipment": [{"merk_unit": "AlphaCorp", "merk_tabung": "AlphaCorp"}],
+            }
+            res_both = analyze(str(pdf_both), "radiation_exposure_upload", ref)
+            by_both = {r["field"]: r for r in res_both["rows"]}
+            self.assertEqual(by_both["Alat 1: Merek tabung"]["observed"], "ZetaLabs")
+            self.assertEqual(by_both["Alat 1: Merek tabung"]["status"], "MISMATCH")
+
+            # Fallback Nama Pabrik still works when it sits inside an explicit tube section
+            # and there is no explicit Merk Tabung label.
+            pdf_tube_factory = Path(tmp) / "tube_factory_only.pdf"
+            _make_pdf(
+                pdf_tube_factory,
+                [
+                    "BERITA ACARA PENGUKURAN PAPARAN RADIASI",
+                    "A. Spesifikasi Pesawat Sinar-X",
+                    "Nama Pabrik : AlphaCorp",
+                    "Tabung Sinar X",
+                    "Nama Pabrik : TubeOnlyOEM",
+                    "Model Tabung : T-200",
+                ],
+            )
+            ref2 = {"general": {}, "equipment": [{"merk_tabung": "TubeOnlyOEM"}]}
+            res_tf = analyze(str(pdf_tube_factory), "radiation_exposure_upload", ref2)
+            by_tf = {r["field"]: r for r in res_tf["rows"]}
+            self.assertEqual(by_tf["Alat 1: Merek tabung"]["observed"], "TubeOnlyOEM")
+            self.assertEqual(by_tf["Alat 1: Merek tabung"]["status"], "MATCH")
+
+    def test_alphabetic_variant_suffix_is_bidirectional_for_multi_word_models(self):
+        from app.exposure_hybrid import evaluate_exposure_field, has_alphabetic_variant_suffix
+
+        self.assertEqual(has_alphabetic_variant_suffix("Radspeed Pro", "RADspeedProMC"), "MC")
+        st_add, sc_add, note_add = evaluate_exposure_field("tipe_unit", "Radspeed Pro", "RADspeedProMC")
+        self.assertEqual(st_add, "REVIEW")
+        self.assertGreater(sc_add, 85.0)
+        self.assertIn("tambahan varian 'MC'", note_add)
+
+        self.assertEqual(has_alphabetic_variant_suffix("PHOT-X II S 505 WK", "PHOT X IIS 505"), "WK")
+        st_miss, sc_miss, note_miss = evaluate_exposure_field("tipe_unit", "PHOT-X II S 505 WK", "PHOT X IIS 505")
+        self.assertEqual(st_miss, "REVIEW")
+        self.assertAlmostEqual(sc_miss, 91.7, places=1)
+        self.assertIn("tidak mencantumkan akhiran varian 'WK'", note_miss)
+
+        # Short single-token codes must stay strict (MISMATCH for tipe_unit).
+        self.assertIsNone(has_alphabetic_variant_suffix("E7894", "E7894X"))
+        st_short, _, _ = evaluate_exposure_field("tipe_unit", "E7894", "E7894X")
+        self.assertEqual(st_short, "MISMATCH")
+        # Numeric/non-suffix model differences stay MISMATCH.
+        self.assertIsNone(has_alphabetic_variant_suffix("DR-XD 1000", "DR-XD 2000"))
+        self.assertEqual(evaluate_exposure_field("tipe_unit", "DR-XD 1000", "DR-XD 2000")[0], "MISMATCH")
+        # Exact normalized match stays MATCH.
+        self.assertIsNone(has_alphabetic_variant_suffix("BrandA Model X", "BrandA Model X"))
+        self.assertEqual(evaluate_exposure_field("tipe_unit", "BrandA Model X", "BrandA Model X")[0], "MATCH")
+
 
 if __name__ == "__main__":
     unittest.main()

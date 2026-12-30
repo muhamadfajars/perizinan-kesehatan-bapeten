@@ -206,6 +206,11 @@ def _extract_str_fields(text: str) -> dict:
                 cand = lines[j]
                 if re.search(r"(?i)dengan\s*nomor\s*registrasi|mempunyai\s*kualifikasi", cand):
                     break
+                if re.search(
+                    r"(?i)\b(?:jenis\s+kelamin|laki[\s\-]*laki|perempuan|golongan\s+darah|status\s+perkawinan|kewarganegaraan|tempat(?:/|\s*,?\s*)t(?:gl|anggal)\s+lahir|agama|nomor\s*str|belum\s+kawin|wni|wna)\b",
+                    cand,
+                ):
+                    continue
                 if len(re.sub(r"[^A-Za-z]", "", cand)) >= 3:
                     out["nama"] = _restore_spacing(cand)
                     break
@@ -236,7 +241,10 @@ def _extract_str_fields(text: str) -> dict:
             m_n = re.match(r"^(?:nama(?:\s*/\s*name)?)\s*(?::\s*|\s+)(.*)$", ln, re.I)
             if m_n and not re.search(r"(?i)perguruan|instansi|fasilitas", ln):
                 val = _next_labeled_val(i, m_n.group(1) or "", r"^(?:name|tempat|place|nomor|registration)\b")
-                if val and not re.match(r"^(?:name|tempat|place|jenis|sex)\b", val, re.I):
+                if val and not re.match(r"^(?:name|tempat|place|jenis|sex)\b", val, re.I) and not re.search(
+                    r"(?i)\b(?:jenis\s+kelamin|laki[\s\-]*laki|perempuan|golongan\s+darah|status\s+perkawinan|kewarganegaraan)\b",
+                    val,
+                ):
                     out["nama"] = _restore_spacing(val)
 
         if not out["kompetensi"]:

@@ -51,7 +51,7 @@ MONTH_RANGE = re.compile(
     re.I,
 )
 _EXPIRY_RANGE_CONNECTOR_RE = re.compile(
-    r"\b(?:s\s*/\s*d\.?|s\.?\s*d\.?|sampai(?:\s+dengan)?|hingga|to|until)\b|\s[-–—]\s",
+    r"(?:(?:\b|(?<=\d))(?:s\s*/\s*d\.?|s\.?\s*d\.?)(?=\s|\d|$)|\b(?:sampai(?:\s+dengan)?|hingga|to|until)\b|\s[-–—]\s)",
     re.I,
 )
 
@@ -153,13 +153,14 @@ def source_evidence(pages, value):
 
 _PRACTICE_ADDR_LABEL_RE = re.compile(
     r"^(?:alamat\s*(?:tempat\s*)?prak(?:tik|tek)|"
+    r"alamat\s*fasilitas(?:\s*kesehatan)?|"
     r"tempat\s*prak(?:tik|tek)|lokasi\s*praktik|tempat\s*kerja)(?:\s*ke\s*[-:]?\s*\d+)?\b",
     re.I,
 )
 _PRACTICE_ADDR_STOP_RE = re.compile(
     r"^(?:nomor(?:\s*(?:str|sip|rekomendasi\w*|izin|registrasi|surat))?|no\.?\s*str|no\.?\s*rekomendasi|"
     r"masa\s+berlaku|berlaku|sip\s*berlaku|"
-    r"waktu\s+prak(?:tik|tek)|hari\s+prak(?:tik|tek)|jam\s+prak(?:tik|tek)|pukul|"
+    r"waktu\s+prak(?:tik|tek)|hari\s*(?:/\s*jam\s*)?prak(?:tik|tek)|jam\s+prak(?:tik|tek)|pukul|"
     r"untuk\b|surat\s+izin|demikian|tembusan|yang\s+bertandatangan|ditetapkan|dikeluarkan)\b",
     re.I,
 )
@@ -170,6 +171,11 @@ _PRACTICE_ADDR_INLINE_STOP_RE = re.compile(
 _PRACTICE_PROSE_RE = re.compile(
     r"(?:menjalankan\s+pekerjaan(?:\s+sebagai\s+[^,.\n]+?)?|berpraktik|praktik)\s+di\s+"
     r"(.{5,220}?\b(?:jl\.?|jln\.?|ji\.?|jalan)\b.{5,200}?)(?=\n\s*(?:surat|masa|berlaku|nomor|tembusan)|$)",
+    re.I | re.S,
+)
+_PRACTICE_PROSE_PLACE_RE = re.compile(
+    r"(?:menjalankan\s+(?:pekerjaan|praktik)(?:\s+sebagai\s+[^,.\n]+?)?|berpraktik|praktik)\s+(?:di|pada)\s+"
+    r"((?:rumah\s+sakit|rsu|rsud|rsia|rsj|rs|klinik|puskesmas)[^.]{4,180}?)(?=\.|(?:\n\s*(?:surat|masa|berlaku|nomor|tembusan|dikeluarkan|ditetapkan)\b)|$)",
     re.I | re.S,
 )
 
@@ -226,6 +232,12 @@ def _extract_practice_address(pages, expected_addr=""):
             addr = compact(m.group(1))
             if addr and len(addr) >= 8:
                 candidates.append((addr, [{"page": page["page"], "quote": addr}]))
+        elif not candidates:
+            mp = _PRACTICE_PROSE_PLACE_RE.search(text)
+            if mp:
+                addr = compact(mp.group(1)).strip(" ,;.")
+                if addr and len(addr) >= 8:
+                    candidates.append((addr, [{"page": page["page"], "quote": addr}]))
     if not candidates:
         return "", []
     if len(candidates) == 1 or not expected_addr:

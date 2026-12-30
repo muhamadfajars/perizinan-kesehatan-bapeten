@@ -396,12 +396,21 @@ def monitored_dose_person(text, expected):
     evidence = []
     for line in segments:
         if len(line) > 270 or re.search(
-            r"(?i)\b(?:ditandatangani|menyetujui|penanggung\s+jawab|pengesahan|penguji|penyelia|direktur)\b",
+            r"(?i)(?:\b(?:ditandatangani|menyetujui|penanggung\s+jawab|pengesahan|penguji|penyelia|direktur)\b|"
+            r"^\s*(?:u\.?\s*p\.|attn\.?:?|kepada(?:\s+yth)?\s*:?)(?=\s|[A-Z]))",
             line,
         ):
             continue
         normalized = norm(line).split()
-        if not all(any(fuzz.ratio(t, u) > 88 for u in normalized) for t in actual_tokens):
+        tokens_ok = all(any(fuzz.ratio(t, u) > 88 for u in normalized) for t in actual_tokens)
+        if not tokens_ok:
+            # Handle OCR-glued table names with missing spaces (e.g. "ElisabethOkhocaOnyemMikhael").
+            joined_target = "".join(actual_tokens)
+            if len(joined_target) >= 8:
+                joined_re = r"\s*".join(re.escape(t) for t in actual_tokens)
+                jm = re.search(rf"(?i)(?<![A-Za-z]){joined_re}(?![A-Za-z])", line)
+                if jm:
+                    evidence.append((100, jm.group(0).strip()))
             continue
         # Bound the person's own name within the table line; preserve source
         # capitalization/spelling and remove barcode/id and measurements.

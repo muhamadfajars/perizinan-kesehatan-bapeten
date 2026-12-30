@@ -418,14 +418,24 @@ def annotate_housing_serial_crossrefs(sections: list[dict]) -> list[dict]:
 
 
 def has_alphabetic_variant_suffix(expected: str, observed: str) -> str | None:
-    """Return short trailing alphabetic variant suffix (e.g. 'MC' in 'RADspeedProMC' vs 'Radspeed Pro')."""
-    exp_words = _tokens(expected)
+    """Return short trailing alphabetic variant suffix when one multi-word model extends the other.
+
+    Examples:
+        - ('Radspeed Pro', 'RADspeedProMC') -> 'MC'
+        - ('PHOT-X II S 505 WK', 'PHOT X IIS 505') -> 'WK'
+    """
     exp_norm = norm(expected)
     obs_norm = norm(observed)
-    if len(exp_words) >= 2 and len(exp_norm) >= 8 and obs_norm.startswith(exp_norm):
-        suffix = obs_norm[len(exp_norm) :]
-        if 1 <= len(suffix) <= 4 and suffix.isalpha():
-            return suffix.upper()
+    if not exp_norm or not obs_norm or exp_norm == obs_norm:
+        return None
+    for base_raw, base_norm, full_norm in (
+        (expected, exp_norm, obs_norm),
+        (observed, obs_norm, exp_norm),
+    ):
+        if len(_tokens(base_raw)) >= 2 and len(base_norm) >= 8 and full_norm.startswith(base_norm):
+            suffix = full_norm[len(base_norm) :]
+            if 1 <= len(suffix) <= 4 and suffix.isalpha():
+                return suffix.upper()
     return None
 
 
@@ -519,14 +529,15 @@ def evaluate_exposure_field(field_key: str, expected: str, observed: str, *, bra
                 seq_score,
                 "Tipe alat parsial pada dokumen; perlu verifikasi visual",
             )
-        # Multi-word unit model name with a short trailing alphabetic variant suffix (e.g. 'Radspeed Pro' vs 'RADspeedProMC').
+        # Multi-word unit model name with a short trailing alphabetic variant suffix
+        # (e.g. 'Radspeed Pro' vs 'RADspeedProMC', or 'PHOT-X II S 505 WK' vs 'PHOT X IIS 505').
         variant_suffix = has_alphabetic_variant_suffix(exp, obs)
         if variant_suffix:
-            return (
-                "REVIEW",
-                seq_score,
-                f"Tipe alat sesuai pada nama dasar dengan tambahan varian '{variant_suffix}'; periksa kesesuaian model.",
-            )
+            if len(obs_norm) > len(exp_norm):
+                note = f"Tipe alat sesuai pada nama dasar dengan tambahan varian '{variant_suffix}'; periksa kesesuaian model."
+            else:
+                note = f"Tipe alat sesuai pada nama dasar, tetapi dokumen tidak mencantumkan akhiran varian '{variant_suffix}'; periksa kesesuaian model."
+            return ("REVIEW", seq_score, note)
         # For tube models (tipe_tabung only), a single trailing 'X' commonly distinguishes
         # the tube housing/assembly code from the insert code (e.g. E7894 vs E7894X).
         if field_key == "tipe_tabung" and exp_norm and obs_norm:
@@ -973,6 +984,8 @@ def extract_exposure_llm(
                     continue
                 if _is_contractor_or_oem(val, text):
                     continue
+                if fac_key == "facility_address" and _VENDOR_FOOTER_RE.search(val):
+                    continue
                 if fac_key == "facility_name" and _is_vendor_letterhead_facility(
                     val, text, str(cleaned.get("merk_unit") or item.get("merk_unit") or "")
                 ):
@@ -1041,7 +1054,8 @@ _FACILITY_ADDR_CONT_RE = re.compile(
     r"(?i)\b(?:kabupaten|kab\.?|kota|kecamatan|kec\.?|provinsi|prov\.?|jawa|sumatera|kalimantan|sulawesi|bali|aceh|banten|riau)\b|\b\d{5}\b"
 )
 _VENDOR_FOOTER_RE = re.compile(
-    r"(?i)\b(?:philips|siemens|canon|shimadzu|ge\s+healthcare|cibis|simatupang|www\.|telp?:|fax:|made\s+in|laboratorium\s+penguji)\b"
+    r"(?i)(?:\b(?:philips|siemens|canon|shimadzu|ge\s+healthcare|cibis|simatupang|www\.|telp?:|fax:|made\s+in|laboratorium\s+penguji)\b|"
+    r"\b[tf]\.\s*\+?\d|\be\.\s*\S+@|@)"
 )
 
 
@@ -1063,7 +1077,8 @@ _NON_TUBE_SECTION_BARRIER_RE = re.compile(
 )
 _CUSTOMER_LABEL_RE = re.compile(
     r"(?im)^\s*(?:customer(?:\s*name)?|customers|client(?:\s*name)?|pelanggan|"
-    r"nama\s+(?:fasilitas|instansi|pelanggan|rumah\s+sakit|rs|klinik))\s*[:|]\s*([^\n]{3,90})"
+    r"nama\s+(?:fasilitas|instansi|pelanggan|rumah\s+sakit|rs|klinik))\s*[:|]\s*([^\n]{3,90})|"
+    r"^\s*tempat\s*[:|]\s*((?:rsud|rsup|rsu|rsj|rsia|rs|rumah\s+sakit|klinik|puskesmas)\b[^\n]{2,80})"
 )
 _CORPORATE_VENDOR_PREFIX_RE = re.compile(
     r"(?i)^\s*(?:pt|cv|ud|inc|corp|ltd|llc|gmbh)\.?\s+\S"
@@ -1171,7 +1186,7 @@ def _extract_customer_facility_name_from_pages(pages: list[dict]) -> tuple[str, 
             val = _space(
                 re.split(
                     r"(?i)\s+(?:report\s*no|date|time|equipment\s*name|serial\s*no|address|telp|phone)\b",
-                    cm.group(1),
+                    cm.group(1) or cm.group(2) or "",
                 )[0]
             ).strip(" :|,;-")
             if (
@@ -1198,14 +1213,21 @@ def _extract_facility_address_from_pages(pages: list[dict]) -> tuple[str, int, s
             if not ln:
                 continue
             m = re.match(
-                r"^(?::\s*|alamat(?:\s+(?:fasilitas|pelanggan|rumah\s*sakit))?\s*[:\-]\s*)(.+)$",
+                r"^(?:(?P<colon>:\s*)|(?P<labeled>alamat(?:\s+(?:fasilitas|pelanggan|rumah\s*sakit|instansi))?\s*[:\-]\s*))(.+)$",
                 ln,
                 re.I,
             )
             if not m:
                 continue
-            cand = m.group(1).strip(" :-")
-            if not cand or len(cand) < 8 or not _FACILITY_ADDR_CUE_RE.search(cand):
+            cand = m.group(3).strip(" :-")
+            has_admin_cue = bool(
+                m.group("labeled")
+                and re.search(
+                    r"(?i)(?:\b(?:kab(?:upaten)?|kota|kec(?:amatan)?|kel(?:urahan)?|desa)\b|\b[1-9]\d{4}\b)",
+                    cand + " " + " ".join(lines[i + 1 : min(len(lines), i + 3)]),
+                )
+            )
+            if not cand or len(cand) < 8 or (not _FACILITY_ADDR_CUE_RE.search(cand) and not has_admin_cue):
                 continue
             if _VENDOR_FOOTER_RE.search(cand):
                 continue
@@ -1231,8 +1253,21 @@ def _apply_det_facility_address(
     if not det_addr:
         return
     obs, pg, q = det_addr
+    obs_norm = norm(obs)
+    det_has_postal = bool(re.search(r"\b\d{5}\b", obs))
     for row in rows:
-        if "alamat fasilitas" in _space(row.get("field")).casefold() and _absent(row.get("observed")):
+        if "alamat fasilitas" not in _space(row.get("field")).casefold():
+            continue
+        cur_obs = _space(row.get("observed") or "")
+        is_truncated_extension = bool(
+            cur_obs
+            and not _absent(cur_obs)
+            and det_has_postal
+            and not re.search(r"\b\d{5}\b", cur_obs)
+            and obs_norm.startswith(norm(cur_obs))
+            and len(obs) > len(cur_obs)
+        )
+        if _absent(cur_obs) or is_truncated_extension:
             exp = row.get("expected") or ""
             if not _absent(exp):
                 from .protection.matching import compare_address
@@ -1249,6 +1284,7 @@ def _apply_det_facility_address(
                     "score": addr_score,
                     "page": pg,
                     "quote": q,
+                    "note": reason,
                     "reason": reason,
                     "evidence": [{"page": pg, "quote": q}],
                 }
@@ -1288,9 +1324,32 @@ def _choose_record_and_form_idx(
     return 0, None
 
 
+def _clear_vendor_footer_address_rows(rows: list[dict]) -> None:
+    """Drop vendor/contact footers mistakenly extracted as Alamat Fasilitas."""
+    msg = "Alamat fasilitas belum terbaca otomatis pada dokumen; teks yang terdeteksi merupakan kontak/footer vendor."
+    for row_idx, row in enumerate(rows):
+        fname = _space(row.get("field")).casefold()
+        if "alamat fasilitas" in fname and _VENDOR_FOOTER_RE.search(str(row.get("observed") or "")):
+            updated = {
+                **row,
+                "observed": "—",
+                "status": "REVIEW",
+                "score": None,
+                "page": None,
+                "quote": "",
+                "note": msg,
+            }
+            if "reason" in row:
+                updated["reason"] = msg
+            if "evidence" in row:
+                updated["evidence"] = []
+            rows[row_idx] = updated
+
+
 def enrich_exposure_rows(doc: dict, app: dict, path: str, raw: dict) -> tuple[dict, bool]:
     """Run bounded Qwen fallback if deterministic exposure matching left gaps."""
     raw_rows = list(raw.get("rows") or [])
+    _clear_vendor_footer_address_rows(raw_rows)
     equipments = list(app.get("equipment") or [])
     needed: set[str] = set()
 
@@ -1328,8 +1387,17 @@ def enrich_exposure_rows(doc: dict, app: dict, path: str, raw: dict) -> tuple[di
     pages = read_exposure_pages(path)
     if not doc.get("_virtual_extra") and "_observed_pages" not in doc:
         doc["_observed_pages"] = [(p["page"], p.get("text") or "") for p in pages]
+    det_addr = _extract_facility_address_from_pages(pages)
+    _apply_det_facility_address(raw_rows, det_addr)
+    if all(
+        r.get("status") == "MATCH"
+        for r in raw_rows
+        if "alamat fasilitas" in _space(r.get("field")).casefold()
+    ):
+        needed.discard("facility_address")
+    if not needed:
+        return raw, False
     records, warning = extract_exposure_llm(pages, needed, equipments)
-    det_addr = _extract_facility_address_from_pages(pages) if "facility_address" in needed else None
     det_fac = _extract_customer_facility_name_from_pages(pages) if "facility_name" in needed else None
     if not records:
         _apply_det_facility_address(raw_rows, det_addr)
@@ -1535,6 +1603,7 @@ def enrich_functional_rows(doc: dict, app: dict, path: str, rows: list[dict]) ->
     equipments = list(app.get("equipment") or [])
     needed: set[str] = set()
     rows = list(rows or [])
+    _clear_vendor_footer_address_rows(rows)
 
     for row in rows:
         fname = _space(row.get("field")).casefold()
@@ -1565,6 +1634,70 @@ def enrich_functional_rows(doc: dict, app: dict, path: str, rows: list[dict]) ->
     pages = read_exposure_pages(path)
     if not doc.get("_virtual_extra") and "_observed_pages" not in doc:
         doc["_observed_pages"] = [(p["page"], p.get("text") or "") for p in pages]
+    det_addr = _extract_facility_address_from_pages(pages)
+    has_fac_row = any("nama fasilitas" in _space(r.get("field")).casefold() for r in rows)
+    det_fac = (
+        _extract_customer_facility_name_from_pages(pages)
+        if ("facility_name" in needed or not has_fac_row)
+        else None
+    )
+    if det_fac:
+        from .analysis.rows import _row as _build_fac_row
+        from src.matching.suitability_matcher import compare_institution
+
+        general = app.get("general") or {}
+        fallback_exp = _space(
+            general.get("nama_fasilitas")
+            or general.get("nama_rs")
+            or general.get("instansi")
+            or ""
+        )
+        if not has_fac_row:
+            comp = compare_institution(fallback_exp, det_fac[0]) if fallback_exp else {"status": "REVIEW", "score": None}
+            rows.append(
+                _build_fac_row(
+                    "Nama Fasilitas",
+                    fallback_exp,
+                    det_fac[0],
+                    comp.get("status", "REVIEW"),
+                    comp.get("score"),
+                    det_fac[1],
+                    "Terbaca otomatis dari label fasilitas/tempat pada dokumen",
+                    doc["id"],
+                    det_fac[2],
+                )
+            )
+            has_fac_row = True
+        else:
+            for row_idx, row in enumerate(rows):
+                if "nama fasilitas" in _space(row.get("field")).casefold() and (
+                    _absent(row.get("observed"))
+                    or (row.get("status") != "MATCH" and _is_generic_facility(row.get("observed") or ""))
+                ):
+                    exp = "" if _absent(row.get("expected")) else row["expected"]
+                    comp = compare_institution(exp, det_fac[0]) if exp else {"status": "REVIEW", "score": None}
+                    rows[row_idx] = _build_fac_row(
+                        row["field"],
+                        exp,
+                        det_fac[0],
+                        comp.get("status", "REVIEW"),
+                        comp.get("score"),
+                        det_fac[1],
+                        "Terbaca otomatis dari label fasilitas/tempat pada dokumen",
+                        doc["id"],
+                        det_fac[2],
+                    )
+        if all(r.get("status") == "MATCH" for r in rows if "nama fasilitas" in _space(r.get("field")).casefold()):
+            needed.discard("facility_name")
+    _apply_det_facility_address(rows, det_addr)
+    if all(
+        r.get("status") == "MATCH"
+        for r in rows
+        if "alamat fasilitas" in _space(r.get("field")).casefold()
+    ):
+        needed.discard("facility_address")
+    if not needed:
+        return rows, False
     records, warning = extract_exposure_llm(pages, needed, equipments)
     if not records:
         from .analysis.constants import FIELDS as DISPLAY_FIELDS

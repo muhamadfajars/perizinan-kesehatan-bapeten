@@ -59,9 +59,16 @@ def _supp(doc, app, ref):
                 elif variant_suffix:
                     status = "REVIEW"
                     score = check["score"]
-                    reason = (
-                        f"Tipe alat sesuai pada nama dasar dengan tambahan varian '{variant_suffix}'; periksa kesesuaian model."
-                    )
+                    from ..exposure_hybrid import norm as _eq_norm
+
+                    if len(_eq_norm(x["observed"])) > len(_eq_norm(x["expected"])):
+                        reason = (
+                            f"Tipe alat sesuai pada nama dasar dengan tambahan varian '{variant_suffix}'; periksa kesesuaian model."
+                        )
+                    else:
+                        reason = (
+                            f"Tipe alat sesuai pada nama dasar, tetapi dokumen tidak mencantumkan akhiran varian '{variant_suffix}'; periksa kesesuaian model."
+                        )
                 elif kind == "tipe_tabung" and has_housing_vs_insert_match(
                     read_exposure_pages(path), x["expected"], x["observed"]
                 ):

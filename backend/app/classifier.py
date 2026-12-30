@@ -421,6 +421,19 @@ def classify_by_content(
         and re.search(r"(?i)\b(?:SERIAL(?:\s*(?:NO\.?|NUMBER))?|S/?N)\s*[:#]?\s*[A-Z0-9-]{4,}", text)
     ):
         return "label", None, "Label spesifikasi/nomor seri unit atau tabung terdeteksi"
+    if (
+        len(text.strip()) < 1200
+        and re.search(
+            r"(?i)\b(?:x[\s\-/]*rays?|raios[\s\-]*x|tube\s+voltage|voltagem\s+do\s+tubo|total\s+filtration|filtra[cç][aã]o\s+total)\b",
+            text,
+        )
+        and re.search(r"(?i)\bMODEL\s*[:/\]]?\s*[A-Z0-9][A-Z0-9\-]{2,}", text)
+        and re.search(
+            r"(?i)\b(?:SERIAL(?:\s*(?:NO\.?|NUMBER))?|S/?N)\b\s*[:#/\]]?\s*[A-Z0-9-]{4,}",
+            text,
+        )
+    ):
+        return "label", None, "Label spesifikasi/nomor seri unit atau tabung X-ray terdeteksi"
     return None, None, None
 
 

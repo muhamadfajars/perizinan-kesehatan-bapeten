@@ -68,7 +68,7 @@
       "subtype": "STR (Surat Tanda Registrasi)"
     },
     {
-      "pattern": "evaluasi[\\s_-]*dosis|pembacaan[\\s_-]*dosis|pemantauan[\\s_-]*dosis|laporan[\\s_-]*dosis|dosis[\\s_-]*awal|(?:lhu|hasil[\\s_-]*uji)[\\s_-]*(?:pemantauan[\\s_-]*)?(?:dosis|tld|osl)|zh?ero[\\s_-]*check|zh?erocheck|zh?ero[\\s_-]*cek",
+      "pattern": "evaluasi[\\s_-]*(?:dosis|tld|osl|film[\\s_-]*badge)|pembacaan[\\s_-]*dosis|pemantauan[\\s_-]*dosis|laporan[\\s_-]*dosis|dosis[\\s_-]*awal|(?:lhu|hasil[\\s_-]*uji)[\\s_-]*(?:pemantauan[\\s_-]*)?(?:dosis|tld|osl)|zh?ero[\\s_-]*check|zh?erocheck|zh?ero[\\s_-]*cek",
       "category": "personel",
       "subtype": "Evaluasi Dosis / Zero Check"
     },
@@ -108,7 +108,7 @@
       "subtype": null
     },
     {
-      "pattern": "foto[\\s_-]*(?:label|unit|tabung|tube|generator|nomor[\\s_-]*seri|keseluruhan|alat|pesawat|table)(?![a-z0-9])|foto[\\s_-]*yang[\\s_-]*memuat[\\s_-]*tipe|label[\\s_-]*(?:pesawat(?:[\\s_-]*(?:x[\\s_-]?ray|sinar[\\s_-]?x))?|x[\\s_-]?ray|sinar[\\s_-]?x|generator|tabung|unit)(?![a-z0-9])|sn[\\s_-]*(?:unit|tube|tabung|generator)(?![a-z0-9])|(?:x[\\s_-]*ray[\\s_-]*tube|x[\\s_-]*tube)(?![a-z0-9])|^(?:\\d{8,14}[\\s_-]+)?[a-z]{0,3}\\d[\\d-]{3,}[a-z0-9-]*\\.(?:png|jpe?g|webp|bmp|tiff?)$",
+      "pattern": "foto[\\s_-]*(?:label|unit|tabung|tube|generator|nomor[\\s_-]*seri|keseluruhan|alat|pesawat|table)(?![a-z0-9])|foto[\\s_-]*yang[\\s_-]*memuat[\\s_-]*tipe|label[\\s_-]*(?:pesawat(?:[\\s_-]*(?:x[\\s_-]?ray|sinar[\\s_-]?x))?|x[\\s_-]?ray|sinar[\\s_-]?x|generator|tabung|unit)(?![a-z0-9])|sn[\\s_-]*(?:unit|tube|tabung|generator)(?![a-z0-9])|(?:x[\\s_-]*ray[\\s_-]*tube|x[\\s_-]*tube)(?![a-z0-9])|(?:tabung|seri)[\\s_-]*(?:gigi|intra[\\s_-]*oral|periapik?al|panoram(?:ik|ic)|unit|alat|pesawat|sinar[\\s_-]?x|x[\\s_-]?ray)(?![a-z0-9]).*\\.(?:png|jpe?g|webp|bmp|tiff?)$|^(?:\\d{8,14}[\\s_-]+)?[a-z]{0,3}\\d[\\d-]{3,}[a-z0-9-]*\\.(?:png|jpe?g|webp|bmp|tiff?)$",
       "category": "label",
       "subtype": null
     }
@@ -118,6 +118,7 @@
     "sip",
     "str",
     "proteksi radiasi",
-    "keselamatan radiasi"
+    "keselamatan radiasi",
+    "form permohonan"
   ]
 }

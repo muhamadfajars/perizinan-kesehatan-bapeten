@@ -19,13 +19,28 @@ def ocr(image):
         raise ValueError("Bahasa OCR yang dikonfigurasi tidak tersedia")
     image = ImageOps.exif_transpose(image).convert("RGB")
     image.thumbnail((2400, 2400))
-    text = pytesseract.image_to_string(
-        image, lang="+".join(languages), config="--psm 3", timeout=10
-    )
+    lang_arg = "+".join(languages)
+    text = pytesseract.image_to_string(image, lang=lang_arg, config="--psm 3", timeout=10)
+    # Sideways/upside-down scans yield garbled punctuation or very few normal words.
+    alpha_words = re.findall(r"[A-Za-z]{4,}", text)
+    if len(alpha_words) < 12 or image.width > image.height:
+        try:
+            osd = pytesseract.image_to_osd(
+                image, output_type=pytesseract.Output.DICT, timeout=6
+            )
+            rot = int(osd.get("rotate") or 0)
+            conf = float(osd.get("orientation_conf") or 0.0)
+            if rot in (90, 180, 270) and conf >= 1.5:
+                rotated = image.rotate(-rot, expand=True)
+                rot_text = pytesseract.image_to_string(
+                    rotated, lang=lang_arg, config="--psm 3", timeout=10
+                )
+                if len(re.findall(r"[A-Za-z]{4,}", rot_text)) > len(alpha_words):
+                    text = rot_text
+        except Exception:
+            pass
     if len("".join(text.split())) < 20:
-        text = pytesseract.image_to_string(
-            image, lang="+".join(languages), config="--psm 11", timeout=8
-        )
+        text = pytesseract.image_to_string(image, lang=lang_arg, config="--psm 11", timeout=8)
     return text
 
 

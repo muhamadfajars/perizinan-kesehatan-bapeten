@@ -390,14 +390,17 @@ def _execute_batch(
     if not batch_dir.is_dir():
         raise HTTPException(404, f"Batch tidak ditemukan: {batch}")
 
-    form_candidates = sorted(
-        p
-        for p in batch_dir.rglob("*.pdf")
-        if p.is_file() and classify_document(p.name).get("category") == "formulir"
-    )
+    form_candidates = []
+    for p in sorted(batch_dir.rglob("*.pdf")):
+        if not p.is_file():
+            continue
+        cls = _load_or_classify(p, use_content=True)
+        if cls.get("category") == "formulir":
+            form_candidates.append((0 if cls.get("layer") == 2 else 1, p))
+    form_candidates.sort(key=lambda item: (item[0], item[1].name))
     if not form_candidates:
         raise HTTPException(400, f"Formulir Permohonan tidak ditemukan di batch {batch}")
-    form_path = form_candidates[0]
+    form_path = form_candidates[0][1]
 
     total_started = time.perf_counter()
     application, form_seconds, form_cached = _load_or_parse_form(form_path, use_cache)

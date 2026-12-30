@@ -165,15 +165,74 @@ def ocr_personnel_document(
         except (OSError, ValueError, RuntimeError):
             pass
 
+    def _box_orientation_counts(items):
+        vert = horiz = 0
+        for item in items or []:
+            pts = item.get("box") or []
+            if len(pts) >= 4 and isinstance(pts[0], (list, tuple)):
+                xs = [float(pt[0]) for pt in pts]
+                ys = [float(pt[1]) for pt in pts]
+                w, h = max(xs) - min(xs), max(ys) - min(ys)
+                if h > w * 1.4 and h >= 15:
+                    vert += 1
+                elif w > h * 1.4 and w >= 15:
+                    horiz += 1
+        return vert, horiz
+
+    def _maybe_fix_rotated_ocr(image, ocr_items):
+        vert, horiz = _box_orientation_counts(ocr_items)
+        if not (vert >= 5 and vert > horiz * 2):
+            return image, ocr_items
+        try:
+            import cv2
+            import numpy as np
+            import pytesseract
+            from PIL import Image
+
+            rgb = image[:, :, ::-1] if getattr(image, "ndim", 0) == 3 else image
+            pil_img = Image.fromarray(rgb)
+            rotate_deg = None
+            try:
+                osd = pytesseract.image_to_osd(pil_img, output_type=pytesseract.Output.DICT, timeout=8)
+                deg = int(osd.get("rotate") or 0)
+                conf = float(osd.get("orientation_conf") or 0.0)
+                if deg in (90, 180, 270) and conf >= 1.5:
+                    rotate_deg = deg
+            except Exception:
+                rotate_deg = None
+
+            cv_rot_map = {
+                90: cv2.ROTATE_90_CLOCKWISE,
+                180: cv2.ROTATE_180,
+                270: cv2.ROTATE_90_COUNTERCLOCKWISE,
+            }
+            candidates = [rotate_deg] if rotate_deg in cv_rot_map else [90, 270]
+            best_img, best_items, best_score = image, ocr_items, horiz - vert
+            for deg in candidates:
+                rotated = cv2.rotate(image, cv_rot_map[deg])
+                rot_items = extract_ocr(rotated)
+                rv, rh = _box_orientation_counts(rot_items)
+                score = rh - rv
+                if rh > rv and score > best_score:
+                    best_img, best_items, best_score = rotated, rot_items, score
+                    if deg == rotate_deg:
+                        break
+            return best_img, best_items
+        except Exception:
+            return image, ocr_items
+
     results = []
 
     for page_data in pages:
-        ocr_result = extract_ocr(page_data["image"])
+        page_img = page_data["image"]
+        ocr_result = extract_ocr(page_img)
+        if not native_by_page.get(page_data["page"]):
+            page_img, ocr_result = _maybe_fix_rotated_ocr(page_img, ocr_result)
         recipient_unreadable = False
         if page_data['page'] <= 2 and not native_by_page.get(page_data['page']):
             from src.extraction.personnel_ocr_retry import retry_recipient
 
-            ocr_result, recipient_unreadable = retry_recipient(page_data['image'], ocr_result)
+            ocr_result, recipient_unreadable = retry_recipient(page_img, ocr_result)
 
         results.append(
             {
@@ -181,7 +240,7 @@ def ocr_personnel_document(
                 "source_name": source_name,
                 "source_type": page_data["source_type"],
                 "page": page_data["page"],
-                "image": page_data["image"],
+                "image": page_img,
                 "ocr": ocr_result,
                 "recipient_unreadable": recipient_unreadable,
                 "native_text": native_by_page.get(page_data["page"], ""),
@@ -436,6 +495,36 @@ def find_all_dates(
     text,
 ):
     cleaned = str(text)
+    # Restore OCR-dropped spaces around month names (e.g. "02Februari2024s.d05Februari2029").
+    months_pat = (
+        r"Januari|Februari|Maret|April|Mei|Juni|Juli|Agustus|September|Oktober|November|Desember|"
+        r"January|February|March|April|May|June|July|August|September|October|November|December|"
+        r"Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec|Agu|Okt|Des"
+    )
+    cleaned = re.sub(
+        rf"([A-Za-z])(\d{{1,2}}(?:{months_pat})\d{{4}})",
+        r"\1 \2",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    cleaned = re.sub(
+        rf"(\d{{1,2}})({months_pat})(\d{{4}})",
+        r"\1 \2 \3",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    cleaned = re.sub(
+        r"(\d{4})(s\.?\s*d\.?)",
+        r"\1 \2",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    cleaned = re.sub(
+        r"(s\.?\s*d\.?)(\d{1,2}\s)",
+        r"\1 \2",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
 
     patterns = [
         r"\b"
